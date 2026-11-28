@@ -1,8 +1,7 @@
 # v2.1.0-alpha.19 — Panel web con usuarios, red por cable o WiFi y una placa por package
 
-> **Borrador de cierre (28/11).** Se completa cuando entren las features abiertas de la línea: PR #255
-> (`JWPLC_WiFi` y `JWPLC_Red`) y PR #257 (`JWPLC_Web`). Hasta entonces, lo marcado *(pendiente)* no está en
-> `v2.1.0-alpha.19/JWPLC-Sim/main`.
+> **Borrador de cierre (28/11).** Ya entraron todas las features de la línea (#253, #256, #257 y #255). Falta
+> completar versiones y SHA al publicar.
 
 **Canal:** PreRelease de desarrollo (índice dev). No sustituye a `v2.0.0` estable.
 **Origen:** línea `JWPLC-Sim`, rama `v2.1.0-alpha.19/JWPLC-Sim/main`. Se publica sobre la 2.1.0-alpha.18.
@@ -40,9 +39,9 @@ alpha futura. Con esa placa oculta, `JW_RTC` del package no enlaza (ya pasaba en
     Usa las mismas herramientas de `jwplc`: no descarga el compilador otra vez.
   - **JWPLC Basic Core** queda oculta (decisión del propietario, 28/11: solo se vende y se mantiene el Basic). El
     FQBN sigue compilando.
-- *(pendiente, PR #255)* **`JWPLC_WiFi` y `JWPLC_Red` 0.1.0:** red por cable o por WiFi con la misma API,
-  punto de acceso con QR.
-- *(pendiente, PR #257)* **`JWPLC_Web` 0.1.0:** panel web con usuarios y contraseña (reemplaza a
+- **`JWPLC_WiFi` y `JWPLC_Red` 0.1.0** (PR #255, 9bfacac): red por cable o por WiFi con la misma API, punto
+  de acceso con QR. Entran con ellas `JWPLC_RedServer`, `JWPLC_TLS` y `JWPLC_Cloud` 0.1.0.
+- **`JWPLC_Web` 0.1.0** (PR #257): panel web con usuarios y contraseña (reemplaza a
   `JWPLC_WebScreen`). Variables publicadas, consignas con rol y rango, alarmas con reconocimiento, tendencias con
   CSV y la pantalla en vivo. Sin clave de fábrica: el primer ingreso pide el código de 6 dígitos del equipo.
   **`JWPLC_WebScreen` sale del package:** los sketches que la usen pasan a `JWPLC_Web` (la pantalla en vivo es su
