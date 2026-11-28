@@ -40,7 +40,7 @@ alpha futura. Con esa placa oculta, `JW_RTC` del package no enlaza (ya pasaba en
   - **JWPLC Basic Core** queda oculta (decisión del propietario, 28/11: solo se vende y se mantiene el Basic). El
     FQBN sigue compilando.
 - **`JWPLC_WiFi` y `JWPLC_Red` 0.1.0** (PR #255, 9bfacac): red por cable o por WiFi con la misma API, punto
-  de acceso con QR. Entran con ellas `JWPLC_RedServer`, `JWPLC_TLS` y `JWPLC_Cloud` 0.1.0.
+  de acceso con QR (`JWPLC_Red` incluye `JWPLC_RedServer`). Entran con ellas `JWPLC_TLS` y `JWPLC_Cloud` 0.1.0.
 - **`JWPLC_Web` 0.1.0** (PR #257): panel web con usuarios y contraseña (reemplaza a
   `JWPLC_WebScreen`). Variables publicadas, consignas con rol y rango, alarmas con reconocimiento, tendencias con
   CSV y la pantalla en vivo. Sin clave de fábrica: el primer ingreso pide el código de 6 dígitos del equipo.
