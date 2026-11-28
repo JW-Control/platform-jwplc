@@ -14,6 +14,13 @@ on:
       - ".github/workflows/ci-jwplc-package-smoke.yml"
   workflow_dispatch:
 
+# Un PR = una corrida viva: un push nuevo cancela la corrida anterior del mismo
+# PR (solo cuenta el último commit). Las corridas a mano o de publicación
+# (workflow_dispatch, workflow_call) nunca se cancelan.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   actions: read   # buscar el marcador de SIM_REGRESSION de otro run
