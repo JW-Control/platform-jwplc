@@ -2,8 +2,10 @@
 
 ```text
 A19_RED_4_COMPILA_ESP32=PASS
-A19_RED_4_SIM_GATE=PASS            (JWSIM_PROTOCOLOS, jwplc-sim feature/alpha19 @ ae754c9)
-A19_RED_4_SIM_EJEMPLOS=PASS        (7 pruebas jwtest, una por ejemplo nuevo)
+A19_RED_4_SIM_GATE=PASS            (JWSIM_PROTOCOLOS, jwplc-sim feature/alpha19 @ a8fddbd)
+A19_RED_4_SIM_JUNTOS=PASS          (los cinco protocolos a la vez en 04.Red_Protocolos_Juntos)
+A19_RED_4_SIM_EJEMPLOS=PASS        (8 pruebas jwtest, una por ejemplo nuevo)
+A19_RED_4_RAM_JUNTOS_PLACA=PENDING (heap libre con todo activo y con MQTTS + HTTPS a la vez)
 A19_RED_4_NTP_PLACA=PENDING        (pool.ntp.org real por cable y por WiFi)
 A19_RED_4_MQTT_PLACA=PENDING       (Mosquitto en la LAN y un broker MQTTS con Let's Encrypt)
 A19_RED_4_HTTPS_PLACA=PENDING      (Open-Meteo: su cadena de certificados no se verificó contra las raíces incluidas)
@@ -39,6 +41,7 @@ Ejemplos (todos con E/S del Basic, I0_x / Q0_x):
 | `JWPLC_HTTP/01.HTTP_Aviso_Webhook` | aviso JSON a Node-RED cuando dispara el térmico (I0_1), con reintento |
 | `JWPLC_HTTP/02.HTTPS_Consultar_API` | pronóstico de Open-Meteo para Lima: si llueve, no riega (Q0_0) |
 | `JWPLC_MDNS/01.MDNS_Nombre_En_La_Red` | panel `JWPLC_Web` en `http://planta1.local` |
+| `JWPLC_Red/04.Red_Protocolos_Juntos` | todo a la vez: panel web en planta1.local, órdenes MQTT, aviso HTTP con la hora de Internet |
 
 ## Qué es obligatorio y qué se incluye a pedido
 
@@ -67,6 +70,7 @@ comunicaciones se agregan cuando se necesitan: con un `#include` de una línea, 
 | `01.HTTP_Aviso_Webhook` | 640 485 B | 48 412 B |
 | `02.HTTPS_Consultar_API` | 648 081 B | 48 420 B |
 | `01.MDNS_Nombre_En_La_Red` | 546 645 B | 61 612 B |
+| `04.Red_Protocolos_Juntos` | 703 517 B | 62 732 B |
 
 Referencia: `02.Red_Solo_Cable` (solo Ethernet) 493 233 B. Los ejemplos de `JWPLC_Red`, `JWPLC_WiFi`,
 `JWPLC_TLS`, `JWPLC_Cloud` y `JWPLC_Web` (11) siguen compilando con el cambio de `JWPLC_Red`.
@@ -83,6 +87,8 @@ mqtt_reconecta: OK {"reconecto":true}
 http: OK {"cuerpo":"{\"equipo\":\"motor1\",\"falla\":true,\"texto\":\"Térmico disparado\"}"}
 https: OK {"linea":"Lima: 21.4 °C, lluvia 0.3 mm"}
 mdns: OK {"anuncio":true,"respuesta":"123484000001000100000000"}
+juntos: OK {"linea":"Red: web http://planta1.local | MQTT CONECTADO | hora 18:30:16 | mDNS 1 | avisos 1",
+  "pasos":{...todos true, "cuatro_navegadores":"200,200,200,200"},"sockets_max":4}
 JWSIM_PROTOCOLOS=PASS
 ```
 
@@ -92,7 +98,13 @@ JWSIM_PROTOCOLOS=PASS
   `jsonValue("current.temperature_2m")` con `current_units` antes de `current`, como responde Open-Meteo.
 - mDNS: anuncio a 224.0.0.251:5353 con la IP del PLC y respuesta unicast a una consulta con id. En el Sim el
   multicast no sale a la red de la PC (anunciaría una IP virtual inalcanzable).
-- `tests/examples/JWPLC_{NTP,MQTT,HTTP,MDNS}`: arranque sin red de cada ejemplo («ESPERANDO HORA»,
-  «MQTT: SIN RED», reintento de aviso cada 10 s...), 7/7. Paridad del package actualizada.
+- Todos a la vez (`04.Red_Protocolos_Juntos`): con MQTT conectado, NTP en hora y mDNS activo, el
+  térmico se normaliza y llega la orden ON por MQTT → la bomba arranca y publica marcha=1; el aviso HTTP
+  sale con la hora de Internet; una consulta mDNS se contesta; cuatro navegadores piden el panel a la vez
+  y los cuatro reciben 200 (el panel los atiende de a uno). Sockets del W5500 abiertos a la vez: 4 de 8.
+- Uso de memoria con todo junto [inferido]: pilas de las tareas NTP 4 KB + MQTT 8 KB + HTTP 8 KB + mDNS
+  3 KB, más ~40 KB por cada conexión TLS abierta (MQTTS queda abierta; HTTPS solo mientras consulta).
+- `tests/examples/JWPLC_{NTP,MQTT,HTTP,MDNS}` y `JWPLC_Red/04`: arranque sin red de cada ejemplo («ESPERANDO HORA»,
+  «MQTT: SIN RED», reintento de aviso cada 10 s...), 8/8. Paridad del package actualizada.
 
 [no verificado] Todo lo marcado PENDING arriba: requiere la placa con Internet y un celular en la misma red.
