@@ -1,5 +1,6 @@
 #include "JWPLC_WiFi.h"
 
+#include <ESPmDNS.h>
 #include <WiFi.h>
 #include <esp_mac.h>
 #include <string.h>
@@ -415,6 +416,25 @@ IPAddress jwplc_red_wifi_local_ip()
 Client *jwplc_red_wifi_new_client()
 {
     return new WiFiClient();
+}
+
+// mDNS por WiFi (JWPLC_MDNS).
+bool jwplc_red_wifi_mdns_begin(const char *name)
+{
+    if (!MDNS.begin(name))
+        return false;
+    MDNS.addService("http", "tcp", 80);
+    return true;
+}
+
+void jwplc_red_wifi_mdns_end()
+{
+    MDNS.end();
+}
+
+UDP *jwplc_red_wifi_new_udp()
+{
+    return new WiFiUDP();
 }
 
 Client *jwplc_red_wifi_copy_client(const Client *c)
