@@ -10,6 +10,51 @@
       },
       "platforms": [
         {
+          "name": "JWPLC",
+          "architecture": "esp32",
+          "version": "2.1.0-alpha.19",
+          "category": "Contributed",
+          "url": "https://github.com/JW-Control/platform-jwplc/releases/download/v2.1.0-alpha.19/jwplc-esp32-2.1.0-alpha.19.zip",
+          "archiveFileName": "jwplc-esp32-2.1.0-alpha.19.zip",
+          "checksum": "SHA-256:f98b79a7b7b8048be897f91196a8fba532acebe4f19d2b9d1352201d660d1568",
+          "size": "24536878",
+          "help": {
+            "online": "https://www.jw-control.com/"
+          },
+          "boards": [
+            {
+              "name": "JWPLC Basic"
+            }
+          ],
+          "toolsDependencies": [
+            {
+              "packager": "jwplc",
+              "name": "esp-x32",
+              "version": "2601"
+            },
+            {
+              "packager": "jwplc",
+              "name": "esptool_py",
+              "version": "5.2.0"
+            },
+            {
+              "packager": "jwplc",
+              "name": "mkspiffs",
+              "version": "0.2.3"
+            },
+            {
+              "packager": "jwplc",
+              "name": "mklittlefs",
+              "version": "4.0.2-db0513a"
+            },
+            {
+              "packager": "jwplc",
+              "name": "esp32-libs",
+              "version": "3.3.8"
+            }
+          ]
+        },
+        {
           "name": "JW Control ESP32 Boards",
           "architecture": "esp32",
           "version": "2.1.0-alpha.18",
