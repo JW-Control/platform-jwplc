@@ -150,6 +150,14 @@ JWPLC_TFT.setTextColor(JWPLC_TFT_WHITE);
 JWPLC_TFT.println("RUN");
 ```
 
+## Ejemplos del package
+
+`JWPLC_TFT` no trae carpeta de ejemplos propia: los ejemplos de dibujo directo están en
+*Archivo → Ejemplos → JWPLC_Display* (`04.Display_TFT_Direct`, `10.Display_Fuentes_Grandes`,
+`11.Display_Graficos_Sprite`, `12.Display_Efficient_Redraw` y `14.Display_UserUI_Callbacks`).
+
+Los fragmentos de abajo explican la API paso a paso.
+
 ## Ejemplo 1 — Básico: texto y estado
 
 Este ejemplo muestra `RUN` o `STOP` según `I0_0`.
@@ -788,7 +796,7 @@ sketch. Código antiguo con `auto &tft = JWPLC_Display.tft();` sigue compilando.
 Documentado para:
 
 ```text
-JWPLC ESP32 v2.1.0-alpha.17
+JWPLC ESP32 v2.1.0-alpha.19
 JWPLC_TFT 0.5.0 (precompilada: src/esp32/libJWPLC_TFT.a)
 ```
 

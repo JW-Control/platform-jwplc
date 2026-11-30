@@ -290,6 +290,35 @@ hacerse en Designer.
 
 La lógica de la máquina debe permanecer en tu `.ino`.
 
+## Ejemplos del package
+
+En Arduino IDE: *Archivo → Ejemplos → JWPLC_Display*.
+
+| Ejemplo | Qué muestra |
+|---|---|
+| `01.Display_IDLE_Status` | la pantalla IDLE y sus indicadores RUN, ERR, BUS y ETH |
+| `02.Display_HMI_Fields` | HMI USER con los cuatro campos básicos (TEXT, VALUE, BOOL, BAR) declarados a mano |
+| `03.Display_HMI_Pages` | HMI de dos páginas con datos del runtime |
+| `04.Display_TFT_Direct` | dibujo directo con `JWPLC_TFT` en la pantalla USER |
+| `05.HMI_Plantilla_Caldera` | plantilla del HMI Designer con todos los objetos y un MENU de ajustes |
+| `06.HMI_Botonera_Interactiva` | leer la botonera dentro de una página sin chocar con el selector ni con el MENU |
+| `07.HMI_Iconos_Planta` | iconos con estado (ICON) en una planta de agua simulada |
+| `08.HMI_Medidores_Animados` | medidores circulares de nivel y presión |
+| `09.HMI_Registro_Eventos` | registro de eventos de una estación de bombeo |
+| `10.Display_Fuentes_Grandes` | fuentes grandes de `JWPLC_TFT` (7 segmentos y otras) |
+| `11.Display_Graficos_Sprite` | sprites y gráficos de `JWPLC_TFT` |
+| `12.Display_Efficient_Redraw` | buenas prácticas para redibujar solo lo que cambia |
+| `13.Display_Idle_Return_Modes` | los tres modos de vuelta de USER a IDLE |
+| `14.Display_UserUI_Callbacks` | pantalla USER con `jwplcUIEnter()` / `jwplcUIUpdate()` |
+| `15.Display_FlappyBird` | juego que muestra animación fluida con dirty refresh |
+| `16.Display_Tetris` | juego con la botonera y redibujo por celdas |
+| `17.Display_Ledcito` | animación de los ojos de Ledcito, la mascota de JW Control, con el buzzer |
+
+Todos corren en placa y en JWPLC Sim. Para pantallas con listas, editores, tendencias, teclado o QR, ver
+también `JWPLC_UI_Widgets`.
+
+Los fragmentos de abajo explican la API paso a paso.
+
 ## Ejemplo 1 — Básico: mostrar entradas en una HMI generada
 
 Supongamos que Designer generó:
@@ -1293,7 +1322,7 @@ sigue compilando, pero se migra a usar `JWPLC_TFT` directamente.
 Documentado para:
 
 ```text
-JWPLC ESP32 v2.1.0-alpha.17
+JWPLC ESP32 v2.1.0-alpha.19
 JWPLC_Display 1.1.0 (precompilada: src/esp32/libJWPLC_Display.a)
 ```
 

@@ -880,6 +880,6 @@ No se recomienda implementar Modbus TCP directamente sobre
 Documentado para:
 
 ```text
-JWPLC ESP32 v2.1.0-alpha.13 (candidata)
+JWPLC ESP32 v2.1.0-alpha.19
 JWPLC_ModbusTCP 0.1.0
 ```
