@@ -87,6 +87,9 @@ public:
     // Muestras guardadas que esperan red, y envíos que llegaron desde begin().
     uint16_t pending();
     uint32_t sentCount();
+    // Conexiones abiertas desde begin(). La conexión se reusa entre envíos: si crece casi como
+    // sentCount(), el servidor o la red la están cortando.
+    uint32_t connectCount();
 
 private:
     JWPLC_CloudState *st();

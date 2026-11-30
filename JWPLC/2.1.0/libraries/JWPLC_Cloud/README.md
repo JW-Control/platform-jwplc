@@ -34,7 +34,7 @@ void loop()
 - `alarm()` se puede llamar en cada vuelta: solo cuenta el cambio. Al arrancar se manda el estado
   de todas las alarmas, y JW Cloud cierra las que quedaron abiertas de antes.
 - `status()` / `statusString()`: `CONECTANDO`, `EN LINEA`, `SIN RED`, `TOKEN NO VALIDO`,
-  `ERROR DEL SERVIDOR` o el error TLS (`CERTIFICADO NO VALIDO`...). `pending()` y `sentCount()`.
+  `ERROR DEL SERVIDOR` o el error TLS (`CERTIFICADO NO VALIDO`...). `pending()`, `sentCount()` y `connectCount()`. La conexión (y su saludo TLS) se reusa entre envíos; solo se vuelve a abrir si el servidor o la red la cortan.
 
 ## Alta del equipo
 
