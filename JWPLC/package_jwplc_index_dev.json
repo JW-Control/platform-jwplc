@@ -5110,6 +5110,63 @@
           ]
         }
       ]
+    },
+    {
+      "name": "jwesp",
+      "maintainer": "JW Control",
+      "websiteURL": "https://www.jw-control.com/",
+      "email": "jw.control.peru@gmail.com",
+      "help": {
+        "online": "https://www.jw-control.com/"
+      },
+      "platforms": [
+        {
+          "name": "ESP Board",
+          "architecture": "esp32",
+          "version": "2.1.0-alpha.19",
+          "category": "Contributed",
+          "url": "https://github.com/JW-Control/platform-jwplc/releases/download/v2.1.0-alpha.19/jwesp-esp32-2.1.0-alpha.19.zip",
+          "archiveFileName": "jwesp-esp32-2.1.0-alpha.19.zip",
+          "checksum": "SHA-256:9dc00426d1abaedf4b14f36be72aecf3618e523a2aee3ac54e32294b5d4c6849",
+          "size": "21635780",
+          "help": {
+            "online": "https://www.jw-control.com/"
+          },
+          "boards": [
+            {
+              "name": "ESP32 Board"
+            }
+          ],
+          "toolsDependencies": [
+            {
+              "packager": "jwplc",
+              "name": "esp-x32",
+              "version": "2601"
+            },
+            {
+              "packager": "jwplc",
+              "name": "esptool_py",
+              "version": "5.2.0"
+            },
+            {
+              "packager": "jwplc",
+              "name": "mkspiffs",
+              "version": "0.2.3"
+            },
+            {
+              "packager": "jwplc",
+              "name": "mklittlefs",
+              "version": "4.0.2-db0513a"
+            },
+            {
+              "packager": "jwplc",
+              "name": "esp32-libs",
+              "version": "3.3.8"
+            }
+          ]
+        }
+      ],
+      "tools": []
     }
   ]
 }
