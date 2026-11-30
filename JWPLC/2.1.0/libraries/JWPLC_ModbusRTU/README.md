@@ -163,6 +163,18 @@ JWPLC_ModbusRTU.readHoldingRegisters(...);
 
 El resultado llega después mientras `task()` sigue ejecutándose.
 
+## Ejemplos del package
+
+En Arduino IDE: *Archivo → Ejemplos → JWPLC_ModbusRTU*.
+
+- `01.ModbusRTU_Slave_Holding`: Slave con Holding Registers.
+- `02.ModbusRTU_Master_Read`: Master cooperativo que lee Holding Registers (FC03).
+- `03.ModbusRTU_Master_Write`: Master cooperativo que escribe un Holding Register (FC06).
+
+Usa `02` y `03` junto con `01` en otro JWPLC (o en JWPLC Sim con el par RS-485).
+
+Los fragmentos de abajo explican la API paso a paso.
+
 ## Ejemplo 1 — Básico: Slave con Holding Registers
 
 ```cpp
@@ -803,7 +815,7 @@ Desde 1.1.0, `JWPLC_ModbusRTU` es una instancia preconfigurada de
 Documentado para:
 
 ```text
-JWPLC ESP32 v2.1.0-alpha.14
+JWPLC ESP32 v2.1.0-alpha.19
 JWPLC_ModbusRTU 1.1.0
 JW_ModbusRTU 0.1.1
 ```

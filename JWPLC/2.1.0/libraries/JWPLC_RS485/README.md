@@ -124,6 +124,17 @@ JWPLC_RS485.println(123);
 JWPLC_RS485.write(data, length);
 ```
 
+## Ejemplos del package
+
+En Arduino IDE: *Archivo → Ejemplos → JWPLC_RS485*.
+
+- `01.RS485_Send`: envío básico por el puerto RS-485.
+- `02.RS485_Echo`: devuelve al bus cada byte recibido.
+- `03.RS485_Status`: estado y telemetría del transporte.
+- `04.RS485_Puente_USB`: puente entre el monitor serie USB y el RS-485, para probar equipos con la PC.
+
+Los fragmentos de abajo explican la API paso a paso.
+
 ## Ejemplo 1 — Básico: enviar texto
 
 ```cpp
@@ -529,7 +540,7 @@ para usarla como transporte de `JW_ModbusRTU`. Para otros puertos RS-485
 Documentado para:
 
 ```text
-JWPLC ESP32 v2.1.0-alpha.14
+JWPLC ESP32 v2.1.0-alpha.19
 JWPLC_RS485 1.1.0
 JW_RS485 0.1.1
 ```

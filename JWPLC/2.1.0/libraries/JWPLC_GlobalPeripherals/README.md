@@ -135,6 +135,23 @@ if (JWPLC_Time.valid())
 Esto es ideal para HMI, registro de datos y lógica que consulta la hora
 frecuentemente.
 
+## Ejemplos del package
+
+En Arduino IDE: *Archivo → Ejemplos → JWPLC_GlobalPeripherals*.
+
+- `00.Plantilla_Proyecto_JWPLC`: plantilla estándar para empezar un proyecto nuevo (*Archivo → Guardar como*).
+- `01.DigitalIO_Basic`: las 8 entradas se copian a las 8 salidas.
+- `02.Buttons_Basic`: botonera frontal con `pressed()`, `released()` e `isDown()`.
+- `03.RTC_Basic`: fecha y hora del RTC con `JWPLC_Time`.
+- `04.FRAM_Basic`: guardar una estructura y un texto que sobreviven al apagado.
+- `05.microSD_Basic`: escribir y leer un archivo en la microSD.
+- `06.IO_Estado_Escaneo`: vistas ligeras de E/S y hora sin nuevas transacciones SPI/I2C.
+- `07.Buzzer_Basic`: avisos sonoros con `JWPLC_Buzzer`.
+
+Todos corren en placa y en JWPLC Sim.
+
+Los fragmentos de abajo explican la API paso a paso.
+
 ## Ejemplo 1 — Básico: botonera y salida
 
 En este ejemplo:
@@ -574,6 +591,6 @@ periféricos que el runtime ya administra.
 Documentado para:
 
 ```text
-JWPLC ESP32 v2.1.0-alpha.14
+JWPLC ESP32 v2.1.0-alpha.19
 JWPLC_GlobalPeripherals 1.1.0
 ```
