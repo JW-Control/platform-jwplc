@@ -10,6 +10,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <ctype.h>
 #include <math.h>
 #include <string.h>
 
@@ -24,6 +25,10 @@ const uint8_t MAX_EVENTS_POST = 20;      // por envío (límite de JW Cloud)
 const size_t BODY_MAX = 8000;            // JW Cloud acepta hasta 8192 bytes
 const size_t BODY_ROOM = 7200;           // deja lugar para cerrar el JSON
 const uint32_t RESPONSE_TIMEOUT_MS = 8000;
+// La conexión se reusa entre envíos, pero cada hora se abre otra con saludo TLS completo
+// (vuelve a verificar el certificado): ninguna sesión vive para siempre. Sin reanudación por
+// tickets: en TLS 1.2 se saltaría el intercambio de claves nuevo.
+const uint32_t MAX_CONNECTION_MS = 60UL * 60 * 1000;
 const uint8_t MAX_POSTS_PER_ROUND = 4;   // al volver la red, vacía de a poco
 
 struct Var
@@ -176,6 +181,8 @@ struct JWPLC_CloudState
     volatile bool running = false;
     volatile uint8_t status = CLOUD_OFF;
     volatile uint32_t sent = 0;
+    volatile uint32_t connects = 0; // conexiones abiertas (con TLS, saludos completos)
+    uint32_t connectedAt = 0;       // millis() de la última conexión
     char tlsError[32] = "";
 
     void take() { xSemaphoreTake(lock, portMAX_DELAY); }
@@ -363,62 +370,172 @@ void forget(JWPLC_CloudState *s, uint16_t nSamples, uint8_t nEvents, bool withSc
     s->give();
 }
 
-// POST del lote ya armado. Devuelve el código HTTP (0 si no hubo respuesta).
-int post(JWPLC_CloudState *s)
+// Lee una línea de la respuesta (sin "\r\n"). false si se acabó el tiempo o se cerró la conexión.
+bool readLine(Client *c, char *line, size_t room, uint32_t t0)
 {
-    Client *c = s->tls ? (Client *)&s->tlsClient : (Client *)&s->tcpClient;
-    if (!c->connect(s->host, s->port))
-    {
-        if (s->tls && s->tlsClient.lastError() != TLS_ERROR_NO_NETWORK)
-        {
-            copyText(s->tlsError, sizeof(s->tlsError), s->tlsClient.errorString());
-            return -1;
-        }
-        return 0;
-    }
-    const size_t len = strlen(s->body);
-    char head[320];
-    snprintf(head, sizeof(head),
-             "POST /v1/plc/datos HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\n"
-             "Content-Type: application/json\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
-             s->host, s->token, (unsigned)len);
-    c->write((const uint8_t *)head, strlen(head));
-    size_t off = 0;
-    while (off < len)
-    {
-        const size_t w = c->write((const uint8_t *)s->body + off, len - off > 1024 ? 1024 : len - off);
-        if (w == 0)
-            break;
-        off += w;
-    }
-    // Primera línea: "HTTP/1.1 200 OK".
-    char line[40];
-    uint8_t n = 0;
-    int code = 0;
-    const uint32_t t0 = millis();
+    size_t n = 0;
     while (millis() - t0 < RESPONSE_TIMEOUT_MS)
     {
-        const int a = c->available();
-        if (a <= 0)
+        if (c->available() <= 0)
         {
             if (!c->connected())
-                break;
+                return false;
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
         const int ch = c->read();
         if (ch == '\n')
         {
+            if (n > 0 && line[n - 1] == '\r')
+                n--;
             line[n] = '\0';
-            const char *sp = strchr(line, ' ');
-            code = sp ? atoi(sp + 1) : 0;
-            break;
+            return true;
         }
-        if (ch >= 0 && n < sizeof(line) - 1)
+        if (ch >= 0 && n < room - 1)
             line[n++] = (char)ch;
     }
-    c->stop();
+    return false;
+}
+
+// Descarta n bytes del cuerpo. false si no llegaron a tiempo.
+bool skipBytes(Client *c, long n, uint32_t t0)
+{
+    uint8_t tmp[64];
+    while (n > 0 && millis() - t0 < RESPONSE_TIMEOUT_MS)
+    {
+        if (c->available() <= 0)
+        {
+            if (!c->connected())
+                return false;
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        const int r = c->read(tmp, n > (long)sizeof(tmp) ? sizeof(tmp) : (size_t)n);
+        if (r > 0)
+            n -= r;
+    }
+    return n == 0;
+}
+
+bool startsWithNoCase(const char *s, const char *prefix)
+{
+    for (; *prefix; s++, prefix++)
+        if (tolower((unsigned char)*s) != tolower((unsigned char)*prefix))
+            return false;
+    return true;
+}
+
+// Lee la respuesta completa (estado, cabeceras y cuerpo) para que la conexión quede lista para el
+// siguiente envío. Devuelve el código HTTP (0 si no hubo respuesta); keep = la conexión sirve de nuevo.
+int readResponse(Client *c, bool &keep)
+{
+    keep = false;
+    const uint32_t t0 = millis();
+    char line[96];
+    if (!readLine(c, line, sizeof(line), t0))
+        return 0;
+    // "HTTP/1.1 200 OK"
+    const char *sp = strchr(line, ' ');
+    const int code = sp ? atoi(sp + 1) : 0;
+    long length = -1;
+    bool chunked = false, close = false;
+    for (;;)
+    {
+        if (!readLine(c, line, sizeof(line), t0))
+            return code;
+        if (line[0] == '\0')
+            break;
+        if (startsWithNoCase(line, "content-length:"))
+            length = atol(line + 15);
+        else if (startsWithNoCase(line, "transfer-encoding:") && strstr(line, "chunked"))
+            chunked = true;
+        else if (startsWithNoCase(line, "connection:") && (strstr(line, "close") || strstr(line, "Close")))
+            close = true;
+    }
+    if (chunked)
+    {
+        for (;;)
+        {
+            if (!readLine(c, line, sizeof(line), t0))
+                return code;
+            const long n = strtol(line, nullptr, 16);
+            if (n == 0)
+            {
+                readLine(c, line, sizeof(line), t0); // línea vacía final
+                break;
+            }
+            if (!skipBytes(c, n + 2, t0)) // datos + "\r\n"
+                return code;
+        }
+    }
+    else if (length >= 0)
+    {
+        if (!skipBytes(c, length, t0))
+            return code;
+    }
+    else
+        close = true; // sin largo conocido el cuerpo termina al cerrar: no se reusa
+    keep = !close;
     return code;
+}
+
+// POST del lote ya armado. Devuelve el código HTTP (0 si no hubo respuesta, -1 error de TLS).
+// La conexión (y su saludo TLS) se mantiene abierta entre envíos; si el servidor la cerró
+// mientras tanto, se abre otra y se reintenta una vez.
+int post(JWPLC_CloudState *s)
+{
+    Client *c = s->tls ? (Client *)&s->tlsClient : (Client *)&s->tcpClient;
+    const size_t len = strlen(s->body);
+    char head[320];
+    snprintf(head, sizeof(head),
+             "POST /v1/plc/datos HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\n"
+             "Content-Type: application/json\r\nContent-Length: %u\r\n\r\n",
+             s->host, s->token, (unsigned)len);
+    for (uint8_t attempt = 0; attempt < 2; attempt++)
+    {
+        const bool reused = c->connected() && millis() - s->connectedAt < MAX_CONNECTION_MS;
+        if (!reused)
+        {
+            c->stop();
+            if (!c->connect(s->host, s->port))
+            {
+                if (s->tls && s->tlsClient.lastError() != TLS_ERROR_NO_NETWORK)
+                {
+                    copyText(s->tlsError, sizeof(s->tlsError), s->tlsClient.errorString());
+                    return -1;
+                }
+                return 0;
+            }
+            s->connects = s->connects + 1;
+            s->connectedAt = millis();
+        }
+        bool ok = c->write((const uint8_t *)head, strlen(head)) == strlen(head);
+        size_t off = 0;
+        while (ok && off < len)
+        {
+            const size_t w = c->write((const uint8_t *)s->body + off, len - off > 1024 ? 1024 : len - off);
+            if (w == 0)
+                ok = false;
+            off += w;
+        }
+        bool keep = false;
+        const int code = ok ? readResponse(c, keep) : 0;
+        if (!keep)
+            c->stop();
+        // Conexión vieja que el servidor ya había cerrado: otra vez con una nueva.
+        if (code == 0 && reused)
+            continue;
+        return code;
+    }
+    return 0;
+}
+
+void closeConnection(JWPLC_CloudState *s)
+{
+    if (s->tls)
+        s->tlsClient.stop();
+    else
+        s->tcpClient.stop();
 }
 
 void sendPending(JWPLC_CloudState *s)
@@ -437,6 +554,7 @@ void sendPending(JWPLC_CloudState *s)
         if (!JWPLC_Red.isReady())
         {
             s->status = CLOUD_NO_NETWORK;
+            closeConnection(s);
             return;
         }
         if (!buildBody(s, nSamples, nEvents, withSchema))
@@ -480,6 +598,7 @@ void cloudTask(void *arg)
             break;
         vTaskDelayUntil(&last, pdMS_TO_TICKS(s->intervalMs));
     }
+    closeConnection(s);
     s->task = nullptr;
     vTaskDelete(nullptr);
 }
@@ -692,4 +811,9 @@ uint16_t JWPLC_CloudClass::pending()
 uint32_t JWPLC_CloudClass::sentCount()
 {
     return state_ ? state_->sent : 0;
+}
+
+uint32_t JWPLC_CloudClass::connectCount()
+{
+    return state_ ? state_->connects : 0;
 }
