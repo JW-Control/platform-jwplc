@@ -130,6 +130,19 @@ IP    = 192.168.1.50
 Port  = 5000
 ```
 
+## Ejemplos del package
+
+En Arduino IDE: *Archivo → Ejemplos → JWPLC_Ethernet*.
+
+- `01.Ethernet_DHCP_Basic`: IP automática del router y estado de la red.
+- `02.Ethernet_StaticIP_Basic`: IP, puerta de enlace y DNS fijos.
+- `03.Ethernet_Diagnostics`: diagnóstico compacto para distinguir cable, DHCP y sockets.
+
+Los tres corren en placa y en JWPLC Sim. Para que el mismo programa funcione por cable o por WiFi, y para
+HTTP, MQTT, NTP, mDNS, JW Cloud y el panel web, ver `JWPLC_Red` y las librerías de protocolos (alpha.19).
+
+Los fragmentos de abajo explican la API paso a paso.
+
 ## Ejemplo 1 — Básico: DHCP y estado de red
 
 ```cpp
@@ -855,6 +868,6 @@ hardware del producto desde un sketch normal.
 Documentado para:
 
 ```text
-JWPLC ESP32 v2.1.0-alpha.14
+JWPLC ESP32 v2.1.0-alpha.19
 JWPLC_Ethernet 1.0.0
 ```
