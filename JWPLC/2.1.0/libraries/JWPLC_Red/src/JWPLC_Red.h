@@ -27,12 +27,15 @@
 //   cada conexión nueva como JWPLC_RedClient. Lo usan JWPLC_Web y Modbus TCP esclavo.
 // - Como EthernetClient y WiFiClient, el cliente no cierra la conexión al salir de su ámbito:
 //   hay que llamar a stop().
+// - JWPLC_RedUDP es un UDP de Arduino que sale por la red activa al hacer begin() (NTP, mensajes
+//   UDP, descubrimiento). Usa un socket del W5500 mientras está abierto.
 #pragma once
 
 #include <Arduino.h>
 #include <Client.h>
 #include <IPAddress.h>
 #include <JWPLC_Ethernet.h>
+#include <Udp.h>
 
 // Modo elegido (mode()).
 const uint8_t RED_MODE_ETHERNET = 1;
@@ -155,4 +158,53 @@ private:
     void *wifi_ = nullptr; // WiFiServer (enganche de JWPLC_WiFi)
     bool wifiListening_ = false;
     bool preferWiFi_ = false; // alterna para atender las dos redes por igual
+};
+
+// UDP por la red activa al momento de begin(): EthernetUDP por cable o WiFiUDP por WiFi.
+//
+//   JWPLC_RedUDP udp;
+//   udp.begin(0);                                  // puerto local libre (0 = cualquiera)
+//   udp.beginPacket("pool.ntp.org", 123); udp.write(datos, 48); udp.endPacket();
+//   if (udp.parsePacket() > 0) { udp.read(respuesta, 48); }
+//   udp.stop();
+//
+// Si la red cambia (se desenchufa el cable en modo automático), hay que volver a llamar a begin().
+class JWPLC_RedUDP : public UDP
+{
+public:
+    JWPLC_RedUDP();
+    ~JWPLC_RedUDP();
+
+    uint8_t begin(uint16_t port) override;
+    void stop() override;
+
+    int beginPacket(IPAddress ip, uint16_t port) override;
+    int beginPacket(const char *host, uint16_t port) override;
+    int endPacket() override;
+    size_t write(uint8_t b) override;
+    size_t write(const uint8_t *buf, size_t size) override;
+    using Print::write;
+
+    int parsePacket() override;
+    int available() override;
+    int read() override;
+    int read(unsigned char *buf, size_t len) override;
+    int read(char *buf, size_t len) override;
+    int peek() override;
+    void flush() override;
+
+    IPAddress remoteIP() override;
+    uint16_t remotePort() override;
+
+    // Red por la que quedó abierto (RED_NONE si no hay).
+    uint8_t network();
+
+private:
+    JWPLC_RedUDP(const JWPLC_RedUDP &) = delete;
+    JWPLC_RedUDP &operator=(const JWPLC_RedUDP &) = delete;
+    UDP *current();
+
+    EthernetUDP ethernet_;
+    UDP *wifi_ = nullptr; // WiFiUDP propio (enganche de JWPLC_WiFi)
+    uint8_t network_ = RED_NONE;
 };

@@ -30,8 +30,9 @@ void loop()
 
 ```text
 Capa física     JWPLC_Ethernet (W5500)        JWPLC_WiFi (radio del ESP32)
-Capa común      JWPLC_Red: modo + JWPLC_RedClient
-Protocolos      HTTP, HTTPS (JWPLC_TLS), MQTT, JW Cloud (JWPLC_Cloud)   ← próximas
+Capa común      JWPLC_Red: modo + JWPLC_RedClient (TCP) + JWPLC_RedServer + JWPLC_RedUDP
+Cifrado         JWPLC_TLS (HTTPS, MQTTS, JW Cloud)
+Protocolos      JWPLC_HTTP · JWPLC_MQTT · JWPLC_NTP · JWPLC_MDNS · JWPLC_Cloud · JWPLC_Web
 ```
 
 ## API
@@ -81,6 +82,20 @@ void loop()
 - Como `EthernetClient` y `WiFiClient`, un `JWPLC_RedClient` se puede copiar y no cierra la conexión al
   salir de su ámbito: siempre `stop()`.
 - Base común de `JWPLC_Web` y de Modbus TCP esclavo por WiFi.
+
+## UDP: `JWPLC_RedUDP`
+
+```cpp
+JWPLC_RedUDP udp;
+udp.begin(0);                                   // puerto local libre
+udp.beginPacket("pool.ntp.org", 123); udp.write(datos, 48); udp.endPacket();
+if (udp.parsePacket() > 0) { udp.read(respuesta, 48); }
+udp.stop();
+```
+
+- Es un `UDP` de Arduino que sale por la red activa al hacer `begin()`: `EthernetUDP` por cable o
+  `WiFiUDP` por WiFi. Si la red cambia, volver a llamar a `begin()`.
+- Usa un socket del W5500 mientras está abierto. Lo usa `JWPLC_NTP`.
 
 ## WiFi opcional
 

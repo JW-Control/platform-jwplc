@@ -16,6 +16,7 @@ void jwplc_red_wifi_server_begin(void *server) __attribute__((weak));
 void jwplc_red_wifi_server_end(void *server) __attribute__((weak));
 void jwplc_red_wifi_server_delete(void *server) __attribute__((weak));
 Client *jwplc_red_wifi_server_accept(void *server) __attribute__((weak));
+UDP *jwplc_red_wifi_new_udp() __attribute__((weak));
 
 // ---------------------------------------------------------------- JWPLC_Red
 
@@ -431,4 +432,143 @@ JWPLC_RedClient JWPLC_RedServer::available()
             acceptWiFi(out);
     }
     return out;
+}
+
+// ---------------------------------------------------------------- JWPLC_RedUDP
+
+JWPLC_RedUDP::JWPLC_RedUDP() = default;
+
+JWPLC_RedUDP::~JWPLC_RedUDP()
+{
+    stop();
+    delete wifi_;
+}
+
+UDP *JWPLC_RedUDP::current()
+{
+    if (network_ == RED_ETHERNET)
+        return &ethernet_;
+    if (network_ == RED_WIFI)
+        return wifi_;
+    return nullptr;
+}
+
+uint8_t JWPLC_RedUDP::begin(uint16_t port)
+{
+    stop();
+    network_ = JWPLC_Red.active();
+    if (network_ == RED_WIFI)
+    {
+        if (wifi_ == nullptr && jwplc_red_wifi_new_udp != nullptr)
+            wifi_ = jwplc_red_wifi_new_udp();
+        if (wifi_ == nullptr)
+            network_ = RED_NONE;
+    }
+    UDP *u = current();
+    if (u == nullptr)
+        return 0;
+    // Puerto 0: uno libre de la zona alta (como hace el sistema operativo en una PC).
+    if (port == 0)
+        port = (uint16_t)(49152 + (esp_random() % 16000));
+    const uint8_t ok = u->begin(port);
+    if (!ok)
+        network_ = RED_NONE;
+    return ok;
+}
+
+void JWPLC_RedUDP::stop()
+{
+    UDP *u = current();
+    if (u != nullptr)
+        u->stop();
+    network_ = RED_NONE;
+}
+
+int JWPLC_RedUDP::beginPacket(IPAddress ip, uint16_t port)
+{
+    UDP *u = current();
+    return u != nullptr ? u->beginPacket(ip, port) : 0;
+}
+
+int JWPLC_RedUDP::beginPacket(const char *host, uint16_t port)
+{
+    UDP *u = current();
+    return u != nullptr ? u->beginPacket(host, port) : 0;
+}
+
+int JWPLC_RedUDP::endPacket()
+{
+    UDP *u = current();
+    return u != nullptr ? u->endPacket() : 0;
+}
+
+size_t JWPLC_RedUDP::write(uint8_t b)
+{
+    UDP *u = current();
+    return u != nullptr ? u->write(b) : 0;
+}
+
+size_t JWPLC_RedUDP::write(const uint8_t *buf, size_t size)
+{
+    UDP *u = current();
+    return u != nullptr ? u->write(buf, size) : 0;
+}
+
+int JWPLC_RedUDP::parsePacket()
+{
+    UDP *u = current();
+    return u != nullptr ? u->parsePacket() : 0;
+}
+
+int JWPLC_RedUDP::available()
+{
+    UDP *u = current();
+    return u != nullptr ? u->available() : 0;
+}
+
+int JWPLC_RedUDP::read()
+{
+    UDP *u = current();
+    return u != nullptr ? u->read() : -1;
+}
+
+int JWPLC_RedUDP::read(unsigned char *buf, size_t len)
+{
+    UDP *u = current();
+    return u != nullptr ? u->read(buf, len) : -1;
+}
+
+int JWPLC_RedUDP::read(char *buf, size_t len)
+{
+    return read((unsigned char *)buf, len);
+}
+
+int JWPLC_RedUDP::peek()
+{
+    UDP *u = current();
+    return u != nullptr ? u->peek() : -1;
+}
+
+void JWPLC_RedUDP::flush()
+{
+    UDP *u = current();
+    if (u != nullptr)
+        u->flush();
+}
+
+IPAddress JWPLC_RedUDP::remoteIP()
+{
+    UDP *u = current();
+    return u != nullptr ? u->remoteIP() : IPAddress();
+}
+
+uint16_t JWPLC_RedUDP::remotePort()
+{
+    UDP *u = current();
+    return u != nullptr ? u->remotePort() : 0;
+}
+
+uint8_t JWPLC_RedUDP::network()
+{
+    return current() != nullptr ? network_ : RED_NONE;
 }
