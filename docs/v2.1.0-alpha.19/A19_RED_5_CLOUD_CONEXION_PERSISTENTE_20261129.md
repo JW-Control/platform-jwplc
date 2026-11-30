@@ -2,7 +2,7 @@
 
 ```text
 A19_RED_5_CLOUD_KEEPALIVE_SIM=PASS
-A19_RED_5_CLOUD_KEEPALIVE_PLACA=PENDING
+A19_RED_5_CLOUD_KEEPALIVE_PLACA=PASS
 ```
 
 ## Qué cambia
@@ -27,5 +27,12 @@ Servidor: JW Cloud sube `keepAliveTimeout` de Node de 5 s a 75 s (si no, cerraba
 
 - `[ejecutado]` Sim (`cli/jwsim-net.mjs`, arquitectura 01 contra `scripts/cloud-dev.mjs` local,
   sin TLS): con `keepAliveTimeout` de 5 s, `envios=5 conexiones=5`; con 75 s, `envios=8 conexiones=1`.
-- `[no verificado]` placa: 30 min por cable contra ota.jw-control.com (TLS), prueba desconectando
-  el cable y por WiFi. Referencia anterior por cable: mínimo libre 176 300 B, 18/18 envíos en 3 min.
+- `[ejecutado]` placa (JWPLC Basic, COM4, solo Ethernet, ota.jw-control.com con TLS, 29/11):
+  ~44 min en línea, 260 envíos OK y 0 errores con **2 conexiones TLS** (la inicial y la de la
+  reconexión); antes habrían sido 260. Railway no cortó la conexión inactiva (servidor aún con
+  `keepAliveTimeout` de 5 s). Heap mínimo 176 256 B y bloque máximo 110 580 B, iguales a la base
+  (176 300 / 110 580); libre estable 183 896 B con la sesión abierta (~55 kB fijos). Flash 16 %.
+  Sin resets ni errores TLS.
+- `[ejecutado]` cable desconectado ~47 s: «SIN RED» a los 5,4 s, 5 muestras guardadas; al
+  reconectar, «EN LINEA» 9,5 s después con saludo completo y las 5 pendientes en un solo envío.
+- `[no verificado]` cierre forzado a la hora (la sesión más larga duró ~43 min) y WiFi con esta rama.
