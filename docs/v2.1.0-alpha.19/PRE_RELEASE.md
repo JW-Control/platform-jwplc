@@ -1,8 +1,5 @@
 # v2.1.0-alpha.19 — Panel web con usuarios, red por cable o WiFi y una placa por package
 
-> **Borrador de cierre (28/11).** Ya entraron todas las features de la línea (#253, #256, #257 y #255). Falta
-> completar versiones y SHA al publicar.
-
 **Canal:** PreRelease de desarrollo (índice dev). No sustituye a `v2.0.0` estable.
 **Origen:** línea `JWPLC-Sim`, rama `v2.1.0-alpha.19/JWPLC-Sim/main`. Se publica sobre la 2.1.0-alpha.18.
 
@@ -47,22 +44,39 @@ alpha futura. Con esa placa oculta, `JW_RTC` del package no enlaza (ya pasaba en
   **`JWPLC_WebScreen` sale del package:** los sketches que la usen pasan a `JWPLC_Web` (la pantalla en vivo es su
   pestaña **Pantalla**).
 
+- **Protocolos de internet 0.1.0** (PR #259, d68efe2): `JWPLC_NTP` (hora exacta con zona horaria), `JWPLC_MQTT`
+  (publicar, suscribirse, último deseo y MQTTS), `JWPLC_HTTP` (GET/POST, HTTPS para webhooks y APIs) y `JWPLC_MDNS`
+  (`equipo.local`). Trabajan en una tarea aparte: el `loop()` nunca espera a la red. El ejemplo
+  `JWPLC_Red/04.Red_Protocolos_Juntos` usa los cinco a la vez.
+- **JW Cloud con conexión persistente** (PR #260, bb9ffa1): un saludo TLS por hora en lugar de uno por envío, y
+  reconexión sola (47 s tras cortar la red, en placa).
+- **READMEs educativos** (PR #261): cada librería nueva trae su guía (qué hace, cómo se usa, ejemplos y límites) y las
+  antiguas listan sus ejemplos del package.
+
 ## Instalación
 
 1. Package: en Arduino IDE, con el índice dev (ver README), actualizar **JWPLC** a 2.1.0-alpha.19. Opcional:
    **ESP Board** para un ESP32 genérico (ver arriba).
-2. OpenPLC Editor: *(se completa al cierre: versión de la JWPLC Edition que acompaña a esta alpha)*.
-3. JWPLC Sim 0.7.0 trae el curso C++ completo hasta la Unidad 9, incluida la Unidad 8 (Ethernet, Modbus TCP y
-   panel web), y la Unidad 5 del curso IEC (Comunicaciones).
+2. OpenPLC Editor: la JWPLC Edition **4.3.3-jwplc.4** trae el HMI Designer y el VPP de esta alpha (el VPP no cambia
+   desde 2.1.0-alpha.17; el Designer limita el QR de WiFi a 32 caracteres de red y 63 de clave). Mientras su Release
+   no esté publicada, sirve la 4.3.3-jwplc.3.
+3. JWPLC Sim 0.7.0 trae el curso C++ completo: 63 lecciones en 10 unidades, con la Unidad 8 (Ethernet, Modbus TCP y
+   panel web) y la nueva **Unidad 10 Conectividad e IoT** (red, NTP, mDNS, MQTT, HTTP y JW Cloud), la Unidad 5 del
+   curso IEC (Comunicaciones) y la arquitectura 04 (tablero de dos variadores y un motor con inversión).
 
 ## Verificación
 
-*(Se completa al cierre en `ALPHA19_STATUS.md` §3.)* Hechas hasta ahora:
+Detalle y gates en [ALPHA19_STATUS.md](ALPHA19_STATUS.md) §3. Resumen:
 
-- #253 y #256: pruebas de instalación y compilación con arduino-cli 1.3.1 en la nube
-  ([A19_LIBRERIAS_POR_PLACA_20261128.md](A19_LIBRERIAS_POR_PLACA_20261128.md) §4) y `SIM_REGRESSION` en verde.
-- Pendiente: Arduino IDE 2.3.10 en la PC del propietario con el índice de la PreRelease (menú Ejemplos con las
-  dos placas y actualizar desde alpha.18 con ESP32 Board elegida).
+- **En placa (JWPLC Basic, propietario):** RAM suficiente con TLS, conexión persistente a JW Cloud y reconexión a
+  los 47 s.
+- **Compilación ESP32 real** de todos los ejemplos nuevos (arduino-cli, nube) y **benchmark en la PC del
+  propietario** ([A19_BENCHMARK_COMPILACION_20261130.md](A19_BENCHMARK_COMPILACION_20261130.md)): 39 compilaciones
+  sin errores ni warnings; `05.HMI_Plantilla_Caldera` limpia en 17,3 s y editar en 11,7 s, mismos bytes que alpha.18.
+- **JWPLC Sim:** pruebas de cada ejemplo nuevo, `JWSIM_PROTOCOLOS` (NTP, MQTT, HTTP y mDNS reales contra servicios
+  locales), `JWSIM_WEB` y `SIM_REGRESSION` en verde.
+- Pendiente en taller: WiFi real (cambio de cable a WiFi, punto de acceso con QR), mDNS desde celulares, MQTTS y
+  HTTPS contra servicios de internet, y Arduino IDE 2.3.10 con el índice de la PreRelease.
 
 ## Limitaciones conocidas
 
@@ -76,7 +90,7 @@ alpha futura. Con esa placa oculta, `JW_RTC` del package no enlaza (ya pasaba en
 |---|---|---|
 | Package `jwplc:esp32` («JWPLC») | 2.1.0-alpha.19 | `release/v2.1.x` al publicar |
 | Package `jwesp:esp32` («ESP Board») | 2.1.0-alpha.19 | armado al publicar desde el mismo árbol (`jwplc_esp32_generico.py`) |
-| HMI Designer | *(al cierre)* | |
-| VPP JWPLC Basic | *(al cierre)* | |
-| OpenPLC Editor – JWPLC Edition | *(al cierre)* | |
-| JWPLC Sim (gate `SIM_REGRESSION`) | 0.7.0 | jwplc-sim `feature/alpha19` en la corrida del PR de cierre |
+| HMI Designer | 2.1.0-alpha.19 | `bb9ffa1` |
+| VPP JWPLC Basic | 2.1.0-alpha.17 (sin cambios) | `bb9ffa1` |
+| OpenPLC Editor – JWPLC Edition | 4.3.3-jwplc.4 | openplc-editor PR #24 |
+| JWPLC Sim (gate `SIM_REGRESSION`) | 0.7.0 | jwplc-sim `feature/alpha19` |
