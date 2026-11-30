@@ -6,7 +6,7 @@ Actualizado: `2026-11-30` (feature de cierre: todas las features fusionadas, REA
 
 | Repo | Rol | Rama | SHA / estado |
 |---|---|---|---|
-| platform-jwplc | Base de la línea | `v2.1.0-alpha.19/JWPLC-Sim/main` | `bb9ffa1` + #261 + #258 |
+| platform-jwplc | Base de la línea | `v2.1.0-alpha.19/JWPLC-Sim/main` | `e97e35e` (#261) + #258 |
 | platform-jwplc | Cierre | `v2.1.0-alpha.19/JWPLC-Sim/feature/cierre` | PR #258 hacia `…/main` |
 | openplc-editor | Designer / VPP empaquetados | `PLATFORM_DESIGNER_SHA` / `PLATFORM_VPP_SHA` | platform `bb9ffa1` (PR #24, 4.3.3-jwplc.4) |
 | jwplc-sim | Línea | `feature/alpha19` | 0.7.0; `package.lock` pasa a `v2.1.0-alpha.19` al publicar |
@@ -22,7 +22,7 @@ Actualizado: `2026-11-30` (feature de cierre: todas las features fusionadas, REA
 | #255 | `…/feature/wifi-y-red` | `9bfacac` | `JWPLC_WiFi`, `JWPLC_Red`, `JWPLC_TLS`, `JWPLC_Cloud` 0.1.0 ([A19_RED_1](A19_RED_1_WIFI_RED_20261128.md)–[3](A19_RED_3_CLOUD_20261128.md)) |
 | #259 | `…/feature/protocolos` | `d68efe2` | `JWPLC_NTP`, `JWPLC_MQTT`, `JWPLC_HTTP`, `JWPLC_MDNS` 0.1.0 ([A19_RED_4](A19_RED_4_PROTOCOLOS_20261128.md)) |
 | #260 | `…/feature/cloud-keepalive` | `bb9ffa1` | JW Cloud con conexión persistente ([A19_RED_5](A19_RED_5_CLOUD_CONEXION_PERSISTENTE_20261129.md)) |
-| #261 | `…/feature/readmes-educativos` | — | READMEs educativos de las librerías ([A19_DOCS_1](A19_DOCS_1_READMES_EDUCATIVOS_20261130.md)) |
+| #261 | `…/feature/readmes-educativos` | `e97e35e` | READMEs educativos de las librerías ([A19_DOCS_1](A19_DOCS_1_READMES_EDUCATIVOS_20261130.md)) |
 | #258 | `…/feature/cierre` | — | README del package, `PRE_RELEASE.md`, benchmark y este estado |
 
 Librerías en modo fuente durante la línea: las 9 de red nuevas (`JWPLC_Red`, `JWPLC_WiFi`, `JWPLC_TLS`, `JWPLC_Cloud`,
