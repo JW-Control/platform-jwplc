@@ -17,6 +17,12 @@
   Antes de usar:
   - Cambiar SERVER_IP por la dirección del equipo Server real.
 
+  Para probarlo:
+  - Otro JWPLC con 01.ModbusTCP_Server (HR0..HR1 = 40001..40002), o el
+    Simulador de JW Modbus Tool por TCP con SERVER_IP = IP de la PC.
+  - En JWPLC Sim: jwsim-net con --host 192.168.0.100=127.0.0.1 lleva la
+    conexión al Server que corre en la PC.
+
   Importante:
   - Ethernet se inicializa y mantiene desde el runtime JWPLC.
   - No llamar Ethernet.begin() ni JWPLC_Ethernet.begin().
