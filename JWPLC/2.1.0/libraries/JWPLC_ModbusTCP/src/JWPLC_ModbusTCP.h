@@ -282,6 +282,7 @@ private:
     EthernetClient _peers[MAX_SOCK_NUM];
     uint16_t _peerPort[MAX_SOCK_NUM];
     uint32_t _peerLastRxMs[MAX_SOCK_NUM];
+    uint32_t _lastPeerSweepMs = 0;
     uint8_t _peerSocket;
     uint8_t _peerMask;
 
@@ -328,6 +329,7 @@ private:
     void forgetAllPeers();
     void notePeerActivity(uint32_t nowMs);
     bool reapIdlePeer(uint32_t nowMs);
+    void forgetClosedPeersLocked(uint32_t nowMs);
     bool unitIdAccepted(uint8_t unitId) const;
     bool serviceDeferredDrop();
     void ensureServerListening();

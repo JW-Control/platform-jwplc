@@ -157,10 +157,34 @@ lee dos Holding Registers empezando en la dirección interna 0.
 
 ## Ejemplos del package
 
-En Arduino IDE: *Archivo → Ejemplos → JWPLC_ModbusTCP*. Los dos corren también en JWPLC Sim.
+En Arduino IDE: *Archivo → Ejemplos → JWPLC_ModbusTCP*. Los tres corren también en JWPLC Sim.
 
-- `01.ModbusTCP_Server`: server con Coils, Discrete Inputs, Holding e Input Registers (mapa en el encabezado del sketch).
-- `02.ModbusTCP_Client`: client cooperativo que lee dos Holding Registers (FC03) de otro equipo.
+| Ejemplo | Qué hace | Funciones |
+|---|---|---|
+| `01.ModbusTCP_Server` | Publica I0_0..I0_7 y deja que la PC maneje Q0_0..Q0_7; si nadie consulta en 5 s, apaga las salidas | FC01–FC06, FC15, FC16 |
+| `02.ModbusTCP_Client` | Lee dos Holding Registers de otro equipo cada segundo | FC03 |
+| `03.ModbusTCP_Client_Espejo_IO` | Une dos JWPLC: las entradas de cada uno mueven las salidas del otro (el otro corre `01`) | FC02, FC15, FC04 |
+
+Mapa de `01.ModbusTCP_Server` (offset de la API y numeración clásica de SCADA y JW Modbus Tool):
+
+| Tabla | Offset | Clásica | Contenido |
+|---|---|---|---|
+| Coils | 0..7 | 00001..00008 | órdenes para Q0_0..Q0_7 |
+| Discrete Inputs | 0..7 | 10001..10008 | I0_0..I0_7 |
+| Input Registers | 0..3 | 30001..30004 | segundos encendido, entradas, salidas, peticiones atendidas |
+| Holding Registers | 0..7 | 40001..40008 | libres para la aplicación |
+
+### Probar con JW Modbus Tool
+
+1. Cargar `01.ModbusTCP_Server` y anotar la IP que imprime el Monitor serie.
+2. En JW Modbus Tool: conexión **TCP**, esa IP, puerto **502**, Unit ID **1**
+   (en JWPLC Sim: `127.0.0.1`, puerto **1502**).
+3. *Lecturas*: FC02 0..7 muestra las entradas; FC05 o FC15 sobre las Coils
+   enciende las salidas; FC06 en el 40001 aparece en el Monitor serie.
+
+Para `03.ModbusTCP_Client_Espejo_IO` sin un segundo PLC, el *Simulador* de JW
+Modbus Tool hace de Server: dispositivo Unit ID 1 por TCP en la PC y, en el
+sketch, `SERVER_IP` = IP de la PC.
 
 Los fragmentos de abajo explican la API paso a paso.
 
@@ -880,6 +904,6 @@ No se recomienda implementar Modbus TCP directamente sobre
 Documentado para:
 
 ```text
-JWPLC ESP32 v2.1.0-alpha.19
+JWPLC ESP32 v2.1.0-alpha.20
 JWPLC_ModbusTCP 0.1.0
 ```
