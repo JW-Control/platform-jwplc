@@ -42,7 +42,7 @@ A20_RELEASE_ESP_BOARD_WORKFLOW=PASS          # jwplc_esp32_generico.py + prepare
 SIM_REGRESSION=PASS                          # 147/147 y paridad (PR #266)
 A20_MBTCP_PLACA=PENDING                      # taller: JW Modbus Tool contra la placa, dos JWPLC con 01 y 03
 A20_OPENPLC_TCP_WINDOWS=PENDING              # taller: Conectar y depurar por TCP en Windows
-A20_BENCHMARK_PC_PROPIETARIO=PENDING         # regla: benchmark tras regenerar un .a (02.ModbusTCP_Client)
+A20_BENCHMARK_PC_PROPIETARIO=PASS            # A20_BENCHMARK_COMPILACION_20261204.md: sin regresión, 02 con bytes idénticos
 A20_H4_CIERRE=IN_PROGRESS
 ```
 
