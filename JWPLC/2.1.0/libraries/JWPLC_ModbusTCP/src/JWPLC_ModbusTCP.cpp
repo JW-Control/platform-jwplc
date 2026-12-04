@@ -1051,6 +1051,40 @@ bool JWPLC_ModbusTCPClass::reapIdlePeer(uint32_t nowMs)
     return false;
 }
 
+// Olvida las conexiones en espera que el Client ya cerró. EthernetServer
+// desconecta solo el socket en CLOSE_WAIT sin datos, pero la máscara de peers
+// seguía con ese bit hasta el plazo de inactividad (60 s) y clientConnected()
+// decía que había un Client. Se revisa cada 250 ms, con el bus ya tomado.
+void JWPLC_ModbusTCPClass::forgetClosedPeersLocked(uint32_t nowMs)
+{
+    if (_peerMask == 0 || (uint32_t)(nowMs - _lastPeerSweepMs) < 250U)
+    {
+        return;
+    }
+    _lastPeerSweepMs = nowMs;
+
+    for (uint8_t i = 0; i < MAX_SOCK_NUM; ++i)
+    {
+        if ((_peerMask & (1U << i)) == 0)
+        {
+            continue;
+        }
+
+        uint8_t status = 0;
+        const auto probe = _peers[i].jwplcProbeSocketStatus(status);
+        if (probe == jwplc_w5500_candidate::StatusReadOutcome::BusBusy)
+        {
+            return; // se reintenta en la próxima pasada
+        }
+        if (probe == jwplc_w5500_candidate::StatusReadOutcome::Stale ||
+            (status != 0x17U /* SnSR::ESTABLISHED */ &&
+             status != 0x1CU /* SnSR::CLOSE_WAIT */))
+        {
+            forgetPeer(i);
+        }
+    }
+}
+
 void JWPLC_ModbusTCPClass::dropClient()
 {
     forgetPeer(_peerSocket);
@@ -1151,6 +1185,7 @@ void JWPLC_ModbusTCPClass::serviceServer()
         }
 
         EthernetClient candidate = _server.available();
+        forgetClosedPeersLocked(now);
 
         bool intConfigured = false;
         uint16_t peerPort = 0;
