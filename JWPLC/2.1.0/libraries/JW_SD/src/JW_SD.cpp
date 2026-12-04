@@ -346,6 +346,7 @@ JW_SD::JW_SD()
       _cardRecoveryRequired(false),
       _cardRawChangedMs(0),
       _lastRemountAttemptMs(0),
+      _remountFailures(0),
       _mountGeneration(0),
       _lockCallback(nullptr),
       _unlockCallback(nullptr),
@@ -590,6 +591,14 @@ void JW_SD::serviceCardLifecycle()
                 JW_SD_ERR_NO_CARD);
         }
 
+        // Tarjeta retirada o reinsertada: la siguiente
+        // tarjeta se intenta montar sin esperar el plazo largo.
+        _remountFailures =
+            0;
+
+        _lastRemountAttemptMs =
+            0;
+
         return;
     }
 
@@ -635,27 +644,56 @@ void JW_SD::serviceCardLifecycle()
     }
 
     if (
+        _lastRemountAttemptMs != 0 &&
         (uint32_t)(
             now -
             _lastRemountAttemptMs) <
-        REMOUNT_RETRY_MS)
+        remountRetryMs())
     {
         return;
     }
 
     _lastRemountAttemptMs =
-        now;
+        (now == 0) ? 1 : now;
 
     if (mountCard(true))
     {
         _cardRecoveryRequired =
             false;
 
+        _remountFailures =
+            0;
+
         return;
+    }
+
+    if (_remountFailures < 255)
+    {
+        ++_remountFailures;
     }
 
     _cardRecoveryRequired =
         true;
+}
+
+uint32_t JW_SD::remountRetryMs() const
+{
+    // 500 ms, 1 s, 2 s, ... hasta REMOUNT_RETRY_MAX_MS.
+    uint32_t ms =
+        REMOUNT_RETRY_MS;
+
+    for (
+        uint8_t i = 1;
+        i < _remountFailures &&
+        ms < REMOUNT_RETRY_MAX_MS;
+        ++i)
+    {
+        ms *= 2;
+    }
+
+    return (ms > REMOUNT_RETRY_MAX_MS)
+               ? REMOUNT_RETRY_MAX_MS
+               : ms;
 }
 
 bool JW_SD::begin()
@@ -710,6 +748,14 @@ bool JW_SD::begin()
 
     _cardRecoveryRequired =
         !mounted;
+
+    // Un fallo en begin() cuenta como el primer intento:
+    // el reintento automático espera REMOUNT_RETRY_MS desde aquí.
+    _remountFailures =
+        mounted ? 0 : 1;
+
+    _lastRemountAttemptMs =
+        mounted ? 0 : ((_cardRawChangedMs == 0) ? 1 : _cardRawChangedMs);
 
     return mounted;
 }
