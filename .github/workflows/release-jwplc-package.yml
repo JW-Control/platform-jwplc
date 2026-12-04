@@ -165,6 +165,19 @@ jobs:
           git show origin/main:JWPLC/package_jwplc_index_dev.json > JWPLC/package_jwplc_index_dev.json
           git show origin/main:JWPLC/package_jwplc_index.json > JWPLC/package_jwplc_index.json
 
+      - name: Armar la plataforma ESP Board (jwesp)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Se arma desde el mismo core del package; trae de GitHub los ejemplos de arduino-esp32.
+          python JWPLC/tools/jwplc_esp32_generico.py \
+            --source "$SOURCE_FOLDER" \
+            --out "$RUNNER_TEMP/esp32-generico"
+          test -f "$RUNNER_TEMP/esp32-generico/$BASE_VERSION/boards.txt"
+          test -f "$RUNNER_TEMP/esp32-generico/$BASE_VERSION/platform.txt"
+          echo "ESP_BOARD_PLATFORM=PASS"
+
       - name: Preparar ZIP e índices
         id: prepare
         shell: bash
@@ -175,6 +188,7 @@ jobs:
             --version "$VERSION" \
             --channel auto \
             --source-folder "$SOURCE_FOLDER" \
+            --generic-folder "$RUNNER_TEMP/esp32-generico/$BASE_VERSION" \
             --recreate-zip \
             --archive-root-mode folder \
             --repo-full-name "$GITHUB_REPOSITORY" \
@@ -313,6 +327,7 @@ jobs:
           - Versión: ${{ steps.prepare.outputs.version }}
           - Canal: ${{ steps.prepare.outputs.channel }}
           - ZIP: ${{ steps.prepare.outputs.zip_name }}
+          - ZIP ESP Board: ${{ steps.prepare.outputs.generic_zip_name }}
           - Checksum: ${{ steps.prepare.outputs.checksum }}
           - Size: ${{ steps.prepare.outputs.size }} bytes
           - Actualiza índice público: ${{ steps.prepare.outputs.update_public }}
@@ -368,7 +383,13 @@ jobs:
             PRERELEASE_FLAG="--prerelease"
           fi
 
-          gh release create "$TAG" "$ZIP_FILE" \
+          GENERIC_ZIP="${{ steps.prepare.outputs.generic_zip_file }}"
+          if [[ -z "$GENERIC_ZIP" || ! -f "$GENERIC_ZIP" ]]; then
+            echo "Falta el ZIP de ESP Board (jwesp)"
+            exit 1
+          fi
+
+          gh release create "$TAG" "$ZIP_FILE" "$GENERIC_ZIP" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "${{ steps.prepare.outputs.release_title }}" \
@@ -381,6 +402,7 @@ jobs:
           name: jwplc-package-${{ steps.prepare.outputs.version }}
           path: |
             ${{ steps.prepare.outputs.zip_file }}
+            ${{ steps.prepare.outputs.generic_zip_file }}
             JWPLC/package_jwplc_index_dev.json
             JWPLC/package_jwplc_index.json
           if-no-files-found: error
