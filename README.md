@@ -1,6 +1,6 @@
 # JWPLC Platform for Arduino IDE
 
-<!-- JWPLC_RELEASE_VERSION: 2.1.0-alpha.19 -->
+<!-- JWPLC_RELEASE_VERSION: 2.1.0-alpha.20 -->
 
 Package oficial de **JW Control** para programar el **JWPLC Basic** desde
 Arduino IDE y Arduino CLI.
@@ -11,9 +11,13 @@ sketch. Tu programa se ocupa solo de la lógica de la máquina.
 
 ---
 
-## Descargas · v2.1.0-alpha.19: red por cable o WiFi, panel web con usuarios y JW Cloud
+## Descargas · v2.1.0-alpha.20: Modbus TCP listo para un SCADA y entre dos JWPLC
 
-El JWPLC Basic se conecta: por cable o por WiFi con la misma API, con su **panel web** con usuarios (variables,
+Ejemplos de Modbus TCP ligados a las entradas y salidas del equipo: el JWPLC Basic como Server para un SCADA, una
+HMI o JW Modbus Tool (con apagado de salidas si se pierde la comunicación), y dos JWPLC que se copian sus E/S por
+Ethernet. Además, `clientConnected()` detecta al instante cuando el SCADA se desconecta.
+
+Sigue todo lo de alpha.19: el JWPLC Basic se conecta por cable o por WiFi con la misma API, con su **panel web** con usuarios (variables,
 consignas, alarmas, tendencias y la pantalla en vivo), hora de internet, MQTT, avisos por HTTP, nombre en la red
 (`pozo1.local`) y **JW Cloud** para verlo desde cualquier lugar. Programa en **Ladder** desde OpenPLC Editor, con el
 **HMI Designer** incluido, y prueba todo en el **JWPLC Sim** antes de subirlo.
@@ -22,14 +26,14 @@ consignas, alarmas, tendencias y la pantalla en vivo), hora de internet, MQTT, a
 |---|---|---|
 | **OpenPLC Editor – JWPLC Edition 4.3.3-jwplc.3** | [⬇ Instalador Windows x64](https://github.com/JW-Control/openplc-editor/releases/download/jwplc-editor-v4.3.3-jwplc.3/OpenPLC-Editor.exe) | Editor OpenPLC con el HMI Designer adentro |
 | **Paquete de placas JWPLC Basic (VPP) 2.1.0-alpha.17** | [⬇ VPP firmado](https://github.com/JW-Control/openplc-editor/releases/download/jwplc-editor-v4.3.3-jwplc.3/JWPLC-Basic.vpp) | Se importa en OpenPLC Editor: placa JWPLC BASIC |
-| **JWPLC HMI Designer 2.1.0-alpha.19** | [⬇ Instalador](https://github.com/JW-Control/platform-jwplc/releases/download/v2.1.0-alpha.19/HMI-Designer-Setup.exe) · [⬇ Portable](https://github.com/JW-Control/platform-jwplc/releases/download/v2.1.0-alpha.19/HMI-Designer-Portable.exe) | Solo para usarlo con sketches de Arduino IDE (en OpenPLC ya viene incluido) |
+| **JWPLC HMI Designer 2.1.0-alpha.20** | [⬇ Instalador](https://github.com/JW-Control/platform-jwplc/releases/download/v2.1.0-alpha.20/HMI-Designer-Setup.exe) · [⬇ Portable](https://github.com/JW-Control/platform-jwplc/releases/download/v2.1.0-alpha.20/HMI-Designer-Portable.exe) | Solo para usarlo con sketches de Arduino IDE (en OpenPLC ya viene incluido) |
 | **JWPLC Sim 0.7.0** (simulador del JWPLC Basic) | [⬇ Instalador y portable](https://github.com/JW-Control/jwplc-sim/releases/latest) · [repositorio](https://github.com/JW-Control/jwplc-sim) | Probar sketches y proyectos de OpenPLC en la PC, sin placa; curso con 63 lecciones |
 
-Requisitos: Windows 10/11 de 64 bits y el package **JWPLC 2.1.0-alpha.19** instalado (ver
+Requisitos: Windows 10/11 de 64 bits y el package **JWPLC 2.1.0-alpha.20** instalado (ver
 [Instalación](#instalación)). Los instaladores no tienen firma de código: si Windows SmartScreen avisa, pulsa
 **Más información → Ejecutar de todas formas**. Pasos completos y sumas SHA-256 en las notas de cada descarga:
 [OpenPLC Editor](https://github.com/JW-Control/openplc-editor/releases/tag/jwplc-editor-v4.3.3-jwplc.3) ·
-[HMI Designer](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.19).
+[HMI Designer](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.20).
 
 > Probado en un JWPLC Basic: conexión TLS persistente a JW Cloud con reconexión sola (47 s tras cortar la red) y
 > memoria suficiente con TLS, panel web y Runtime a la vez.
@@ -41,7 +45,7 @@ Requisitos: Windows 10/11 de 64 bits y el package **JWPLC 2.1.0-alpha.19** insta
 | Canal | Versión | Para quién |
 |---|---|---|
 | Estable | `v2.0.0` | Proyectos en producción |
-| Desarrollo (PreRelease) | `v2.1.0-alpha.19` | Probar las novedades de la línea 2.1 |
+| Desarrollo (PreRelease) | `v2.1.0-alpha.20` | Probar las novedades de la línea 2.1 |
 
 La versión de desarrollo se publica como PreRelease en GitHub y se instala
 desde un índice propio, separado del estable.
@@ -81,7 +85,7 @@ Con Arduino CLI:
 arduino-cli config add board_manager.additional_urls \
   https://raw.githubusercontent.com/JW-Control/platform-jwplc/main/JWPLC/package_jwplc_index_dev.json
 arduino-cli core update-index
-arduino-cli core install jwplc:esp32@2.1.0-alpha.19
+arduino-cli core install jwplc:esp32@2.1.0-alpha.20
 ```
 
 No instales a mano librerías con los mismos nombres que trae el package: el
@@ -126,6 +130,23 @@ excepción es Modbus TCP, que es opcional y se agrega con
 `#include <JWPLC_ModbusTCP.h>`.
 
 ---
+
+## Novedades de v2.1.0-alpha.20
+
+Alpha 20 deja Modbus TCP listo para usar con un SCADA y entre dos JWPLC. Las descargas están
+[al inicio](#descargas--v210-alpha20-modbus-tcp-listo-para-un-scada-y-entre-dos-jwplc).
+
+- **`01.ModbusTCP_Server`:** Coils 0..7 = salidas `Q0_0..Q0_7`, Discrete Inputs 0..7 = entradas `I0_0..I0_7`,
+  Input Registers con el estado y Holding Registers libres. Si nadie consulta durante 5 s, las salidas se apagan.
+- **`03.ModbusTCP_Client_Espejo_IO` (nuevo):** dos JWPLC por Ethernet; las entradas de cada uno mueven las salidas
+  del otro.
+- **`clientConnected()`** pasa a `false` en menos de un segundo cuando el Client se desconecta (antes, hasta 60 s).
+- **README de `JWPLC_ModbusTCP`** con el mapa en numeración clásica (00001, 10001, 30001, 40001) y cómo probarlo con
+  JW Modbus Tool.
+- **OpenPLC Editor:** el firmware responde solo a su Slave ID por Modbus TCP (antes, a cualquiera); llega con la
+  próxima JWPLC Edition.
+
+Notas completas: [PRE_RELEASE.md](docs/v2.1.0-alpha.20/PRE_RELEASE.md).
 
 ## Novedades de v2.1.0-alpha.19
 
@@ -409,6 +430,7 @@ Instalación y uso: [tools/jwplc-hmi-designer](tools/jwplc-hmi-designer/README.m
 
 | Versión | Tema principal |
 |---|---|
+| [`v2.1.0-alpha.20`](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.20) | Modbus TCP con ejemplos ligados a las E/S, para SCADA y entre dos JWPLC |
 | [`v2.1.0-alpha.19`](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.19) | Red por cable o WiFi, panel web con usuarios, NTP/MQTT/HTTP/mDNS y JW Cloud |
 | [`v2.1.0-alpha.18`](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.18) | Compilación unas 3 veces más rápida, ejemplos sólo del JWPLC Basic y OpenPLC con JWPLC Sim |
 | [`v2.1.0-alpha.17`](https://github.com/JW-Control/platform-jwplc/releases/tag/v2.1.0-alpha.17) | Ejemplos limpios con API de «.», OpenPLC Editor 4.3.3 y HMI con temas |
@@ -430,7 +452,8 @@ Las notas completas de cada versión están en su página de Release y en
 ## Para desarrolladores del package
 
 El estado técnico, la evidencia de pruebas y las decisiones de cada alpha
-viven en `docs/`. La 2.1.0-alpha.19 es la línea JWPLC-Sim:
+viven en `docs/`. La 2.1.0-alpha.20 es la línea JWPLC-Sim:
+[ALPHA20_STATUS.md](docs/v2.1.0-alpha.20/ALPHA20_STATUS.md); la 2.1.0-alpha.19 también:
 [ALPHA19_STATUS.md](docs/v2.1.0-alpha.19/ALPHA19_STATUS.md); la 2.1.0-alpha.18 también:
 [ALPHA18_STATUS.md](docs/v2.1.0-alpha.18/ALPHA18_STATUS.md); la 2.1.0-alpha.17 también:
 [ALPHA17_STATUS.md](docs/v2.1.0-alpha.17/ALPHA17_STATUS.md); la 2.1.0-alpha.16, también JWPLC-Sim:
