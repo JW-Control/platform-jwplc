@@ -383,6 +383,13 @@ private:
     static constexpr uint32_t CARD_DEBOUNCE_MS = 300;
     static constexpr uint32_t REMOUNT_RETRY_MS = 500;
 
+    // Una tarjeta presente que no monta (formato o modelo no
+    // compatible) no debe reintentarse cada 500 ms: cada intento
+    // ocupa el bus SPI compartido y frena la TFT. El plazo se
+    // duplica en cada fallo hasta REMOUNT_RETRY_MAX_MS y vuelve a
+    // REMOUNT_RETRY_MS al retirar o reinsertar la tarjeta.
+    static constexpr uint32_t REMOUNT_RETRY_MAX_MS = 30000;
+
     bool _cardStateInitialized;
     bool _cardRawPresent;
     bool _cardStablePresent;
@@ -390,6 +397,9 @@ private:
 
     uint32_t _cardRawChangedMs;
     uint32_t _lastRemountAttemptMs;
+    uint8_t _remountFailures;
+
+    uint32_t remountRetryMs() const;
 
     // Se incrementa despues de cada montaje exitoso.
     // Los DataLogs usan esta generacion para detectar
