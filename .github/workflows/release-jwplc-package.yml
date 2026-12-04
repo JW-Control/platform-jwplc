@@ -16,7 +16,7 @@ permissions:
 env:
   # Commit de jwplc-sim del gate SIM_REGRESSION. Debe ser el mismo que el de
   # «uses:» del job sim-regression (y el de ci-jwplc-package-smoke.yml).
-  JWSIM_REF: "a8fddbd09611734adfb6984bf9004f38acfb3bb1"
+  JWSIM_REF: "871e00e9f9d8f8425d53e8b8a0e2b74022495541"
 
 jobs:
   # Gate SIM_REGRESSION (JWPLC Sim, G5): compila y simula este árbol del
@@ -47,9 +47,9 @@ jobs:
     name: SIM_REGRESSION (JWPLC Sim)
     needs: sim-cache
     if: ${{ needs.sim-cache.outputs.reuse != 'true' }}
-    uses: JW-Control/jwplc-sim/.github/workflows/sim-regression.yml@a8fddbd09611734adfb6984bf9004f38acfb3bb1
+    uses: JW-Control/jwplc-sim/.github/workflows/sim-regression.yml@871e00e9f9d8f8425d53e8b8a0e2b74022495541
     with:
-      sim_ref: a8fddbd09611734adfb6984bf9004f38acfb3bb1
+      sim_ref: 871e00e9f9d8f8425d53e8b8a0e2b74022495541
 
   release:
     name: Preparar y publicar package JWPLC
