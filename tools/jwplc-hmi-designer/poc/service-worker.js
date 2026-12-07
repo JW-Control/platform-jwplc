@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'jwplc-hmi-designer-a17-v33';
+const CACHE_NAME = 'jwplc-hmi-designer-a17-v34';
 const CORE = [
   './desktop.html',
   './index.html',
@@ -49,6 +49,7 @@ const CORE = [
   './designer-native-project.js',
   './designer-openplc-host.js',
   './designer-openplc-bindings.js',
+  './designer-openplc-embedded.js',
   './designer-inspector-state.js',
   './designer-pages.js',
   './designer-flasher.js',
