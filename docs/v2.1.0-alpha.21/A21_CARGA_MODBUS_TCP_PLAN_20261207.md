@@ -6,7 +6,7 @@ Fecha: 07/12/2026 · Revisado: 08/12/2026 (particiones grande + recuperación, p
 
 ```text
 A21_TCP_F0_PARTICIONES=IN_PROGRESS   # sin placa PASS; banco B0–B7 PASS_PHYSICAL salvo B2 (A21_TCP_F0_PARTICIONES_20261208.md)
-A21_TCP_F1_RECUPERACION=PENDING
+A21_TCP_F1_RECUPERACION=PASS_PHYSICAL # subida, historial y menú en placa (A21_TCP_F1_RECUPERACION_20261208.md)
 A21_TCP_F2_ENTRADA_DESDE_PROGRAMA=PENDING
 A21_TCP_F3_EDITOR_SUBIDA=PENDING
 A21_TCP_F4_RED_Y_DESCUBRIMIENTO=PENDING
@@ -83,24 +83,37 @@ no quepan; un programa así pisa la recuperación).
 
 ### 3.2 Recuperación (F1): firmware `JWPLC_Recovery`
 
-Un sketch propio en `platform-jwplc` (como `JWPLC_HMI_Live_Bridge`), compilado una vez por JW y publicado con el
-package en el formato de exportación (`flash_args`).
+Un sketch propio en `platform-jwplc` (`tools/jwplc-recovery/JWPLC_Recovery/`, como `JWPLC_HMI_Live_Bridge`),
+compilado una vez por JW y publicado con el package. La lógica del protocolo va en archivos C++ puros
+(`rec_protocol.*`, `rec_sha256.*`) que se prueban en la PC con g++; lo de la placa (W5500, flash, SD, TFT) queda en
+el `.ino`.
 
-- Arranca, muestra en la TFT «Modo recuperación · IP x.x.x.x · esperando programa» y levanta el W5500 con la red
-  guardada en NVS (§3.5); sin red guardada, IP de fábrica documentada.
-- Responde al descubrimiento UDP 54880 como `mode=recovery`, y a Modbus TCP en el 502 con:
+- Arranca y muestra en la TFT «MODO RECUPERACIÓN · IP x.x.x.x · esperando programa». Levanta el W5500 con la red que
+  el programa guardó en NVS (`jwnet`, §3.5). Sin red guardada usa DHCP y, si falla, la IP de fábrica 192.168.1.250/24.
+- Responde al descubrimiento UDP 54880 con el mismo `JWPLC_DEVICE_V1` del programa más `run=recovery`.
+- Modbus TCP en el 502, un cliente a la vez, con códigos de función propios (big-endian, como Modbus). Toda respuesta
+  es `[FC][estado]…`. Estados: `0` OK, `1` esperando OK en la placa, `2` ocupado, `3` rechazado en la placa o tiempo
+  agotado, `4` tamaño, `5` formato, `6` offset, `7` SHA-256, `8` flash, `9` microSD, `10` sin sesión, `11` no existe,
+  `12` imagen inválida.
 
 | FC | Petición | Respuesta | Qué hace |
 |---|---|---|---|
-| `0x64` INICIO | `magic[4] tamaño:u32 sha256[32]` | `estado` | Valida tamaño (≤ `app0`) y permiso (§3.3); borra `app0` sector a sector. |
-| `0x65` BLOQUE | `offset:u32 largo:u8 datos[≤240]` | `estado siguiente_offset:u32` | `esp_ota_write` secuencial. Un offset fuera de orden devuelve el esperado (permite reanudar). |
-| `0x66` FIN | — | `estado` | SHA-256 + `esp_ota_end` (valida la imagen), `esp_ota_set_boot_partition(app0)` y reinicia tras responder. |
-| `0x67` ESTADO | — | `estado fase:u8 bytes:u32 modo:u8` | Fases: libre, esperando OK, recibiendo, verificando, error (con motivo). `modo` = recuperación. |
-| `0x68` CANCELAR | — | `estado` | Aborta. Si `app0` aún no se borró, vuelve a arrancarlo; si ya se borró, queda en recuperación. |
+| `0x64` INICIO | `"JWR1" flags:u8 fw_tam:u32 fw_sha[32] proy_tam:u32 proy_sha[32] meta_tam:u16` | `estado` | Abre la sesión para la IP que la pide. Sin permiso (§3.3) pide OK en la placa y devuelve `1`; el editor espera con `0x67`. `flags` bit 0: guardar en el historial. |
+| `0x65` BLOQUE | `flujo:u8 offset:u32 datos[≤240]` | `estado siguiente:u32` | Flujos: `0` metadatos (JSON), `1` firmware, `2` proyecto (zip). Cada uno en orden; un offset distinto devuelve el esperado, para reanudar. El firmware va a `app0` con `esp_ota_write` (borra a medida que escribe). |
+| `0x66` FIN | — | `estado` | Comprueba tamaños y SHA-256, cierra la imagen (`esp_ota_end` la valida), guarda en el historial, apunta el arranque a `app0` y reinicia tras responder. |
+| `0x67` ESTADO | — | `estado fase:u8 motivo:u8 bytes:u32 total:u32 modo:u8 app0:u8 proto:u8` | Fase: libre, esperando OK, recibiendo, verificando, listo, error, restaurando. `modo` = recuperación. `app0`: vacío, válido, abortado. |
+| `0x68` CANCELAR | — | `estado` | Aborta. Si el firmware aún no empezó a escribirse, `app0` sigue como estaba. |
+| `0x69` HIST_LISTA | `desde:u8` | `estado total:u8 n:u8 entradas…` | Lista del historial (§3.8): id, fecha, tamaños, proyecto y versión. |
+| `0x6A` HIST_LEER | `id:u16 flujo:u8 offset:u32 largo:u8` | `estado total:u32 datos…` | Lee los metadatos, el firmware o el proyecto de una versión. |
+| `0x6B` HIST_RESTAURAR | `id:u16` | `estado` | Con OK en la placa, copia el firmware de la SD a `app0`, verifica el SHA-256 y reinicia. |
+| `0x6C` HIST_BORRAR | `id:u16` | `estado` | Borra una versión (no la que está en `app0`). |
+| `0x6D` ARRANCAR | — | `estado` | Vuelve a arrancar el `app0` que ya está (caso abortado por corte de energía, §3.3 punto 3). |
 
-- Una sola sesión a la vez; 30 s sin tramas = cancelada.
+- Una sola sesión a la vez; 30 s sin tramas = cancelada; 60 s para el OK en la placa.
 - La recuperación nunca se escribe a sí misma por red: solo se actualiza por USB.
-- Mínima: sin OpenPLC, sin HMI; solo W5500, TFT (mensajes), botonera y NVS. Respeta el mutex del bus SPI.
+- Mínima: sin OpenPLC ni HMI; solo W5500, TFT, botonera, RTC, microSD y NVS. Respeta el mutex del bus SPI.
+- Se entrega en tres partes: **F1a** subida por red (0x64–0x68, 0x6D) y herramienta de prueba en Node; **F1b**
+  historial en la microSD (0x69–0x6C); **F1c** menú del historial en la placa (TFT + botonera).
 
 ### 3.3 Entrada a la recuperación y seguridad (F2)
 
@@ -168,12 +181,44 @@ programa desde la configuración del VPP) y si el JWPLC Basic tiene la antena ha
   recuperación a `merged.bin` o se documenta que no se use en placas con recuperación.
 - Placas en campo: una subida por USB con el package nuevo cambia la tabla e instala la recuperación; desde ahí, por red.
 
+### 3.8 Historial de programas en la microSD (pedido del 08/12/2026)
+
+Decidido con el usuario: se guarda **el binario y el proyecto de OpenPLC**, se restaura **desde OpenPLC y desde la
+placa**, y se conservan **las últimas 20 versiones** (la microSD es de ~16 GB).
+
+- Opción en OpenPLC al subir por red: «Guardar en el historial de la microSD». El editor manda, además del firmware,
+  el proyecto comprimido (zip) y unos metadatos JSON (proyecto, comentario opcional, versión del editor, MD5 de
+  OpenPLC, fecha y hora de la PC).
+- La recuperación escribe en la SD mientras recibe:
+
+  ```text
+  /JWPLC/HIST/00017/firmware.bin   imagen de app0
+  /JWPLC/HIST/00017/proyecto.zip   proyecto de OpenPLC
+  /JWPLC/HIST/00017/meta.json      id, proyecto, versión (v1, v2… por proyecto), fecha/hora del RTC de la placa
+                                   (y la de la PC), tamaños, SHA-256, MD5, IP del editor, origen (red/usb/restaurado)
+  ```
+
+  Se escribe en una carpeta temporal y se renombra al terminar bien (`FIN`): una subida cortada no deja entradas a
+  medias.
+- **Lo que estaba antes también entra.** Antes de pisar `app0`, si su SHA-256 no está en el historial (por ejemplo, un
+  programa subido por USB), la recuperación lo copia a la SD como «anterior (USB)», sin proyecto.
+- Al pasar de 20 se borra la más vieja, nunca la que está en `app0`.
+- **Desde OpenPLC** (F3): panel «Historial del JWPLC» con la lista (versión, fecha y hora, proyecto, tamaño), ver
+  detalles, **abrir el proyecto** de una versión en OpenPLC, descargar el binario y **restaurar** (pide OK en la
+  placa).
+- **Desde la placa** (F1c): en la recuperación, un menú con la botonera (↑↓ elegir, OK restaurar con confirmación, ESC
+  volver), para restaurar en campo sin PC.
+- Fecha y hora: la del RTC de la placa, en hora local («segundos desde 1970» sin zona, como guarda el RTC). Sin hora
+  en el RTC se usa `fecha_pc_unix` del editor, con la misma convención. Se muestra sin convertir de zona.
+- Sin microSD o sin espacio, la subida sigue igual y el historial se salta con un aviso (estado `9` solo si se pidió
+  restaurar o leer).
+
 ## 4. Fases y criterios de aceptación
 
 | Fase | Entrega | Acepta cuando |
 |---|---|---|
 | F0 | Tabla grande + recuperación en el package (menú Partition Scheme); `verifyRollbackLater()` en el HAL; sketches de banco | Subida por USB con la tabla nueva; arranca el programa; NVS/FRAM/IP intactas; tiempo extra de la subida medido; con `app0` borrado arranca la recuperación; un programa que se cae antes de validarse vuelve a la recuperación. |
-| F1 | `JWPLC_Recovery` (§3.2) + script de prueba en Node | 500 KB subidos por TCP a la recuperación, arranca el programa nuevo y el MD5 cambia. Cancelar a medias y cortar la energía a medias: el JWPLC vuelve a la recuperación y acepta reintentar. Tamaño de la recuperación y tiempo de subida medidos. |
+| F1 | `JWPLC_Recovery` (§3.2) + script de prueba en Node; historial en la microSD (§3.8) y menú en la placa | 500 KB subidos por TCP a la recuperación, arranca el programa nuevo y el MD5 cambia. Cancelar a medias y cortar la energía a medias: el JWPLC vuelve a la recuperación y acepta reintentar. Tamaño de la recuperación y tiempo de subida medidos. |
 | F2 | Entrada desde el programa (§3.3) | En RUN se rechaza; ESC y el tiempo agotado cancelan; OK reinicia en recuperación con permiso; un permiso vencido o de otra IP se rechaza. La TFT no se traba (mutex SPI). |
 | F3 | Opción de subida en el editor | Desde `npm run dev`: compilar y subir por red con progreso, confirmación y MD5 verificado, también con el JWPLC ya en recuperación; Jest del protocolo; `i18n:check`. |
 | F4 | Buscar/conectar, modo y cambio de IP | Encuentra la placa en programa y en recuperación, cambia su IP por la red y el editor reconecta solo. |

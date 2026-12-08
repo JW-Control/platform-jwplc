@@ -76,6 +76,61 @@ static inline void jwplcAppValidateTick()
 }
 #endif
 
+// A21 F1: la red con la que corre el programa queda en NVS ("jwnet") para que JWPLC_Recovery aparezca en la
+// misma IP y MAC. Se escribe una vez por arranque, en tiempo ocioso, y solo si cambió. Preferences va sin
+// __has_include: es del core ESP32 y así arduino-cli la descubre.
+#if JWPLC_APP_ROLLBACK && defined(MBTCP_ETHERNET) && __has_include(<JWPLC_Ethernet.h>)
+#include <JWPLC_Ethernet.h>
+#include <Preferences.h>
+
+static bool jwplcNetSaved = false;
+
+static void jwplcNetSaveTick()
+{
+    if (jwplcNetSaved || !JWPLC_Ethernet.isReady())
+    {
+        return;
+    }
+    jwplcNetSaved = true;
+
+    uint8_t cfg[1 + 4 * 4 + 6];
+    cfg[0] = JWPLC_Ethernet.mode() == JWPLC_ETH_MODE_DHCP ? 0 : 1;
+    const IPAddress addrs[4] = {JWPLC_Ethernet.localIP(), JWPLC_Ethernet.subnetMask(), JWPLC_Ethernet.gatewayIP(),
+                                JWPLC_Ethernet.dnsServerIP()};
+    for (int i = 0; i < 4; i++)
+    {
+        for (int b = 0; b < 4; b++)
+        {
+            cfg[1 + i * 4 + b] = addrs[i][b];
+        }
+    }
+    memcpy(&cfg[17], JWPLC_Ethernet.mac(), 6);
+
+    Preferences nvs;
+    if (!nvs.begin("jwnet", false))
+    {
+        return;
+    }
+    uint8_t old[sizeof(cfg)];
+    if (nvs.getBytesLength("cfg") != sizeof(cfg) || nvs.getBytes("cfg", old, sizeof(old)) != sizeof(old) ||
+        memcmp(old, cfg, sizeof(cfg)) != 0)
+    {
+        nvs.putBytes("cfg", cfg, sizeof(cfg)); // copia completa, para comparar
+        nvs.putUChar("mode", cfg[0]);
+        nvs.putBytes("ip", &cfg[1], 4);
+        nvs.putBytes("mask", &cfg[5], 4);
+        nvs.putBytes("gw", &cfg[9], 4);
+        nvs.putBytes("dns", &cfg[13], 4);
+        nvs.putBytes("mac", &cfg[17], 6);
+    }
+    nvs.end();
+}
+#else
+static inline void jwplcNetSaveTick()
+{
+}
+#endif
+
 #if JWPLC_HMI_ENABLED
 static void jwplcHMIBegin()
 {
@@ -1299,6 +1354,7 @@ static constexpr uint32_t JWPLC_REMOTE_IDLE_SERVICE_PERIOD_US = 1000UL;
 void hardwareService()
 {
     jwplcAppValidateTick();
+    jwplcNetSaveTick();
 
     if (!jwplcRemoteEnabled)
     {

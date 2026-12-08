@@ -100,6 +100,21 @@ test('HAL: verifyRollbackLater() fuerte y validación sólo con la tabla de recu
   assert(output.includes('jwplcAppValidateTick();'), 'updateOutputBuffers es el respaldo');
 });
 
+test('HAL (F1): guarda la red en NVS "jwnet" para la recuperación, con las mismas claves que lee', () => {
+  const hal = fs.readFileSync(HAL, 'utf8');
+  const rec = fs.readFileSync(path.join(ROOT, 'tools/jwplc-recovery/JWPLC_Recovery/JWPLC_Recovery.ino'), 'utf8');
+  const guard = hal.indexOf('#if JWPLC_APP_ROLLBACK && defined(MBTCP_ETHERNET)');
+  assert(guard >= 0 && hal.indexOf('static void jwplcNetSaveTick()') > guard, 'sólo con la tabla de recuperación y Ethernet');
+  // Preferences sin __has_include: detrás de él arduino-cli no descubre la librería y el bloque no se compila.
+  assert(!/__has_include\(<Preferences\.h>\)/.test(hal), 'Preferences sin __has_include');
+  assert(hal.includes('nvs.begin("jwnet", false)') && rec.includes('nvs.begin("jwnet", true)'), 'mismo namespace');
+  for (const key of ['mode', 'ip', 'mask', 'gw', 'dns', 'mac'])
+    assert(hal.includes(`"${key}"`) && rec.includes(`"${key}"`), `clave ${key} en los dos lados`);
+  const service = hal.slice(hal.indexOf('void hardwareService()'));
+  assert(/^\{\s*jwplcAppValidateTick\(\);\s*jwplcNetSaveTick\(\);/.test(service.slice(service.indexOf('{'))),
+    'hardwareService guarda la red');
+});
+
 test('el core trae verifyRollbackLater débil y la validación en initArduino()', () => {
   const misc = fs.readFileSync(path.join(PKG, 'cores', 'esp32', 'esp32-hal-misc.c'), 'utf8');
   assert(/bool verifyRollbackLater\(\) __attribute__\(\(weak\)\);/.test(misc));
