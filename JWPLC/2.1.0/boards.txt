@@ -277,6 +277,7 @@ jwplcbasic.build.event_core=
 jwplcbasic.menu.PartitionScheme.recovery=Programa 2,9 MB + recuperación por red (recomendado)
 jwplcbasic.menu.PartitionScheme.recovery.build.partitions=jwplc_app_recovery_4mb
 jwplcbasic.menu.PartitionScheme.recovery.upload.maximum_size=3014656
+jwplcbasic.menu.PartitionScheme.recovery.upload.extra_flags=0x2F0000 "{runtime.platform.path}/firmware/JWPLC_Recovery.bin"
 jwplcbasic.menu.PartitionScheme.maxapp=Programa máximo 3,9 MB (sin recuperación)
 jwplcbasic.menu.PartitionScheme.maxapp.build.partitions=jwplc_max_app_4mb
 jwplcbasic.menu.PartitionScheme.maxapp.upload.maximum_size=4063232

@@ -131,6 +131,44 @@ static inline void jwplcNetSaveTick()
 }
 #endif
 
+// A21 F3: el editor pide subir por red con el FC 0x4C de upstream (clave mágica, Baremetal/modbus_debug.cpp). El JWPLC
+// no tiene un bootloader de firmware residente: lo que hace las veces es JWPLC_Recovery en la partición factory. Aquí
+// solo se arma; hardwareService() reinicia en la recuperación cuando la respuesta ya salió por TCP.
+#if JWPLC_APP_ROLLBACK
+static constexpr uint32_t JWPLC_RECOVERY_REBOOT_DELAY_MS = 300UL;
+static volatile bool jwplcRecoveryArmed = false;
+static uint32_t jwplcRecoveryArmedAt = 0;
+
+extern "C" void hardwareRebootToBootloader(void)
+{
+    if (esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL) == NULL)
+    {
+        return; // sin recuperación instalada: seguir corriendo
+    }
+    jwplcRecoveryArmedAt = millis();
+    jwplcRecoveryArmed = true;
+}
+
+static void jwplcRecoveryRebootTick()
+{
+    if (!jwplcRecoveryArmed || millis() - jwplcRecoveryArmedAt < JWPLC_RECOVERY_REBOOT_DELAY_MS)
+    {
+        return;
+    }
+    jwplcRecoveryArmed = false;
+    const esp_partition_t *factory =
+        esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
+    if (factory != NULL && esp_ota_set_boot_partition(factory) == ESP_OK)
+    {
+        esp_restart();
+    }
+}
+#else
+static inline void jwplcRecoveryRebootTick()
+{
+}
+#endif
+
 #if JWPLC_HMI_ENABLED
 static void jwplcHMIBegin()
 {
@@ -1355,6 +1393,7 @@ void hardwareService()
 {
     jwplcAppValidateTick();
     jwplcNetSaveTick();
+    jwplcRecoveryRebootTick();
 
     if (!jwplcRemoteEnabled)
     {

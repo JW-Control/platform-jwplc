@@ -1,14 +1,14 @@
 # A21 · Carga del programa y configuración por Modbus TCP (plan)
 
-Fecha: 07/12/2026 · Revisado: 08/12/2026 (particiones grande + recuperación, pedido del jefe) · Línea:
+Fecha: 07/12/2026 · Revisado: 08/12/2026 (particiones grande + recuperación, pedido del jefe; subida por red sin OK) · Línea:
 `v2.1.0-alpha.21/JWPLC-Sim` · Rama: `v2.1.0-alpha.21/JWPLC-Sim/feature/carga-modbus-tcp` (la misma en
 `platform-jwplc` y en `openplc-editor`).
 
 ```text
 A21_TCP_F0_PARTICIONES=IN_PROGRESS   # sin placa PASS; banco B0–B7 PASS_PHYSICAL salvo B2 (A21_TCP_F0_PARTICIONES_20261208.md)
 A21_TCP_F1_RECUPERACION=PASS_PHYSICAL # subida, historial y menú en placa (A21_TCP_F1_RECUPERACION_20261208.md)
-A21_TCP_F2_ENTRADA_DESDE_PROGRAMA=PENDING
-A21_TCP_F3_EDITOR_SUBIDA=PENDING
+A21_TCP_F2_ENTRADA_DESDE_PROGRAMA=PASS_PHYSICAL # reducido: 0x4C de upstream, sin OK (decisión 08/12/2026, ver F3 §1)
+A21_TCP_F3_EDITOR_SUBIDA=IN_PROGRESS # subida real desde el código del editor PASS; falta la interfaz (A21_TCP_F3_EDITOR_SUBIDA_20261208.md)
 A21_TCP_F4_RED_Y_DESCUBRIMIENTO=PENDING
 A21_TCP_F5_BANCO=PENDING
 ```
@@ -117,6 +117,11 @@ el `.ino`.
 
 ### 3.3 Entrada a la recuperación y seguridad (F2)
 
+> **Cambio del 08/12/2026 (usuario):** subir por Modbus TCP (Ethernet o WiFi) **no pide OK en la placa**; el OK/ESC
+> queda solo para restaurar una versión de la microSD. La entrada desde el programa es el `0x4C` de upstream (reinicio
+> al cargador), que el HAL atiende reiniciando en la recuperación. Los puntos 1 y 2 de abajo quedan como historia del
+> diseño; 3, 4 y 5 siguen. Detalle: `A21_TCP_F3_EDITOR_SUBIDA_20261208.md` §1.
+
 Decidido el 07/12/2026: **PLC en STOP + confirmación en el editor + OK en la placa**. Con la recuperación queda así:
 
 1. **Desde el programa (camino normal).** El editor pide confirmación y pone el PLC en STOP (`0x4B`). El programa
@@ -138,6 +143,10 @@ Limitación conocida: Modbus TCP va en claro dentro de la LAN; no hay contraseñ
 la placa es la protección.
 
 ### 3.4 Editor (F3)
+
+> Hecho el 08/12/2026 (ver `A21_TCP_F3_EDITOR_SUBIDA_20261208.md`): la opción es el campo **Upload Program Via** de la
+> pantalla Network del VPP; sin STOP ni confirmación; la conexión es un socket propio del editor, no el
+> `ModbusTcpClient`; no hizo falta ningún gancho en `modbus_pdu.cpp`. Falta verificar el MD5 tras subir.
 
 - Opción de subida **«Por red (Modbus TCP)»** cuando el JWPLC tiene IP configurada o está conectado por Ethernet; USB
   sigue siendo la opción por defecto.

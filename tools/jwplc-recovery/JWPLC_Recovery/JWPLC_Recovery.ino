@@ -1,12 +1,12 @@
 /*
   JWPLC_Recovery: firmware de la partición factory del JWPLC Basic (plan A21 §3.2).
 
-  Recibe el programa por Ethernet (Modbus TCP, puerto 502, códigos 0x64-0x6D) y lo escribe en app0. Pide OK en la
-  placa antes de aceptar una subida o una restauración. Responde a la búsqueda JWPLC_DISCOVER_V1 (UDP 54880) con
+  Recibe el programa por Ethernet (Modbus TCP, puerto 502, códigos 0x64-0x6D) y lo escribe en app0. Una subida por red
+  entra sin confirmar; restaurar una versión de la microSD pide OK en la placa. Responde a la búsqueda JWPLC_DISCOVER_V1 (UDP 54880) con
   run=recovery. La lógica del protocolo está en rec_protocol.cpp (probada en la PC); aquí va lo de la placa.
 
   Se compila con la tabla jwplc_app_recovery_4mb y se graba en 0x2F0000. Nunca se actualiza a sí misma por red.
-  Compilar con -DJWREC_DEV_AUTO_OK acepta sin la botonera: solo para el banco, nunca para publicar.
+  Compilar con -DJWREC_DEV_AUTO_OK acepta las restauraciones sin la botonera: solo para el banco, nunca para publicar.
 */
 #include <Arduino.h>
 #include <Preferences.h>
@@ -187,8 +187,9 @@ public:
     void restartIn(uint32_t ms) override { _restartAt = ::millis() + ms; }
     bool restartDue() const { return _restartAt != 0 && (int32_t)(::millis() - _restartAt) >= 0; }
 
-    // F2: el permiso lo deja el programa en NVS. Hasta entonces, siempre OK en la placa.
-    bool takePermit(uint32_t, uint32_t, const uint8_t *) override { return false; }
+    // Decidido el 08/12/2026: subir por red (Modbus TCP, Ethernet o WiFi) no pide OK en la placa. El OK/ESC queda
+    // solo para restaurar una versión de la microSD (menú de la placa o HIST_RESTAURAR).
+    bool takePermit(uint32_t, uint32_t, const uint8_t *) override { return true; }
 
     void askConfirm(uint32_t ip, bool restore, uint16_t id, uint32_t size) override
     {
