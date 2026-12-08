@@ -138,6 +138,7 @@ static inline void jwplcNetSaveTick()
 // (esp_read_mac(ESP_MAC_ETH)), salvo que el proyecto fije una: antes todas las placas salían con DE:AD:BE:EF:00:01.
 // Sin __has_include, igual que JWPLC_ModbusRTU: así arduino-cli descubre la librería.
 #include <JWPLC_SysConfig.h>
+#include <JWPLC_Ethernet.h> // A21 C5: CFG_LEER informa la red en uso
 // A21 C2: pantalla de sistema (ESC + OK 3 s): estado, red, Modbus RTU y programas de la microSD.
 #include <JWPLC_SysScreen.h>
 #if __has_include("program_md5.h")
@@ -176,19 +177,193 @@ extern "C" void hardwareNetConfig(bool macFromProject, uint8_t mac[6], bool *dhc
     }
 }
 
+// Modbus RTU en marcha (para la pantalla de sistema y CFG_LEER). Sin RTU en el RS-485 queda en cero.
+static bool jwplcRtuActive = false;
+static uint32_t jwplcRtuBaud = 0;
+static uint8_t jwplcRtuFormat = 0;
+static uint8_t jwplcRtuSlave = 0;
+
+static void jwplcNoteRtu(uint32_t baud, uint8_t format, uint8_t slaveId, bool fromBoard)
+{
+    jwplcRtuActive = true;
+    jwplcRtuBaud = baud;
+    jwplcRtuFormat = format;
+    jwplcRtuSlave = slaveId;
+    JWPLC_SysScreen.noteRtu(baud, format, slaveId, fromBoard);
+}
+
 extern "C" void hardwareSerialConfig(uint32_t *baud, uint32_t *config, uint8_t *slaveId)
 {
     JWPLC_SysConfig.begin();
     if (!JWPLC_SysConfig.rtuFromBoard())
     {
-        JWPLC_SysScreen.noteRtu(*baud, 0, *slaveId, false); // el del proyecto: siempre 8N1
+        jwplcNoteRtu(*baud, 0, *slaveId, false); // el del proyecto: siempre 8N1
         return;
     }
     const jwcfg::RtuConfig &rtu = JWPLC_SysConfig.rtu();
     *baud = rtu.baud;
     *config = JWPLC_SysConfigClass::serialConfig(rtu.format);
     *slaveId = rtu.slaveId;
-    JWPLC_SysScreen.noteRtu(rtu.baud, rtu.format, rtu.slaveId, true);
+    jwplcNoteRtu(rtu.baud, rtu.format, rtu.slaveId, true);
+}
+
+// A21 C5: el editor lee la configuración de la placa y puede volver a la del proyecto, por Modbus TCP, con dos
+// funciones de la extensión JWPLC (fuera del rango del editor de upstream, 0x41-0x50). Baremetal/modbus_pdu.cpp
+// las ofrece a hardwareModbusExtension() antes de contestar ILLEGAL_FUNCTION. Formato en
+// docs/v2.1.0-alpha.21/A21_CONFIG_PLACA_PLAN_20261208.md §12.
+static constexpr uint8_t JWPLC_FC_CFG_READ = 0x70;
+static constexpr uint8_t JWPLC_FC_CFG_USE_PROJECT = 0x71;
+static constexpr uint8_t JWPLC_CFG_PROTO = 1;
+static constexpr uint8_t JWPLC_CFG_ST_OK = 0;
+static constexpr uint8_t JWPLC_CFG_ST_FORMAT = 5;
+static constexpr uint8_t JWPLC_CFG_ST_ERROR = 8;
+static constexpr uint8_t JWPLC_CFG_ST_PIN = 14;
+static constexpr uint8_t JWPLC_CFG_ST_LOCKED = 15;
+static constexpr uint8_t JWPLC_CFG_MAX_FAILS = 5;
+static constexpr uint32_t JWPLC_CFG_LOCK_MS = 60000UL;
+static constexpr uint32_t JWPLC_CFG_RESTART_MS = 500UL;
+
+static uint8_t jwplcCfgFails = 0;
+static uint32_t jwplcCfgLockAt = 0;
+static volatile bool jwplcCfgRestart = false;
+static uint32_t jwplcCfgRestartAt = 0;
+
+static void jwplcPut32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static void jwplcPutIp(uint8_t *p, const IPAddress &a)
+{
+    for (uint8_t i = 0; i < 4; ++i)
+        p[i] = a[i];
+}
+
+// Respuesta (después de [unidad]): fc, estado, versión, banderas, IP, máscara, puerta, DNS (la red en uso), baudios
+// (4), formato, ID del esclavo, MAC Ethernet (6). Banderas: b0 red de la placa, b1 RTU de la placa, b2 PIN cambiado,
+// b3 DHCP, b4 RTU en uso, b5 red lista.
+static uint16_t jwplcCfgRead(uint8_t *f)
+{
+    JWPLC_SysConfig.begin();
+    const bool ready = JWPLC_Ethernet.isReady();
+    uint8_t flags = 0;
+    if (JWPLC_SysConfig.netFromBoard())
+        flags |= 0x01;
+    if (JWPLC_SysConfig.rtuFromBoard())
+        flags |= 0x02;
+    if (!JWPLC_SysConfig.pinIsDefault())
+        flags |= 0x04;
+    if (JWPLC_Ethernet.mode() == JWPLC_ETH_MODE_DHCP)
+        flags |= 0x08;
+    if (jwplcRtuActive)
+        flags |= 0x10;
+    if (ready)
+        flags |= 0x20;
+    f[1] = JWPLC_FC_CFG_READ;
+    f[2] = JWPLC_CFG_ST_OK;
+    f[3] = JWPLC_CFG_PROTO;
+    f[4] = flags;
+    const IPAddress zero(0, 0, 0, 0);
+    jwplcPutIp(f + 5, ready ? JWPLC_Ethernet.localIP() : zero);
+    jwplcPutIp(f + 9, ready ? JWPLC_Ethernet.subnetMask() : zero);
+    jwplcPutIp(f + 13, ready ? JWPLC_Ethernet.gatewayIP() : zero);
+    jwplcPutIp(f + 17, ready ? JWPLC_Ethernet.dnsServerIP() : zero);
+    jwplcPut32(f + 21, jwplcRtuBaud);
+    f[25] = jwplcRtuFormat;
+    f[26] = jwplcRtuSlave;
+    JWPLC_SysConfig.ethernetMac(f + 27);
+    return 33;
+}
+
+// Petición: fc, qué (b0 red, b1 RTU), n, n dígitos del PIN (n = 0 con el PIN de fábrica). Respuesta: fc, estado,
+// segundos de bloqueo (2). Con OK el PLC reinicia en 0,5 s, cuando la respuesta ya salió.
+static uint16_t jwplcCfgUseProject(uint8_t *f, uint16_t len)
+{
+    const uint32_t now = millis();
+    // Primero se lee la petición: la respuesta se escribe en el mismo buffer.
+    const uint8_t what = len >= 3 ? f[2] : 0;
+    const uint8_t n = len >= 4 ? f[3] : 0xFF;
+    const bool wellFormed = (what & 0x03) != 0 && (what & ~0x03) == 0 && n <= 6 && len == (uint16_t)(4 + n);
+    char pin[7] = {0};
+    if (wellFormed)
+        memcpy(pin, f + 4, n);
+    f[1] = JWPLC_FC_CFG_USE_PROJECT;
+    f[3] = 0;
+    f[4] = 0;
+    if (jwplcCfgFails >= JWPLC_CFG_MAX_FAILS)
+    {
+        const uint32_t elapsed = now - jwplcCfgLockAt;
+        if (elapsed < JWPLC_CFG_LOCK_MS)
+        {
+            const uint16_t secs = (uint16_t)((JWPLC_CFG_LOCK_MS - elapsed + 999UL) / 1000UL);
+            f[2] = JWPLC_CFG_ST_LOCKED;
+            f[3] = (uint8_t)(secs >> 8);
+            f[4] = (uint8_t)secs;
+            return 5;
+        }
+        jwplcCfgFails = 0;
+    }
+    if (!wellFormed)
+    {
+        f[2] = JWPLC_CFG_ST_FORMAT;
+        return 5;
+    }
+    JWPLC_SysConfig.begin();
+    if (!JWPLC_SysConfig.pinIsDefault() && !JWPLC_SysConfig.checkPin(pin))
+    {
+        if (++jwplcCfgFails >= JWPLC_CFG_MAX_FAILS)
+            jwplcCfgLockAt = now;
+        f[2] = jwplcCfgFails >= JWPLC_CFG_MAX_FAILS ? JWPLC_CFG_ST_LOCKED : JWPLC_CFG_ST_PIN;
+        if (f[2] == JWPLC_CFG_ST_LOCKED)
+        {
+            const uint16_t secs = (uint16_t)(JWPLC_CFG_LOCK_MS / 1000UL);
+            f[3] = (uint8_t)(secs >> 8);
+            f[4] = (uint8_t)secs;
+        }
+        return 5;
+    }
+    jwplcCfgFails = 0;
+    bool ok = true;
+    if (what & 0x01)
+        ok = JWPLC_SysConfig.useProjectNet() && ok;
+    if (what & 0x02)
+        ok = JWPLC_SysConfig.useProjectRtu() && ok;
+    f[2] = ok ? JWPLC_CFG_ST_OK : JWPLC_CFG_ST_ERROR;
+    if (ok)
+    {
+        jwplcCfgRestartAt = now;
+        jwplcCfgRestart = true;
+    }
+    return 5;
+}
+
+extern "C" bool hardwareModbusExtension(uint8_t *frame, uint16_t *len, uint16_t cap)
+{
+    if (cap < 40)
+        return false;
+    if (frame[1] == JWPLC_FC_CFG_READ)
+    {
+        *len = jwplcCfgRead(frame);
+        return true;
+    }
+    if (frame[1] == JWPLC_FC_CFG_USE_PROJECT)
+    {
+        *len = jwplcCfgUseProject(frame, *len);
+        return true;
+    }
+    return false;
+}
+
+static void jwplcCfgRestartTick()
+{
+    if (jwplcCfgRestart && millis() - jwplcCfgRestartAt >= JWPLC_CFG_RESTART_MS)
+    {
+        jwplcCfgRestart = false;
+        ESP.restart();
+    }
 }
 
 // A21 F3: el editor pide subir por red con el FC 0x4C de upstream (clave mágica, Baremetal/modbus_debug.cpp). El JWPLC
@@ -1454,6 +1629,7 @@ void hardwareService()
     jwplcAppValidateTick();
     jwplcNetSaveTick();
     jwplcRecoveryRebootTick();
+    jwplcCfgRestartTick();
     JWPLC_SysScreen.notePlcRunning(runtime_get_plc_state() == PLC_STATE_RUNNING);
     JWPLC_SysScreen.service();
 

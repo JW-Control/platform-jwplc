@@ -4,6 +4,8 @@
 //   node jwrec.mjs buscar
 //   node jwrec.mjs estado <ip>
 //   node jwrec.mjs recuperacion <ip>        el programa que corre reinicia en la recuperación (FC 0x4C)
+//   node jwrec.mjs config <ip>              configuración de red y Modbus RTU en uso (programa, FC 0x70)
+//   node jwrec.mjs usar-proyecto <ip> <red|rtu|todo> [--pin <dígitos>]   vuelve a la del proyecto y reinicia (FC 0x71)
 //   node jwrec.mjs subir <ip> <firmware.bin> [--proyecto <zip>] [--nombre <proyecto>] [--comentario <texto>] [--historial]
 //   node jwrec.mjs arrancar <ip>            vuelve a arrancar el app0 que ya está
 //   node jwrec.mjs cancelar <ip>
@@ -309,6 +311,34 @@ try {
     case 'buscar':
       await discover()
       break
+    case 'config':
+      await withClient(ip, async (c) => {
+        const r = await c.request([0x70], 5000, 0)
+        if (r[1] !== 0) throw new Error(`CFG_LEER: estado ${r[1]}`)
+        const f = r[3]
+        const ipOf = (o) => [...r.subarray(o, o + 4)].join('.')
+        const fmt = ['8N1', '8E1', '8O1', '8N2', '8E2', '8O2'][r[24]] ?? `formato ${r[24]}`
+        console.log(`Red:  ${f & 1 ? 'placa' : 'proyecto'}  ${f & 8 ? 'DHCP' : 'fija'}  ${f & 32 ? 'lista' : 'sin enlace'}`)
+        console.log(`      IP ${ipOf(4)}  máscara ${ipOf(8)}  puerta ${ipOf(12)}  DNS ${ipOf(16)}`)
+        console.log(`      MAC ${[...r.subarray(26, 32)].map((b) => b.toString(16).padStart(2, '0')).join(':').toUpperCase()}`)
+        if (f & 16) console.log(`RTU:  ${f & 2 ? 'placa' : 'proyecto'}  ${r.readUInt32BE(20)} ${fmt}  ID ${r[25]}`)
+        else console.log('RTU:  no se usa en el RS-485')
+        console.log(`PIN:  ${f & 4 ? 'cambiado' : 'de fábrica (0000)'}`)
+      })
+      break
+    case 'usar-proyecto': {
+      const what = { red: 1, rtu: 2, todo: 3 }[rest[0]]
+      if (!what) throw new Error('usar-proyecto <ip> <red|rtu|todo> [--pin <dígitos>]')
+      const pin = Buffer.from(PIN ?? '', 'ascii')
+      await withClient(ip, async (c) => {
+        const r = await c.request([0x71, what, pin.length, ...pin], 5000, 0)
+        if (r[1] === 15) throw new Error(`demasiados intentos: esperar ${r.readUInt16BE(2)} s`)
+        if (r[1] === 14) throw new Error(PIN ? 'PIN equivocado' : 'la placa pide el PIN: agregar --pin <dígitos>')
+        if (r[1] !== 0) throw new Error(`CFG_PROYECTO: estado ${r[1]}`)
+        console.log('Listo: la placa vuelve a la configuración del proyecto y reinicia.')
+      })
+      break
+    }
     case 'recuperacion':
       await withClient(ip, async (c) => {
         // Upstream 0x4C + palabra mágica, en la unidad 0 (la del editor); el HAL reinicia en la recuperación.
@@ -347,7 +377,7 @@ try {
       await simple(ip, [FC.DELETE, Number(rest[0]) >> 8, Number(rest[0]) & 255], 'BORRAR')
       break
     default:
-      console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 15).join('\n'))
+      console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 17).join('\n'))
   }
 } catch (err) {
   console.error(`ERROR: ${err.message}`)

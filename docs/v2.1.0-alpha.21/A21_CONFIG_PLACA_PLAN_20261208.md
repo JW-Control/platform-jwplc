@@ -7,10 +7,11 @@ Fecha: 08/12/2026 · Pedido del jefe, conversado con el usuario · Rama: `v2.1.0
 ```text
 A21_CFG_PLACA_DISENO=IN_PROGRESS  # maqueta aprobada con cambios (§5); decisiones en §5.5
 A21_CFG_PLACA_C0_MENU=PASS_PHYSICAL # nodos nuevos del MENU + PIN, firmware y Designer (§6, §6.2)
-A21_CFG_PLACA_NVS=IN_PROGRESS     # C1: JWPLC_SysConfig + ganchos en el firmware y el HAL (§7); falta prueba física
-A21_CFG_PLACA_MENU=IN_PROGRESS    # C2: pantalla de sistema en JWPLC_Display + JWPLC_SysScreen + HAL (§10); falta prueba del usuario
-A21_CFG_PLACA_C3_PROGRAMAS=IN_PROGRESS # «Programas» → recuperación con el historial abierto (§8); falta prueba del usuario
-A21_CFG_PLACA_PIN_RED=PENDING     # mismo PIN para el historial por red
+A21_CFG_PLACA_NVS=PASS_PHYSICAL   # C1: JWPLC_SysConfig + ganchos en el firmware y el HAL (§7)
+A21_CFG_PLACA_MENU=PASS_PHYSICAL  # C2: pantalla de sistema en JWPLC_Display + JWPLC_SysScreen + HAL (§10)
+A21_CFG_PLACA_C3_PROGRAMAS=PASS_PHYSICAL # «Programas» → recuperación con el historial abierto (§8)
+A21_CFG_PLACA_C4_PIN_RED=PASS_PHYSICAL # C4: PIN en HIST_* por la red (§11)
+A21_CFG_PLACA_C5_EDITOR=IN_PROGRESS # C5: el editor lee la configuración de la placa (§12); falta prueba de la UI
 ```
 
 ## 1. Qué se pide
@@ -325,7 +326,7 @@ Decisión del usuario: con DHCP en **NO** aparecen IP, máscara, puerta y DNS; c
 - Tarjetas de la maqueta en «Estado» (hoy filas de texto) y página E/S: más adelante.
 - C4 (PIN en HIST_* por la red) y C5 (el editor lee la configuración de la placa).
 
-### 10.1 Ajustes tras la primera prueba en placa (2026-12-08)
+### 10.4 Ajustes tras la primera prueba en placa (2026-12-08)
 
 El usuario probó C2 en la placa: combo, PIN, Aplicar (la IP nueva quedó) y Programas funcionan. Cambios pedidos:
 
@@ -343,7 +344,7 @@ El usuario probó C2 en la placa: combo, PIN, Aplicar (la IP nueva quedó) y Pro
 
 Pendiente: que OpenPLC lea la configuración de la placa es C5 (aún no hecho).
 
-### 10.2 Segunda ronda (2026-12-08)
+### 10.5 Segunda ronda (2026-12-08)
 
 - Red con DHCP en SÍ: **solo la IP** (la que dio el router, sin editar); Máscara, Puerta y DNS solo aparecen con DHCP
   en NO (editables). Pedido del usuario.
@@ -379,3 +380,93 @@ A21_CFG_PLACA_C4_PIN_RED=PASS_PHYSICAL
 Para probar: cambiar el PIN en la pantalla de sistema (Programas › Cambiar PIN), entrar a la recuperación
 (Programas › Historial) y desde la PC: `node tools/jwplc-recovery/jwrec.mjs historial <ip>` (debe pedir el PIN) y
 `... historial <ip> --pin <PIN>` (lista).
+
+## 12. C5: el editor lee la configuración de la placa (2026-12-08)
+
+```text
+A21_CFG_PLACA_C5_EDITOR=IN_PROGRESS
+```
+
+### 12.1 Protocolo (programa en marcha, Modbus TCP)
+
+Dos funciones de la extensión JWPLC, fuera del rango del editor de upstream (0x41–0x50) y del de la recuperación
+(0x64–0x6E). Se contestan en cualquier unidad que el servidor TCP acepte (el editor usa la 0).
+
+| FC | Petición | Respuesta |
+|---|---|---|
+| `0x70` CFG_LEER | `fc` | `fc, estado, versión (1), banderas, IP 4, máscara 4, puerta 4, DNS 4, baudios 4 (BE), formato, ID, MAC 6` (32 bytes de PDU) |
+| `0x71` CFG_PROYECTO | `fc, qué (b0 red, b1 RTU), n, n dígitos del PIN` | `fc, estado, segundos de bloqueo (2)` |
+
+- Banderas: b0 red de la placa, b1 RTU de la placa, b2 PIN cambiado, b3 DHCP, b4 RTU en uso, b5 red lista.
+- La red y el RTU son **los que están en uso** (la red del W5500; el RTU que anotó `hardwareSerialConfig`).
+- Formato: 0 8N1, 1 8E1, 2 8O1, 3 8N2, 4 8E2, 5 8O2.
+- Estados: 0 OK (el PLC reinicia a los 0,5 s, cuando la respuesta ya salió), 5 formato, 8 error de NVS, 14 PIN
+  equivocado, 15 bloqueado (5 intentos seguidos, 1 min). Con el PIN de fábrica no se pide PIN (n = 0).
+
+### 12.2 Piezas
+
+| Repo | Pieza | Cambio |
+|---|---|---|
+| openplc-editor | `resources/sources/Baremetal/modbus_pdu.cpp` | Gancho débil `hardwareModbusExtension(frame, &len, cap)` en el `default` del despacho: un FC desconocido se ofrece al HAL antes de contestar ILLEGAL_FUNCTION. Único cambio en Baremetal de upstream. |
+| platform-jwplc | `vpp/hal/jwplcbasic.cpp` | `jwplcCfgRead` / `jwplcCfgUseProject` con `JWPLC_SysConfig`; reinicio diferido en `hardwareService()`; el RTU en uso queda anotado en el HAL. |
+| platform-jwplc | `tools/jwplc-recovery/jwrec.mjs` | `config <ip>` y `usar-proyecto <ip> <red\|rtu\|todo> [--pin]`. |
+| openplc-editor | `backend/shared/jwplc-recovery/board-config.ts` | Armado y lectura de las tramas, `readJwplcBoardConfig` / `applyJwplcProjectConfig` sobre el transporte TCP (no lanzan). |
+| openplc-editor | `middleware/shared/utils/jwplc/board-config-view.ts` | Filas placa/proyecto, «coincide», «Traer la red al proyecto». |
+| openplc-editor | `DevicePort` + IPC `hardware:read-jwplc-board-config`, `hardware:apply-jwplc-project-config` | El `main` solo conecta, llama a la función compartida y cierra. |
+| openplc-editor | Configuration › Ethernet: `jwplc-board-config.tsx` | «Configuración de la placa»: Leer de la placa, tabla en uso / proyecto con diferencias en ámbar, aviso si manda la placa, RTU y PIN, «Traer la red al proyecto», «Usar la red/el RTU del proyecto» con PIN. |
+
+### 12.3 Pruebas
+
+- `[ejecutado]` en la placa (COM3, programa de prueba con el HAL y `modbus_pdu.cpp` nuevos): `jwrec config` lee red
+  de la placa 192.168.0.251 fija, MAC C4:D8:D5:8D:13:83, RTU 19200 8N1 ID 1, PIN cambiado; `usar-proyecto rtu` sin
+  PIN → «pide el PIN», con 1234 → «PIN equivocado», con 0001 → OK, reinicia y vuelve con RTU «proyecto»; destino
+  inválido → uso.
+- `[ejecutado]` el código compartido del editor (`readJwplcBoardConfig`, `applyJwplcProjectConfig` con el transporte
+  TCP real) contra la placa: lee lo mismo; PIN equivocado → `needPin`.
+- `[ejecutado]` Jest: `board-config.test.ts` y `board-config-view.test.ts` (8 nuevas) y las del módulo y del
+  adaptador, 53/53; `tsc --noEmit` limpio; ESLint sin errores en los archivos tocados; `validate:arch` sin
+  violaciones nuevas (las 11 que informa no tocan estos archivos).
+- `[no verificado]` la caja en la interfaz del editor (prueba del usuario con `npm run dev`).
+
+### 12.4 Pendiente
+
+- Panel de historial del editor con PIN (el editor aún no tiene panel de historial; `jwrec` sí).
+- Aviso antes de subir si la placa usa su propia red (hoy se ve en Configuration).
+- Comparar el RTU con el servidor Modbus del proyecto (hoy solo se muestra el de la placa).
+- Un programa subido con un editor sin el gancho contesta ILLEGAL_FUNCTION: la caja lo explica.
+
+## 13. Para retomar (2026-12-08)
+
+**Ramas.** `v2.1.0-alpha.21/JWPLC-Sim/feature/carga-modbus-tcp` en platform-jwplc y en openplc-editor (checkouts
+principales, sin worktrees). Commits como k23n0, sin `Co-Authored-By`; no tocar `release/v2.1.x` ni `…/main`.
+
+**Hecho y probado en la placa** (JWPLC del usuario en COM3, IP fija de la placa 192.168.0.251, PIN 0001):
+C0 nodos del MENU, C1 `jwcfg`, C2 pantalla de sistema (ESC+OK 3 s), C3 «Programas» → recuperación, C4 PIN en el
+historial por red, C5 lado placa (FC 0x70/0x71) y código compartido del editor contra la placa.
+
+**Falta**
+1. C5: prueba de la caja «Configuración de la placa» con `npm run dev` (Configuration › Ethernet › Leer de la placa).
+2. C5: panel de historial en el editor con PIN; aviso al subir si la placa usa su propia red; comparar el RTU con el
+   servidor Modbus del proyecto.
+3. Designer: filas condicionales (`showIf`) y nodos de sistema; PIN de 4–6 dígitos en la página del PIN; tarjetas en
+   «Estado».
+4. Quitar el comando serie `g` del banco `A21_C0_MenuNodos` antes de publicar.
+5. Cierre: regenerar el `.a` de `JWPLC_Display` (hoy en modo fuente) y `JWPLC_SysConfig`/`JWPLC_SysScreen` si se
+   precompilan; versión del VPP (sigue 2.1.0-alpha.17) y firma (preguntar antes de usar la clave); fijar
+   `PLATFORM_VPP_SHA` en el editor.
+
+**Cómo probar sin el editor**
+
+```text
+node tools/jwplc-recovery/jwrec.mjs config <ip>                  # red y RTU en uso (programa)
+node tools/jwplc-recovery/jwrec.mjs usar-proyecto <ip> rtu --pin <PIN>
+node tools/jwplc-recovery/jwrec.mjs recuperacion <ip>            # el programa reinicia en la recuperación
+node tools/jwplc-recovery/jwrec.mjs historial <ip> --pin <PIN>
+node tools/jwplc-recovery/jwrec.mjs arrancar <ip>                # vuelve al programa
+node tools/jwplc-recovery/tests/run-host-tests.cjs               # protocolo de la recuperación (103)
+```
+
+Compilar un proyecto OpenPLC fuera del editor: copiar `<proyecto>/build/JWPLC BASIC [2.0.0]/{src,examples}`, poner el
+HAL (`vpp/hal/jwplcbasic.cpp`) como `src/arduino.cpp` y el `Baremetal` del fork en `examples/`, y
+`arduino-cli compile --fqbn jwplc_local:esp32:jwplcbasic --library src --build-path <out> examples/Baremetal`.
+La subida USB graba también `firmware/JWPLC_Recovery.bin` en 0x2F0000.
