@@ -17,7 +17,7 @@
 //      con esa red y ese RTU.
 //   5. Programas (protegido): confirma y reinicia en JWPLC_Recovery con el historial de la
 //      microSD abierto; ahí OK restaura una versión y ESC vuelve a este programa.
-//   6. MAC ESP32 (eFuse) y MAC del W5500 (Ethernet del ESP32), reales y de sólo lectura.
+//   6. «MAC router» y «MAC chip», reales y de sólo lectura (ver readMacs).
 //   Monitor serie: 'n' uso de la NVS, 'c' configuración guardada, 'g' Programas sin PIN (banco), 'p' «Usar la del
 //   proyecto» (red y RTU) y reinicio.
 #include "JWPLC_HMI_Generated.h"
@@ -70,10 +70,12 @@ static void printNvsStats()
     Serial.println("=============");
 }
 
-// MAC reales (sólo lectura):
-//  - ESP32: la de fábrica grabada en el eFuse (MAC base).
-//  - W5500: la de Ethernet que Espressif reserva a cada ESP32 (MAC base + 3), la que
-//    el HAL de OpenPLC le da al W5500 cuando el proyecto no fija una MAC.
+// MAC reales (sólo lectura). Las dos vienen grabadas de fábrica en el ESP32 de cada placa y nunca cambian (el router
+// puede cambiar la IP con DHCP, no la MAC):
+//  - «MAC router»: la que sale por el cable Ethernet (W5500) y la que aparece en la tabla del router. Sirve para
+//    reconocer qué JWPLC es. Es la MAC de Ethernet que Espressif reserva a cada ESP32 (MAC base + 3); el HAL de
+//    OpenPLC se la da al W5500 cuando el proyecto no fija una MAC.
+//  - «MAC chip»: la MAC base del eFuse del ESP32 (la del WiFi, que hoy no se usa).
 static void readMacs()
 {
     uint8_t m[6];
@@ -81,7 +83,7 @@ static void readMacs()
     snprintf(cfgMac, sizeof(cfgMac), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
     JWPLC_SysConfig.ethernetMac(m);
     snprintf(cfgMacEth, sizeof(cfgMacEth), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
-    Serial.printf("MAC ESP32 (eFuse): %s\r\nMAC W5500 (ETH): %s\r\n", cfgMac, cfgMacEth);
+    Serial.printf("MAC router (Ethernet): %s\r\nMAC chip (ESP32): %s\r\n", cfgMacEth, cfgMac);
 }
 
 static void printConfig()
@@ -150,6 +152,8 @@ static void serviceConfigCombo()
     static bool armed = false;       // se vio la botonera entera suelta
     static uint32_t firstDownAt = 0; // cuándo bajó la primera tecla del intento
     static uint32_t heldSince = 0;   // cuándo quedaron ESC y OK abajo a la vez
+    static bool comboStarted = false;
+    static bool comboHeld = false;
     static bool waitRelease = false;
 
     const bool esc = JWPLC_Buttons.isDown(BTN_ESC);
@@ -165,8 +169,8 @@ static void serviceConfigCombo()
             JWPLC_Display.clearPendingInput(); // los flancos del combo no llegan al MENU
         waitRelease = false;
         armed = JWPLC_Display.isIdleMode();
-        firstDownAt = 0;
-        heldSince = 0;
+        comboStarted = false;
+        comboHeld = false;
         return;
     }
     if (waitRelease || !armed)
@@ -176,24 +180,29 @@ static void serviceConfigCombo()
         armed = false;
         return;
     }
-    if (firstDownAt == 0)
-        firstDownAt = now | 1U;
+    // Bandera aparte: con «now | 1» y millis() par, now - firstDownAt daba 0xFFFFFFFF y anulaba el intento.
+    if (!comboStarted)
+    {
+        comboStarted = true;
+        firstDownAt = now;
+    }
 
     if (!(esc && ok))
     {
         // Una sola tecla: o es el inicio del combo, o lo soltó antes de tiempo.
-        if (heldSince != 0 || now - firstDownAt > COMBO_PAIR_MS)
+        if (comboHeld || now - firstDownAt > COMBO_PAIR_MS)
             armed = false;
         return;
     }
-    if (heldSince == 0)
+    if (!comboHeld)
     {
         if (now - firstDownAt > COMBO_PAIR_MS)
         {
             armed = false; // una apretada desde antes y la otra después: no es el combo
             return;
         }
-        heldSince = now | 1U;
+        comboHeld = true;
+        heldSince = now;
         return;
     }
     if (now - heldSince >= COMBO_HOLD_MS)
@@ -292,7 +301,7 @@ void loop()
                 JWPLC_Display.showPopup(JWPLC_UI_POPUP_WARN, "PIN", "PIN incorrecto", nullptr, 2000);
                 Serial.println("PIN incorrecto");
             }
-            cfgPin[0] = ' '; // no dejar el PIN escrito
+            cfgPin[0] = '\0'; // no dejar el PIN escrito
             break;
         case MENU_RED_DHCP:
             Serial.println(cfgDhcp ? "DHCP: SI" : "DHCP: NO");

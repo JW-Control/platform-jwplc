@@ -42,6 +42,20 @@ size_t Protocol::handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *re
         return onStatus(resp);
     case FC_CANCEL:
         return onCancel(ip, resp);
+    case FC_AUTH:
+        return onAuth(req, len, ip, resp);
+    case FC_HIST_LIST:
+    case FC_HIST_READ:
+    case FC_HIST_RESTORE:
+    case FC_HIST_DELETE:
+        if (!authorized(ip))
+            return reply(resp, req[0], ST_AUTH);
+        break;
+    default:
+        break;
+    }
+    switch (req[0])
+    {
     case FC_HIST_LIST:
         return onHistList(req, len, resp, cap);
     case FC_HIST_READ:
@@ -253,6 +267,62 @@ size_t Protocol::onEnd(uint32_t ip, uint8_t *resp)
     setPhase(PH_DONE);
     _p.restartIn(RESTART_DELAY_MS);
     return reply(resp, FC_END, ST_OK);
+}
+
+// A21 C4: el historial por la red pide el PIN de la placa (si ya no es el de fábrica). El permiso queda para la IP
+// que lo dio y caduca a los 5 min sin usar el historial; 5 PIN equivocados seguidos bloquean AUTH 1 min.
+bool Protocol::authorized(uint32_t ip)
+{
+    if (!_p.pinRequired())
+        return true;
+    const uint32_t now = _p.millis();
+    if (_authIp == 0 || ip != _authIp || now - _authMs >= AUTH_TTL_MS)
+        return false;
+    _authMs = now;
+    return true;
+}
+
+size_t Protocol::onAuth(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp)
+{
+    // Petición: fc, n, n dígitos. Respuesta: fc, estado, segundos (2 bytes: permiso que queda o bloqueo).
+    const uint32_t now = _p.millis();
+    resp[0] = FC_AUTH;
+    if (_authFails >= AUTH_MAX_FAILS)
+    {
+        const uint32_t elapsed = now - _authLockMs;
+        if (elapsed < AUTH_LOCK_MS)
+        {
+            resp[1] = ST_LOCKED;
+            put16(resp + 2, (uint16_t)((AUTH_LOCK_MS - elapsed + 999) / 1000));
+            return 4;
+        }
+        _authFails = 0;
+    }
+    if (len < 2 || req[1] < 1 || req[1] > PIN_MAX || len != (size_t)(2 + req[1]))
+    {
+        resp[1] = ST_FORMAT;
+        put16(resp + 2, 0);
+        return 4;
+    }
+    char pin[PIN_MAX + 1];
+    memcpy(pin, req + 2, req[1]);
+    pin[req[1]] = '\0';
+    if (!_p.pinRequired() || _p.checkPin(pin))
+    {
+        _authFails = 0;
+        _authIp = ip;
+        _authMs = now;
+        resp[1] = ST_OK;
+        put16(resp + 2, (uint16_t)(AUTH_TTL_MS / 1000));
+        return 4;
+    }
+    if (++_authFails >= AUTH_MAX_FAILS)
+        _authLockMs = now;
+    if (ip == _authIp)
+        _authIp = 0; // un PIN malo desde la IP con permiso lo retira
+    resp[1] = _authFails >= AUTH_MAX_FAILS ? ST_LOCKED : ST_PIN;
+    put16(resp + 2, _authFails >= AUTH_MAX_FAILS ? (uint16_t)(AUTH_LOCK_MS / 1000) : 0);
+    return 4;
 }
 
 size_t Protocol::onStatus(uint8_t *resp)

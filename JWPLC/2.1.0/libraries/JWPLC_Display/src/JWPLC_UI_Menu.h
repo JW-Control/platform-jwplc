@@ -102,6 +102,9 @@ struct JWPLC_UIMenuNode
     // A21: nodo protegido. Con el MENU bloqueado (setMenuLocked(true)) OK/RIGHT sobre
     // este nodo no actúa: deja una solicitud de desbloqueo (menuUnlockRequested()).
     bool locked = false;
+    // A21 C2: fila visible sólo si *showIf == showWhen (nullptr = siempre). Ver JWPLC_UIMenuNodeShowIf.
+    const bool *showIf = nullptr;
+    bool showWhen = true;
 };
 
 enum JWPLC_UIMenuRowStyle : uint8_t
@@ -369,6 +372,19 @@ inline JWPLC_UIMenuNode JWPLC_UIMenuNodeLocked(
     bool locked = true)
 {
     node.locked = locked;
+    return node;
+}
+
+// A21 C2: fila condicional. El nodo sólo se ve (y se puede elegir) mientras *flag == when; al cambiar la variable el
+// MENU se vuelve a armar solo. Ej.: IP, máscara, puerta y DNS visibles sólo con DHCP en NO.
+#define JWPLC_UI_HAS_MENU_SHOW_IF 1
+inline JWPLC_UIMenuNode JWPLC_UIMenuNodeShowIf(
+    JWPLC_UIMenuNode node,
+    const bool *flag,
+    bool when = true)
+{
+    node.showIf = flag;
+    node.showWhen = when;
     return node;
 }
 

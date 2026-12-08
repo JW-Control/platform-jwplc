@@ -120,6 +120,9 @@ struct Fake : Platform
     }
     uint8_t histDelete(uint16_t id) override { return id == 7 ? ST_OK : ST_NOT_FOUND; }
     void onChange() override {}
+    std::string pin; // vacío = PIN de fábrica (el historial no lo pide)
+    bool pinRequired() override { return !pin.empty(); }
+    bool checkPin(const char *p) override { return pin == p; }
 };
 
 static const uint32_t ED = 0xC0A80164; // 192.168.1.100
@@ -435,6 +438,56 @@ static void testHistoryAndBoot()
     CHECK(h.restores == 1 && h.boots == 1 && r.phase() == PH_DONE);
 }
 
+static std::vector<uint8_t> auth(const char *pin)
+{
+    std::vector<uint8_t> r{FC_AUTH, (uint8_t)strlen(pin)};
+    for (const char *c = pin; *c; c++)
+        r.push_back((uint8_t)*c);
+    return r;
+}
+
+static void testAuth()
+{
+    printf("PIN: HIST_* pide AUTH, permiso por IP, caducidad y bloqueo\n");
+    Fake f;
+    Protocol p(f);
+    Io io{p};
+    // PIN de fábrica: sin AUTH.
+    CHECK(io.send({FC_HIST_LIST, 0}) == ST_OK);
+    CHECK(io.send(auth("0000")) == ST_OK && io.n == 4);
+
+    f.pin = "4321";
+    Protocol q(f);
+    Io jo{q};
+    CHECK(jo.send({FC_HIST_LIST, 0}) == ST_AUTH && jo.resp[0] == FC_HIST_LIST);
+    CHECK(jo.send({FC_HIST_READ, 0, 7, STREAM_FW, 0, 0, 0, 0, 10}) == ST_AUTH);
+    CHECK(jo.send({FC_HIST_RESTORE, 0, 7}) == ST_AUTH && f.asks == 0);
+    CHECK(jo.send({FC_HIST_DELETE, 0, 7}) == ST_AUTH);
+    CHECK(jo.send({FC_STATUS}) == ST_OK); // estado y subida no piden PIN
+    CHECK(jo.send({FC_AUTH}) == ST_FORMAT);
+    CHECK(jo.send({FC_AUTH, 3, '1', '2'}) == ST_FORMAT);
+    CHECK(jo.send({FC_AUTH, 7, '1', '2', '3', '4', '5', '6', '7'}) == ST_FORMAT);
+    CHECK(jo.send(auth("1111")) == ST_PIN);
+    CHECK(jo.send(auth("4321")) == ST_OK && be16(jo.resp + 2) == AUTH_TTL_MS / 1000);
+    CHECK(jo.send({FC_HIST_LIST, 0}) == ST_OK);
+    CHECK(jo.send({FC_HIST_LIST, 0}, OTHER) == ST_AUTH); // el permiso es de la IP que dio el PIN
+    // Cada uso renueva el permiso; 5 min sin usarlo, caduca.
+    f.now += AUTH_TTL_MS - 1000;
+    CHECK(jo.send({FC_HIST_LIST, 0}) == ST_OK);
+    f.now += AUTH_TTL_MS - 1000;
+    CHECK(jo.send({FC_HIST_LIST, 0}) == ST_OK);
+    f.now += AUTH_TTL_MS;
+    CHECK(jo.send({FC_HIST_LIST, 0}) == ST_AUTH);
+    // 5 PIN malos seguidos: bloqueo de 1 min, aun con el PIN bueno.
+    for (int i = 0; i < AUTH_MAX_FAILS - 1; i++)
+        CHECK(jo.send(auth("9999")) == ST_PIN);
+    CHECK(jo.send(auth("9999")) == ST_LOCKED && be16(jo.resp + 2) == AUTH_LOCK_MS / 1000);
+    CHECK(jo.send(auth("4321")) == ST_LOCKED);
+    f.now += AUTH_LOCK_MS;
+    CHECK(jo.send(auth("4321")) == ST_OK);
+    CHECK(jo.send({FC_HIST_RESTORE, 0, 7}) == ST_NEED_OK && f.asks == 1);
+}
+
 int main()
 {
     testSha();
@@ -442,6 +495,7 @@ int main()
     testPermitAndOffsets();
     testFailures();
     testHistoryAndBoot();
+    testAuth();
     printf("\n%d/%d comprobaciones OK\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }

@@ -24,6 +24,7 @@ constexpr uint8_t FC_HIST_READ = 0x6A;
 constexpr uint8_t FC_HIST_RESTORE = 0x6B;
 constexpr uint8_t FC_HIST_DELETE = 0x6C;
 constexpr uint8_t FC_BOOT_APP = 0x6D;
+constexpr uint8_t FC_AUTH = 0x6E; // A21 C4: PIN de la placa para HIST_* (fc, largo, dígitos ASCII)
 
 constexpr size_t MAX_BLOCK = 240;     // datos por BLOQUE: la PDU entera cabe en 253 bytes
 constexpr size_t MAX_META = 2048;     // metadatos JSON del editor
@@ -31,6 +32,10 @@ constexpr size_t MAX_PDU = 253;
 constexpr uint32_t SESSION_TIMEOUT_MS = 30000;
 constexpr uint32_t CONFIRM_TIMEOUT_MS = 60000;
 constexpr uint32_t RESTART_DELAY_MS = 600;
+constexpr uint32_t AUTH_TTL_MS = 300000;   // el permiso dura 5 min sin usar el historial
+constexpr uint8_t AUTH_MAX_FAILS = 5;      // PIN equivocado 5 veces seguidas...
+constexpr uint32_t AUTH_LOCK_MS = 60000;   // ...bloquea AUTH 1 min
+constexpr size_t PIN_MAX = 6;
 
 constexpr uint8_t FLAG_HISTORY = 0x01;
 
@@ -49,6 +54,9 @@ enum Status : uint8_t
     ST_NO_SESSION = 10,
     ST_NOT_FOUND = 11,
     ST_IMAGE = 12,
+    ST_AUTH = 13,   // falta el PIN (o caducó): mandar AUTH y repetir
+    ST_PIN = 14,    // PIN equivocado
+    ST_LOCKED = 15, // demasiados intentos: esperar (AUTH devuelve los segundos)
 };
 
 enum Phase : uint8_t
@@ -127,6 +135,14 @@ public:
     virtual uint8_t histDelete(uint16_t id) = 0;
 
     virtual void onChange() = 0; // la pantalla vuelve a leer el estado
+
+    // PIN de administrador de la placa (A21 C4). Con el PIN de fábrica el historial no lo pide.
+    virtual bool pinRequired() { return false; }
+    virtual bool checkPin(const char *pin)
+    {
+        (void)pin;
+        return true;
+    }
 };
 
 class Protocol
@@ -171,6 +187,8 @@ private:
     size_t onHistRestore(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);
     size_t onHistDelete(const uint8_t *req, size_t len, uint8_t *resp);
     size_t onBootApp(uint8_t *resp);
+    size_t onAuth(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);
+    bool authorized(uint32_t ip);
 
     bool sessionOwner(uint32_t ip) const;
     void accept();
@@ -192,6 +210,10 @@ private:
     bool _fwOpen = false; // fwBegin() hecho y sin cerrar
     uint32_t _lastMs = 0;
     uint32_t _confirmMs = 0;
+    uint32_t _authIp = 0;       // IP con permiso para HIST_* (0 = nadie)
+    uint32_t _authMs = 0;       // último uso del permiso
+    uint8_t _authFails = 0;
+    uint32_t _authLockMs = 0;   // inicio del bloqueo (con _authFails >= AUTH_MAX_FAILS)
 };
 
 // Lectura y escritura big-endian.

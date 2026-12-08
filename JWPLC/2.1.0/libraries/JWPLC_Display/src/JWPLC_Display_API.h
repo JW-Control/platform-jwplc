@@ -120,6 +120,19 @@ public:
     uint8_t menuUnlockMenu() const;
     uint8_t menuUnlockNode() const;
 
+    // A21 C2: pantalla de sistema (configuración de la placa). La registra la librería JWPLC_SysScreen (no el
+    // sketch). Con páginas registradas, ESC + OK juntos 3 s la abren desde la IDLE o el HMI del proyecto; ESC en la
+    // raíz vuelve a la IDLE. Las filas protegidas piden el PIN (check), los nodos con confirmPopupId = i preguntan
+    // con titles[i] / texts[i], y systemChanged() informa ediciones y acciones confirmadas (como menuChanged()).
+    bool setSystemPages(const JWPLC_UIMenu *pages, const char *const *names, uint8_t count);
+    void setSystemConfirmTexts(const char *const *titles, const char *const *texts, uint8_t count);
+    void setSystemPinCheck(bool (*check)(const char *pin));
+    void enterSystem();
+    bool systemActive() const;
+    bool systemLocked() const;
+    bool systemChanged(uint8_t *page, uint8_t *node);
+    void systemNotice(const char *title, const char *text, uint16_t ms = 1500);
+
     // PixelMaps estáticos agrupados por página.
     //
     // setPixelMaps(): formato RGB565_RUN compatible, conservado sin cambios.

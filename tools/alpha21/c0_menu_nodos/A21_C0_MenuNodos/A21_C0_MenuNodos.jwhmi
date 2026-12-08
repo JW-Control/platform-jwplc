@@ -9,7 +9,7 @@
     "pixelFormat": "RGB565"
   },
   "projectName": "Prueba_A21_Nodos",
-  "savedAt": "2026-12-08T20:03:07.858Z",
+  "savedAt": "2026-12-08T20:21:58.944Z",
   "activePage": 0,
   "navigationBar": {
     "enabled": false,
@@ -99,10 +99,10 @@
         },
         {
           "type": "VIEW_TEXT",
-          "label": "MAC ESP32",
-          "variable": "cfgMac",
+          "label": "MAC router",
+          "variable": "cfgMacEth",
           "capacity": 17,
-          "initialText": "A4:CF:12:9B:30:7C",
+          "initialText": "02:4A:57:12:CF:A4",
           "key": "n3",
           "parent": null,
           "initial": 0,
@@ -126,10 +126,10 @@
         },
         {
           "type": "VIEW_TEXT",
-          "label": "MAC Eth",
-          "variable": "cfgMacEth",
+          "label": "MAC chip",
+          "variable": "cfgMac",
           "capacity": 17,
-          "initialText": "02:4A:57:12:CF:A4",
+          "initialText": "A4:CF:12:9B:30:7C",
           "key": "n4",
           "parent": null,
           "initial": 0,

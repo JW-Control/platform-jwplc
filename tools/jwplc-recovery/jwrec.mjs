@@ -3,6 +3,7 @@
 //
 //   node jwrec.mjs buscar
 //   node jwrec.mjs estado <ip>
+//   node jwrec.mjs recuperacion <ip>        el programa que corre reinicia en la recuperación (FC 0x4C)
 //   node jwrec.mjs subir <ip> <firmware.bin> [--proyecto <zip>] [--nombre <proyecto>] [--comentario <texto>] [--historial]
 //   node jwrec.mjs arrancar <ip>            vuelve a arrancar el app0 que ya está
 //   node jwrec.mjs cancelar <ip>
@@ -10,14 +11,15 @@
 //   node jwrec.mjs leer <ip> <id> <meta|fw|proyecto> <archivo>
 //   node jwrec.mjs restaurar <ip> <id>
 //   node jwrec.mjs borrar <ip> <id>
+//   Historial con PIN de la placa (si ya no es el de fábrica 0000): agregar --pin <dígitos>
 import { createHash } from 'node:crypto'
 import dgram from 'node:dgram'
 import { readFileSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { basename } from 'node:path'
 
-const FC = { BEGIN: 0x64, BLOCK: 0x65, END: 0x66, STATUS: 0x67, CANCEL: 0x68, LIST: 0x69, READ: 0x6a, RESTORE: 0x6b, DELETE: 0x6c, BOOT: 0x6d }
-const ST = ['OK', 'esperando OK en la placa', 'ocupado', 'rechazado en la placa', 'tamaño', 'formato', 'offset', 'SHA-256', 'flash', 'microSD', 'sin sesión', 'no existe', 'imagen inválida']
+const FC = { BEGIN: 0x64, BLOCK: 0x65, END: 0x66, STATUS: 0x67, CANCEL: 0x68, LIST: 0x69, READ: 0x6a, RESTORE: 0x6b, DELETE: 0x6c, BOOT: 0x6d, AUTH: 0x6e }
+const ST = ['OK', 'esperando OK en la placa', 'ocupado', 'rechazado en la placa', 'tamaño', 'formato', 'offset', 'SHA-256', 'flash', 'microSD', 'sin sesión', 'no existe', 'imagen inválida', 'falta el PIN', 'PIN equivocado', 'bloqueado por intentos']
 const PHASE = ['libre', 'esperando OK', 'recibiendo', 'verificando', 'listo', 'error', 'restaurando', 'preparando']
 const APP0 = ['vacío', 'válido', 'abortado']
 const STREAM = { meta: 0, fw: 1, proyecto: 2 }
@@ -55,19 +57,25 @@ class Client {
   close() {
     this.sock?.destroy()
   }
-  request(pdu, timeoutMs = 10000) {
+  request(pdu, timeoutMs = 10000, unit = 1) {
     const tid = this.tid++ & 0xffff
     const mbap = Buffer.alloc(7)
     mbap.writeUInt16BE(tid, 0)
     mbap.writeUInt16BE(0, 2)
     mbap.writeUInt16BE(pdu.length + 1, 4)
-    mbap[6] = 1
+    mbap[6] = unit
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`sin respuesta a 0x${pdu[0].toString(16)}`)), timeoutMs)
       this.waiters.push({
         resolve: (r) => {
           clearTimeout(timer)
-          if (r[0] & 0x80) reject(new Error(`excepción Modbus ${r[1]}: el JWPLC no está en recuperación (¿firmware viejo?)`))
+          if (r[0] & 0x80)
+            reject(
+              new Error(
+                `excepción Modbus ${r[1]}: el JWPLC está corriendo el programa, no la recuperación. ` +
+                  'Primero: node tools/jwplc-recovery/jwrec.mjs recuperacion <ip>',
+              ),
+            )
           else resolve(r)
         },
         reject: (e) => {
@@ -77,6 +85,16 @@ class Client {
       })
       this.sock.write(Buffer.concat([mbap, Buffer.from(pdu)]))
     })
+  }
+  // A21 C4: HIST_* con PIN. Si la placa contesta «falta el PIN», manda AUTH una vez y repite.
+  async hist(pdu) {
+    const r = await this.request(pdu)
+    if (r[1] !== 13) return r
+    if (!this.pin) throw new Error('la placa pide el PIN: agregar --pin <dígitos>')
+    const a = await this.request([FC.AUTH, this.pin.length, ...Buffer.from(this.pin, 'ascii')])
+    if (a[1] === 15) throw new Error(`demasiados intentos: esperar ${a.readUInt16BE(2)} s`)
+    if (a[1] !== 0) throw new Error(`AUTH: ${stText(a[1])}`)
+    return this.request(pdu)
   }
   async status(timeoutMs) {
     const r = await this.request([FC.STATUS], timeoutMs)
@@ -140,6 +158,7 @@ async function upload(ip, fwPath, opts) {
     }),
   )
   const c = new Client(ip)
+  c.pin = PIN
   await c.connect()
   try {
     const s0 = await c.status()
@@ -181,6 +200,7 @@ async function upload(ip, fwPath, opts) {
 
 async function withClient(ip, fn) {
   const c = new Client(ip)
+  c.pin = PIN
   await c.connect()
   try {
     return await fn(c)
@@ -195,7 +215,7 @@ async function history(ip) {
     let total = 1
     const rows = []
     while (from < total) {
-      const r = await c.request([FC.LIST, from])
+      const r = await c.hist([FC.LIST, from])
       if (r[1] !== 0) throw new Error(`HIST_LISTA: ${stText(r[1])}`)
       total = r[2]
       const n = r[3]
@@ -238,7 +258,7 @@ async function readEntry(ip, id, what, out) {
       pdu[3] = STREAM[what]
       pdu.writeUInt32BE(off, 4)
       pdu[8] = MAX_BLOCK
-      const r = await c.request(pdu)
+      const r = await c.hist(pdu)
       if (r[1] !== 0) throw new Error(`HIST_LEER: ${stText(r[1])}`)
       total = r.readUInt32BE(2)
       const data = r.subarray(6)
@@ -253,7 +273,7 @@ async function readEntry(ip, id, what, out) {
 
 async function simple(ip, pdu, label, wait) {
   await withClient(ip, async (c) => {
-    const r = await c.request(pdu)
+    const r = await c.hist(pdu)
     console.log(`${label}: ${stText(r[1])}`)
     if (wait && r[1] === 1) {
       console.log('Confirmá en la placa: OK = sí, ESC = no')
@@ -283,10 +303,20 @@ const opt = (name) => {
   const i = rest.indexOf(`--${name}`)
   return i >= 0 ? rest[i + 1] : undefined
 }
+const PIN = opt('pin')
 try {
   switch (cmd) {
     case 'buscar':
       await discover()
+      break
+    case 'recuperacion':
+      await withClient(ip, async (c) => {
+        // Upstream 0x4C + palabra mágica, en la unidad 0 (la del editor); el HAL reinicia en la recuperación.
+        const r = await c.request([0x4c, 0xb0, 0x07, 0x10, 0xad], 5000, 0)
+        if (r[1] === 0x6c) throw new Error('el JWPLC tiene el bloqueo de programación activo')
+        if (r[1] !== 0x7e) throw new Error(`el JWPLC no aceptó (estado 0x${r[1].toString(16)})`)
+        console.log('Reiniciando en la recuperación: esperar unos 3 s.')
+      })
       break
     case 'estado':
       await withClient(ip, async (c) => {
@@ -317,7 +347,7 @@ try {
       await simple(ip, [FC.DELETE, Number(rest[0]) >> 8, Number(rest[0]) & 255], 'BORRAR')
       break
     default:
-      console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 13).join('\n'))
+      console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 15).join('\n'))
   }
 } catch (err) {
   console.error(`ERROR: ${err.message}`)

@@ -22,8 +22,8 @@ enum HMIFieldId : uint8_t
 // MENU Red TCP
 bool cfgDhcp = false;
 uint8_t cfgIp[4] = {192, 168, 0, 87};
-char cfgMac[18] = "A4:CF:12:9B:30:7C";
 char cfgMacEth[18] = "02:4A:57:12:CF:A4";
+char cfgMac[18] = "A4:CF:12:9B:30:7C";
 int32_t cfgFormato = 0;
 char cfgPin[5] = "";
 
@@ -48,8 +48,8 @@ enum : uint8_t
 {
     MENU_RED_DHCP = 0,
     MENU_RED_IP = 1,
-    MENU_RED_MAC_ESP32 = 2,
-    MENU_RED_MAC_ETH = 3,
+    MENU_RED_MAC_ROUTER = 2,
+    MENU_RED_MAC_CHIP = 3,
     MENU_RED_FORMATO = 4,
     MENU_RED_PIN = 5,
     MENU_RED_APLICAR = 6,
@@ -60,8 +60,8 @@ static const JWPLC_UIMenuNode HMI_MENU_RED_NODES[] =
 {
     JWPLC_UIMenuNodeLocked(JWPLC_UIMenuEditBool(JWPLC_UI_MENU_ROOT, "DHCP", &cfgDhcp, "NO", "SI")),
     JWPLC_UIMenuNodeLocked(JWPLC_UIMenuEditIp(JWPLC_UI_MENU_ROOT, "IP", cfgIp)),
-    JWPLC_UIMenuViewText(JWPLC_UI_MENU_ROOT, "MAC ESP32", cfgMac),
-    JWPLC_UIMenuViewText(JWPLC_UI_MENU_ROOT, "MAC Eth", cfgMacEth),
+    JWPLC_UIMenuViewText(JWPLC_UI_MENU_ROOT, "MAC router", cfgMacEth),
+    JWPLC_UIMenuViewText(JWPLC_UI_MENU_ROOT, "MAC chip", cfgMac),
     JWPLC_UIMenuNodeLocked(JWPLC_UIMenuEditEnum(JWPLC_UI_MENU_ROOT, "Formato", &cfgFormato, HMI_MENU_RED_FORMATO_OPCIONES, sizeof(HMI_MENU_RED_FORMATO_OPCIONES) / sizeof(HMI_MENU_RED_FORMATO_OPCIONES[0]))),
     JWPLC_UIMenuEditPin(JWPLC_UI_MENU_ROOT, "PIN", cfgPin, 4),
     JWPLC_UIMenuNodeLocked(JWPLC_UIMenuNodeConfirm(JWPLC_UIMenuAction(JWPLC_UI_MENU_ROOT, "Aplicar"), 0)),

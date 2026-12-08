@@ -3,6 +3,7 @@
 #include "JWPLC_IdleScreen.h"
 #include "JWPLC_UI_RuntimeHooks.h"
 #include "JWPLC_Display_H3E1_Profile.h"
+#include "JWPLC_UI_SystemHooks.h"
 
 #include <cstring>
 
@@ -15,7 +16,9 @@ extern "C"
 enum DisplayMode : uint8_t
 {
     DISPLAY_MODE_IDLE = 0,
-    DISPLAY_MODE_USER = 1
+    DISPLAY_MODE_USER = 1,
+    // A21 C2: pantalla de sistema (configuración de la placa), JWPLC_UI_System.cpp.
+    DISPLAY_MODE_SYSTEM = 2
 };
 
 
@@ -401,6 +404,100 @@ static void serviceUserIdleReturn(bool inputConsumed)
     }
 }
 
+// ---------------------------------------------------------------------------
+// A21 C2: pantalla de sistema
+// ---------------------------------------------------------------------------
+// Versiones débiles: sin páginas de sistema registradas no hay combo ni modo sistema.
+bool __attribute__((weak)) jwplcSysScreenAvailable() { return false; }
+void __attribute__((weak)) jwplcSysScreenEnter() {}
+void __attribute__((weak)) jwplcSysScreenExit() {}
+bool __attribute__((weak)) jwplcSysScreenInput() { return true; }
+bool __attribute__((weak)) jwplcSysScreenNeedsDraw(const JWPLC_RTCState *) { return false; }
+void __attribute__((weak)) jwplcSysScreenDraw(JWPLC_TFTClass &, const JWPLC_RTCState *, bool) {}
+
+static bool g_systemForceDraw = false;
+
+// ESC + OK juntos (y ninguna otra tecla) durante 3 s abren la pantalla de sistema desde la IDLE o el HMI del
+// proyecto. Combo limpio: se parte de la botonera suelta, las dos bajan casi a la vez (≤ 1 s) y se mantienen sin
+// soltar; otra tecla, soltar antes o una mucho antes que la otra anulan el intento hasta soltar todo. Los 3 s se
+// cuentan desde que las dos están apretadas (con 400 ms una pulsación algo desfasada se anulaba sin aviso y
+// parecía que el combo tardaba más).
+static constexpr uint32_t SYSTEM_COMBO_HOLD_MS = 3000;
+static constexpr uint32_t SYSTEM_COMBO_PAIR_MS = 1000;
+
+static void serviceSystemCombo()
+{
+    // Marcas con bandera propia: no se usa «now | 1» como «hay hora», porque con millis() par queda 1 ms en el
+    // futuro, now - firstDownAt da 0xFFFFFFFF y el intento se anulaba en la primera lectura (la mitad de las veces).
+    static bool armed = false;
+    static bool started = false;
+    static bool held = false;
+    static uint32_t firstDownAt = 0;
+    static uint32_t heldSince = 0;
+
+    const uint8_t down = readButtonDownMask();
+    const uint8_t pair = (uint8_t)((1u << BTN_ESC) | (1u << BTN_OK));
+    const uint32_t now = millis();
+
+    if (down == 0)
+    {
+        armed = true;
+        started = false;
+        held = false;
+        return;
+    }
+    if (!armed)
+        return;
+    if ((down & (uint8_t)~pair) != 0)
+    {
+        armed = false;
+        return;
+    }
+    if (!started)
+    {
+        started = true;
+        firstDownAt = now;
+    }
+    if (down != pair)
+    {
+        if (held || (uint32_t)(now - firstDownAt) > SYSTEM_COMBO_PAIR_MS)
+            armed = false;
+        return;
+    }
+    if (!held)
+    {
+        if ((uint32_t)(now - firstDownAt) > SYSTEM_COMBO_PAIR_MS)
+        {
+            armed = false;
+            return;
+        }
+        held = true;
+        heldSince = now;
+        return;
+    }
+    if ((uint32_t)(now - heldSince) >= SYSTEM_COMBO_HOLD_MS)
+    {
+        armed = false;
+        JWPLCDisplay::enterSystem();
+    }
+}
+
+static void serviceSystemMode(const JWPLC_RTCState *rtc)
+{
+    if (jwplcSysScreenInput())
+    {
+        JWPLCDisplay::goIdle();
+        return;
+    }
+    if (!g_systemForceDraw && !jwplcSysScreenNeedsDraw(rtc))
+        return;
+    if (!acquireTFTBus(20))
+        return;
+    jwplcSysScreenDraw(JWPLC_TFT, rtc, g_systemForceDraw);
+    g_systemForceDraw = false;
+    releaseTFTBus();
+}
+
 static const char *computeAutomaticEthDiagnosticCode()
 {
     return JWPLC_Ethernet.diagnosticCode();
@@ -652,6 +749,10 @@ namespace JWPLCDisplay
         {
             JWPLCIdleScreen::forceFullRedraw();
         }
+        else if (g_displayMode == DISPLAY_MODE_SYSTEM)
+        {
+            g_systemForceDraw = true;
+        }
         else
         {
             g_userRefreshForced = true;
@@ -703,12 +804,38 @@ namespace JWPLCDisplay
         jwplcSystemForceDisplayRefresh();
     }
 
+    void enterSystem()
+    {
+        if (!jwplcSysScreenAvailable() || g_displayMode == DISPLAY_MODE_SYSTEM)
+            return;
+        if (g_displayMode == DISPLAY_MODE_USER)
+        {
+            jwplcUserDisplayExitCallback();
+            jwplcUIExit();
+        }
+        g_displayMode = DISPLAY_MODE_SYSTEM;
+        g_userRefreshForced = false;
+        jwplcSysScreenEnter();
+        g_systemForceDraw = true;
+        g_lastActivityMs = millis();
+        jwplcSystemForceDisplayRefresh();
+    }
+
+    bool isSystemMode()
+    {
+        return g_displayMode == DISPLAY_MODE_SYSTEM;
+    }
+
     void goIdle()
     {
         if (g_displayMode == DISPLAY_MODE_USER)
         {
             jwplcUserDisplayExitCallback();
             jwplcUIExit();
+        }
+        else if (g_displayMode == DISPLAY_MODE_SYSTEM)
+        {
+            jwplcSysScreenExit();
         }
 
         g_displayMode = DISPLAY_MODE_IDLE;
@@ -1020,6 +1147,22 @@ extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC
 
     jwplcUIOverlayPoll();
 
+    // A21 C2: la pantalla de sistema es dueña de la TFT y de la botonera mientras está abierta; el HMI del proyecto
+    // y la IDLE no se atienden (sus avisos quedan para cuando se vuelva a la IDLE).
+    if (jwplcSysScreenAvailable())
+    {
+        if (g_displayMode == DISPLAY_MODE_SYSTEM)
+        {
+            updateAutomaticBusLed();
+            updateAutomaticEthLed();
+            serviceSystemMode(rtc);
+            return;
+        }
+        serviceSystemCombo();
+        if (g_displayMode == DISPLAY_MODE_SYSTEM)
+            return; // se abrió en este tick: se dibuja en el siguiente
+    }
+
     if (g_displayMode == DISPLAY_MODE_IDLE)
     {
         serviceIdleWake();
@@ -1315,6 +1458,8 @@ bool JWPLC_DisplayClass::buttonsReady() const { return JWPLCDisplay::buttonsRead
 void JWPLC_DisplayClass::forceRedraw() { JWPLCDisplay::forceRedraw(); }
 void JWPLC_DisplayClass::enterUserUI() { JWPLCDisplay::enterUserUI(); }
 void JWPLC_DisplayClass::goIdle() { JWPLCDisplay::goIdle(); }
+void JWPLC_DisplayClass::enterSystem() { JWPLCDisplay::enterSystem(); }
+bool JWPLC_DisplayClass::systemActive() const { return JWPLCDisplay::isSystemMode(); }
 void JWPLC_DisplayClass::notifyActivity() { JWPLCDisplay::notifyActivity(); }
 void JWPLC_DisplayClass::setIdleWakeMode(IdleWakeMode mode) { JWPLCDisplay::setIdleWakeMode(toLegacyIdleWakeMode(mode)); }
 JWPLC_DisplayClass::IdleWakeMode JWPLC_DisplayClass::idleWakeMode() const { return fromLegacyIdleWakeMode(JWPLCDisplay::idleWakeMode()); }

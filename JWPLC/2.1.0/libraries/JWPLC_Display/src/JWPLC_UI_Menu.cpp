@@ -48,6 +48,9 @@ namespace
         // A21: edición de IP (4 octetos) y PIN (dígitos ASCII), con cursor.
         uint8_t editBytes[8];
         uint8_t editCursor;
+        // A21 C2: menú de la pantalla de sistema (bloqueo y confirmación propios) y nodos ocultos por showIf.
+        bool system;
+        uint64_t hiddenMask;
     };
 
     MenuRuntime g_menus[JWPLC_UI_MENU_MAX_MENUS];
@@ -60,6 +63,29 @@ namespace
     bool g_unlockPending = false;
     uint8_t g_unlockMenu = 0xFFU;
     uint8_t g_unlockNode = 0xFFU;
+
+    // A21 C2: pantalla de sistema. Sus menús viven aparte de los del proyecto (g_menus) y no usan las ventanas
+    // emergentes del proyecto: la confirmación la dibuja la pantalla de sistema.
+    static constexpr uint8_t SYS_MAX_PAGES = 5;
+    MenuRuntime g_sysMenus[SYS_MAX_PAGES];
+    uint8_t g_sysCount = 0;
+    bool g_sysLocked = true;
+    bool g_sysUnlockPending = false;
+    struct SysConfirm
+    {
+        bool pending;
+        MenuRuntime *menu;
+        uint8_t nodeIdx;
+        uint8_t rowPos;
+        bool fromEdit;
+        uint8_t id;
+    };
+    SysConfirm g_sysConfirm = {false, nullptr, 0, 0, false, 0xFFU};
+
+    bool nodeVisible(const JWPLC_UIMenuNode &node)
+    {
+        return node.showIf == nullptr || *node.showIf == node.showWhen;
+    }
 
     bool isMenuOnView(const MenuRuntime &m, uint8_t subView)
     {
@@ -82,7 +108,7 @@ namespace
         uint8_t count = 0;
         for (uint8_t i = 0; i < m.def.nodeCount; ++i)
         {
-            if (m.def.nodes[i].parent == parent)
+            if (m.def.nodes[i].parent == parent && nodeVisible(m.def.nodes[i]))
                 count++;
         }
         return count;
@@ -94,7 +120,7 @@ namespace
         uint8_t seen = 0;
         for (uint8_t i = 0; i < m.def.nodeCount; ++i)
         {
-            if (m.def.nodes[i].parent != parent)
+            if (m.def.nodes[i].parent != parent || !nodeVisible(m.def.nodes[i]))
                 continue;
             if (seen == pos)
                 return i;
@@ -415,6 +441,17 @@ namespace
         m.cacheValid = 0;
     }
 
+    uint64_t hiddenMaskOf(const MenuRuntime &m)
+    {
+        uint64_t mask = 0;
+        for (uint8_t i = 0; i < m.def.nodeCount && i < 64; ++i)
+        {
+            if (!nodeVisible(m.def.nodes[i]))
+                mask |= (uint64_t)1 << i;
+        }
+        return mask;
+    }
+
     void resetMenu(MenuRuntime &m)
     {
         m.depth = 1;
@@ -427,6 +464,7 @@ namespace
         m.editing = false;
         m.dirtyRows = 0;
         m.headerDirty = false;
+        m.hiddenMask = hiddenMaskOf(m);
         markAll(m);
     }
 
@@ -570,11 +608,8 @@ namespace
 
     PendingConfirmCtx g_pendingConfirm = {0, 0, 0, false};
 
-    void executeConfirmedNode(uint8_t menuIdx, uint8_t nodeIdx, uint8_t rowPos, bool fromEdit)
+    void executeNode(MenuRuntime &m, uint8_t nodeIdx, uint8_t rowPos, bool fromEdit)
     {
-        if (menuIdx >= g_menuCount)
-            return;
-        MenuRuntime &m = g_menus[menuIdx];
         if (nodeIdx >= m.def.nodeCount)
             return;
         const JWPLC_UIMenuNode &node = m.def.nodes[nodeIdx];
@@ -583,7 +618,7 @@ namespace
         {
             commitEdit(m, nodeIdx, rowPos);
             JWPLCUI::requestRefresh();
-            if (node.targetView < 8U)
+            if (node.targetView < 8U && !m.system)
                 JWPLCUI::setPageView(m.def.page, node.targetView);
             return;
         }
@@ -591,7 +626,7 @@ namespace
         if (node.type == JWPLC_UI_MENU_SUBMENU)
         {
             enterLevel(m, nodeIdx);
-            if (node.targetView < 8U)
+            if (node.targetView < 8U && !m.system)
                 JWPLCUI::setPageView(m.def.page, node.targetView);
         }
         else if (node.type == JWPLC_UI_MENU_EDIT_BOOL && node.directToggle)
@@ -604,7 +639,7 @@ namespace
                 markRow(m, rowPos);
                 JWPLCUI::requestRefresh();
             }
-            if (node.targetView < 8U)
+            if (node.targetView < 8U && !m.system)
                 JWPLCUI::setPageView(m.def.page, node.targetView);
         }
         else if (node.type == JWPLC_UI_MENU_GO_IDLE)
@@ -615,9 +650,16 @@ namespace
                  (node.type == JWPLC_UI_MENU_VIEW && (node.targetView < 8U || node.confirmPopupId != 0xFFU)))
         {
             m.changedNode = (uint8_t)(nodeIdx + 1);
-            if (node.targetView < 8U)
+            if (node.targetView < 8U && !m.system)
                 JWPLCUI::setPageView(m.def.page, node.targetView);
         }
+    }
+
+    void executeConfirmedNode(uint8_t menuIdx, uint8_t nodeIdx, uint8_t rowPos, bool fromEdit)
+    {
+        if (menuIdx >= g_menuCount)
+            return;
+        executeNode(g_menus[menuIdx], nodeIdx, rowPos, fromEdit);
     }
 
     void onMenuConfirmAccepted(void *ctx)
@@ -627,6 +669,21 @@ namespace
         {
             executeConfirmedNode(p->menuIdx, p->nodeIdx, p->rowPos, p->fromEdit);
         }
+    }
+
+    // Nodo con confirmación: el menú del proyecto usa su ventana CONFIRM; el de sistema deja la pregunta pendiente
+    // para la pantalla de sistema. true = quedó pendiente (no ejecutar todavía).
+    bool requestConfirm(MenuRuntime &m, const JWPLC_UIMenuNode &node, uint8_t nodeIdx, uint8_t pos, bool fromEdit)
+    {
+        if (node.confirmPopupId == 0xFFU)
+            return false;
+        if (m.system)
+        {
+            g_sysConfirm = {true, &m, nodeIdx, pos, fromEdit, node.confirmPopupId};
+            return true;
+        }
+        g_pendingConfirm = {(uint8_t)(&m - g_menus), nodeIdx, pos, fromEdit};
+        return jwplcUIOverlayRequestConfirm(node.confirmPopupId, onMenuConfirmAccepted, &g_pendingConfirm);
     }
 
     bool handleEdit(MenuRuntime &m)
@@ -651,17 +708,12 @@ namespace
 
         if (JWPLC_Buttons.pressed(BTN_OK))
         {
-            const uint8_t menuIdx = (uint8_t)(&m - g_menus);
-            if (node.confirmPopupId != 0xFFU)
+            if (requestConfirm(m, node, (uint8_t)nodeIndex, pos, true))
             {
-                g_pendingConfirm = {menuIdx, (uint8_t)nodeIndex, pos, true};
-                if (jwplcUIOverlayRequestConfirm(node.confirmPopupId, onMenuConfirmAccepted, &g_pendingConfirm))
-                {
-                    JWPLC_Buttons.clearPendingInput();
-                    return true;
-                }
+                JWPLC_Buttons.clearPendingInput();
+                return true;
             }
-            executeConfirmedNode(menuIdx, (uint8_t)nodeIndex, pos, true);
+            executeNode(m, (uint8_t)nodeIndex, pos, true);
             JWPLC_Buttons.clearPendingInput();
             return true;
         }
@@ -811,45 +863,44 @@ namespace
         if (nodeIndex < 0)
             return consumed;
         const JWPLC_UIMenuNode &node = m.def.nodes[nodeIndex];
-        const uint8_t menuIdx = (uint8_t)(&m - g_menus);
 
         // A21: nodo protegido con el MENU bloqueado: no actúa, pide el PIN.
-        if (node.locked && g_menuLocked && (ok || node.type == JWPLC_UI_MENU_SUBMENU))
+        const bool lockedNow = m.system ? g_sysLocked : g_menuLocked;
+        if (node.locked && lockedNow && (ok || node.type == JWPLC_UI_MENU_SUBMENU))
         {
-            g_unlockMenu = m.def.id;
-            g_unlockNode = (uint8_t)nodeIndex;
-            g_unlockPending = true;
+            if (m.system)
+            {
+                g_sysUnlockPending = true;
+            }
+            else
+            {
+                g_unlockMenu = m.def.id;
+                g_unlockNode = (uint8_t)nodeIndex;
+                g_unlockPending = true;
+            }
             JWPLC_Buttons.clearPendingInput();
             return true;
         }
 
         if (node.type == JWPLC_UI_MENU_SUBMENU)
         {
-            if (node.confirmPopupId != 0xFFU)
+            if (requestConfirm(m, node, (uint8_t)nodeIndex, pos, false))
             {
-                g_pendingConfirm = {menuIdx, (uint8_t)nodeIndex, pos, false};
-                if (jwplcUIOverlayRequestConfirm(node.confirmPopupId, onMenuConfirmAccepted, &g_pendingConfirm))
-                {
-                    JWPLC_Buttons.clearPendingInput();
-                    return true;
-                }
+                JWPLC_Buttons.clearPendingInput();
+                return true;
             }
-            executeConfirmedNode(menuIdx, (uint8_t)nodeIndex, pos, false);
+            executeNode(m, (uint8_t)nodeIndex, pos, false);
             JWPLC_Buttons.clearPendingInput();
             return true;
         }
         else if (ok && node.type == JWPLC_UI_MENU_EDIT_BOOL && node.directToggle)
         {
-            if (node.confirmPopupId != 0xFFU)
+            if (requestConfirm(m, node, (uint8_t)nodeIndex, pos, false))
             {
-                g_pendingConfirm = {menuIdx, (uint8_t)nodeIndex, pos, false};
-                if (jwplcUIOverlayRequestConfirm(node.confirmPopupId, onMenuConfirmAccepted, &g_pendingConfirm))
-                {
-                    JWPLC_Buttons.clearPendingInput();
-                    return true;
-                }
+                JWPLC_Buttons.clearPendingInput();
+                return true;
             }
-            executeConfirmedNode(menuIdx, (uint8_t)nodeIndex, pos, false);
+            executeNode(m, (uint8_t)nodeIndex, pos, false);
             JWPLC_Buttons.clearPendingInput();
             return true;
         }
@@ -864,17 +915,13 @@ namespace
                         node.type == JWPLC_UI_MENU_ACTION ||
                         (node.type == JWPLC_UI_MENU_VIEW && (node.targetView < 8U || node.confirmPopupId != 0xFFU))))
         {
-            if (node.confirmPopupId != 0xFFU)
+            if (requestConfirm(m, node, (uint8_t)nodeIndex, pos, false))
             {
-                g_pendingConfirm = {menuIdx, (uint8_t)nodeIndex, pos, false};
-                if (jwplcUIOverlayRequestConfirm(node.confirmPopupId, onMenuConfirmAccepted, &g_pendingConfirm))
-                {
-                    JWPLC_Buttons.clearPendingInput();
-                    return true;
-                }
+                JWPLC_Buttons.clearPendingInput();
+                return true;
             }
             JWPLC_Buttons.clearPendingInput();
-            executeConfirmedNode(menuIdx, (uint8_t)nodeIndex, pos, false);
+            executeNode(m, (uint8_t)nodeIndex, pos, false);
             return true;
         }
 
@@ -882,8 +929,31 @@ namespace
     }
 
     // Repinta las filas cuyo valor vinculado cambió desde el último dibujo.
+    // Una fila condicional apareció o desapareció: la selección y el desplazamiento se acomodan y se redibuja todo.
+    bool refreshHidden(MenuRuntime &m)
+    {
+        const uint64_t hidden = hiddenMaskOf(m);
+        if (hidden == m.hiddenMask)
+            return false;
+        m.hiddenMask = hidden;
+        const uint8_t lv = level(m);
+        const uint8_t count = childCount(m, currentParent(m));
+        if (m.selected[lv] >= count)
+            m.selected[lv] = count > 0 ? (uint8_t)(count - 1) : 0;
+        const uint8_t rows = visibleRows(m);
+        if (count <= rows)
+            m.scroll[lv] = 0;
+        else if ((uint8_t)(m.scroll[lv] + rows) > count)
+            m.scroll[lv] = (uint8_t)(count - rows);
+        ensureVisible(m);
+        markAll(m);
+        return true;
+    }
+
     void pollValues(MenuRuntime &m)
     {
+        if (refreshHidden(m))
+            return;
         if (m.fullDirty)
             return;
 
@@ -1157,7 +1227,7 @@ namespace
 
     void drawPending(JWPLC_TFTClass &tft, MenuRuntime &m)
     {
-        if (jwplcUIOverlayOverlapsRect(m.def.x, m.def.y, m.def.width, m.def.height))
+        if (!m.system && jwplcUIOverlayOverlapsRect(m.def.x, m.def.y, m.def.width, m.def.height))
         {
             m.fullDirty = false;
             m.dirtyRows = 0;
@@ -1288,6 +1358,8 @@ static JWPLC_UIMenuNode makeNode(JWPLC_UIMenuNodeType type, JWPLC_UIMenuValueKin
     node.options = nullptr;
     node.optionCount = 0;
     node.locked = false;
+    node.showIf = nullptr;
+    node.showWhen = true;
     return node;
 }
 
@@ -1732,5 +1804,162 @@ extern "C" void jwplcUIMenuDrawDirty(JWPLC_TFTClass *tft)
     {
         if (isMenuOnPageView(g_menus[i], page, subView))
             drawPending(*tft, g_menus[i]);
+    }
+}
+
+// ----------------------------------------------------------------------
+// A21 C2: menús de la pantalla de sistema (JWPLC_UI_System.cpp)
+// ----------------------------------------------------------------------
+
+namespace JWPLCUISysMenu
+{
+    bool setPages(const JWPLC_UIMenu *menus, uint8_t count)
+    {
+        if (menus == nullptr || count == 0 || count > SYS_MAX_PAGES)
+            return false;
+        for (uint8_t i = 0; i < count; ++i)
+        {
+            if (!validMenu(menus[i]))
+                return false;
+        }
+        for (uint8_t i = 0; i < count; ++i)
+        {
+            g_sysMenus[i] = MenuRuntime();
+            g_sysMenus[i].def = menus[i];
+            g_sysMenus[i].system = true;
+            g_sysMenus[i].focused = true;
+            g_sysMenus[i].changedNode = 0;
+            resetMenu(g_sysMenus[i]);
+        }
+        g_sysCount = count;
+        g_sysConfirm.pending = false;
+        return true;
+    }
+
+    uint8_t pageCount()
+    {
+        return g_sysCount;
+    }
+
+    void reset(uint8_t page)
+    {
+        if (page < g_sysCount)
+        {
+            resetMenu(g_sysMenus[page]);
+            g_sysMenus[page].changedNode = 0;
+        }
+    }
+
+    bool handleInput(uint8_t page)
+    {
+        if (page >= g_sysCount || g_sysConfirm.pending)
+            return false;
+        MenuRuntime &m = g_sysMenus[page];
+        return m.editing ? handleEdit(m) : handleNavigate(m);
+    }
+
+    bool atRoot(uint8_t page)
+    {
+        return page >= g_sysCount || (g_sysMenus[page].depth <= 1 && !g_sysMenus[page].editing);
+    }
+
+    bool poll(uint8_t page)
+    {
+        if (page >= g_sysCount)
+            return false;
+        pollValues(g_sysMenus[page]);
+        return anyDirty(g_sysMenus[page]);
+    }
+
+    void invalidate(uint8_t page)
+    {
+        if (page < g_sysCount)
+            markAll(g_sysMenus[page]);
+    }
+
+    void drawFull(uint8_t page, JWPLC_TFTClass &tft)
+    {
+        if (page < g_sysCount)
+            ::drawFull(tft, g_sysMenus[page]);
+    }
+
+    void drawDirty(uint8_t page, JWPLC_TFTClass &tft)
+    {
+        if (page < g_sysCount)
+            drawPending(tft, g_sysMenus[page]);
+    }
+
+    bool changed(uint8_t page, uint8_t *node)
+    {
+        if (page >= g_sysCount || g_sysMenus[page].changedNode == 0)
+            return false;
+        if (node != nullptr)
+            *node = (uint8_t)(g_sysMenus[page].changedNode - 1);
+        g_sysMenus[page].changedNode = 0;
+        return true;
+    }
+
+    void setLocked(bool locked)
+    {
+        g_sysLocked = locked;
+        g_sysUnlockPending = false;
+    }
+
+    bool locked()
+    {
+        return g_sysLocked;
+    }
+
+    bool unlockRequested()
+    {
+        const bool r = g_sysUnlockPending;
+        g_sysUnlockPending = false;
+        return r;
+    }
+
+    bool confirmPending(uint8_t *id)
+    {
+        if (!g_sysConfirm.pending)
+            return false;
+        if (id != nullptr)
+            *id = g_sysConfirm.id;
+        return true;
+    }
+
+    void resolveConfirm(bool accept)
+    {
+        if (!g_sysConfirm.pending)
+            return;
+        g_sysConfirm.pending = false;
+        MenuRuntime *m = g_sysConfirm.menu;
+        if (m == nullptr)
+            return;
+        if (accept)
+        {
+            executeNode(*m, g_sysConfirm.nodeIdx, g_sysConfirm.rowPos, g_sysConfirm.fromEdit);
+        }
+        else if (g_sysConfirm.fromEdit)
+        {
+            m->editing = false; // cancelar descarta la edición
+        }
+        markAll(*m);
+    }
+
+    bool startEditFirst(uint8_t page)
+    {
+        if (page >= g_sysCount)
+            return false;
+        MenuRuntime &m = g_sysMenus[page];
+        resetMenu(m);
+        const int16_t idx = childAt(m, JWPLC_UI_MENU_ROOT, 0);
+        if (idx < 0 || !isEditNode(m.def.nodes[idx]))
+            return false;
+        startEdit(m, m.def.nodes[idx], 0);
+        return true;
+    }
+
+    bool editing(uint8_t page)
+    {
+        return page < g_sysCount && g_sysMenus[page].editing;
     }
 }

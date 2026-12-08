@@ -26,8 +26,8 @@ void loop()
 {
     // Escribe las variables: la pantalla redibuja sólo lo que cambió.
     // MENU Red TCP
-    strncpy(cfgMac, "Listo", sizeof(cfgMac) - 1); // TEXT: 17 bytes
     strncpy(cfgMacEth, "Listo", sizeof(cfgMacEth) - 1); // TEXT: 17 bytes
+    strncpy(cfgMac, "Listo", sizeof(cfgMac) - 1); // TEXT: 17 bytes
 
     // MENU_RED: el operador cambió un valor (OK en la botonera).
     if (JWPLC_Display.menuChanged(MENU_RED))
@@ -75,8 +75,8 @@ otra vez da error de redefinición). Si cambias un nombre en el Designer, cámbi
 |---|---|---|---|
 | `cfgDhcp` | `bool` | MENU Red TCP | La cambia el operador desde el MENU; léela en tu lógica |
 | `cfgIp` | `uint8_t[4]` | MENU Red TCP | La cambia el operador desde el MENU; léela en tu lógica |
-| `cfgMac` | `char[18]` | MENU Red TCP | El MENU la muestra («Ver»); escríbela en tu lógica |
 | `cfgMacEth` | `char[18]` | MENU Red TCP | El MENU la muestra («Ver»); escríbela en tu lógica |
+| `cfgMac` | `char[18]` | MENU Red TCP | El MENU la muestra («Ver»); escríbela en tu lógica |
 | `cfgFormato` | `int32_t` | MENU Red TCP | La cambia el operador desde el MENU; léela en tu lógica |
 | `cfgPin` | `char[5]` | MENU Red TCP | La cambia el operador desde el MENU; léela en tu lógica |
 

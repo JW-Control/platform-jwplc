@@ -120,10 +120,10 @@ bool fromPrograms = false;
 
 // La TFT del JWPLC Basic mide 320x170 (rotación 1). setup() lee el alto real y de ahí salen el pie y las filas.
 constexpr int16_t HEADER_H = 20;
-constexpr int16_t LIST_Y = 32;
-constexpr int16_t ROW_H = 30;
+constexpr int16_t LIST_Y = 40;
+constexpr int16_t ROW_H = 27;
 int16_t screenH = 170;
-int16_t footY = 158;
+int16_t footY = 152; // pie: barra de teclas de 18 px
 uint8_t visibleRows = 4;
 
 uint32_t ipToU32(IPAddress ip)
@@ -246,6 +246,10 @@ public:
 
     void onChange() override { ui.revision++; }
 
+    // A21 C4: PIN de la placa (JWPLC_SysConfig, NVS jwcfg) para el historial por la red.
+    bool pinRequired() override { return !JWPLC_SysConfig.pinIsDefault(); }
+    bool checkPin(const char *pin) override { return JWPLC_SysConfig.checkPin(pin); }
+
     History history;
 
 private:
@@ -276,6 +280,26 @@ void loadNetConfig()
     if (nvs.isKey("mac") && nvs.getBytesLength("mac") == 6)
         nvs.getBytes("mac", net.mac, 6);
     nvs.end();
+
+    // A21 C4: si la red la manda la placa (pantalla de sistema, NVS jwcfg), esa gana sobre jwnet: así la
+    // recuperación queda en la misma IP aunque el programa no haya llegado a copiarla a jwnet.
+    if (JWPLC_SysConfig.begin() && JWPLC_SysConfig.netFromBoard())
+    {
+        const jwcfg::NetConfig &n = JWPLC_SysConfig.net();
+        net.saved = true;
+        net.dhcp = n.dhcp;
+        memcpy(net.ip, n.ip, 4);
+        memcpy(net.mask, n.mask, 4);
+        memcpy(net.gw, n.gw, 4);
+        memcpy(net.dns, n.dns, 4);
+        Serial.println("[REC] red de la placa (jwcfg)");
+    }
+    // Sin MAC guardada: la Ethernet propia del ESP32 (la misma que usa el programa), no DE:AD:BE:EF:00:01.
+    bool macSet = false;
+    for (uint8_t b : net.mac)
+        macSet |= b != 0;
+    if (!macSet)
+        JWPLC_SysConfig.ethernetMac(net.mac);
 }
 
 void startNet()
@@ -316,7 +340,7 @@ void netService()
     {
         // Sin servidor DHCP: IP de fábrica documentada.
         netFallback = true;
-        JWPLC_Ethernet.setMac(DEFAULT_MAC);
+        JWPLC_Ethernet.setMac(net.mac);
         JWPLC_Ethernet.begin(IPAddress(FACTORY_IP), IPAddress(FACTORY_IP), IPAddress(FACTORY_IP),
                              IPAddress(FACTORY_MASK));
         Serial.println("[REC] sin DHCP: IP de fábrica 192.168.1.250");
@@ -655,31 +679,68 @@ const char *reasonText(uint8_t st)
     }
 }
 
-void line(int16_t y, uint16_t color, uint8_t size, const char *text)
+// Texto con fuente proporcional. Con FreeFonts print() parte de la línea base y no pinta el fondo: quien llama
+// limpia el rectángulo antes. Al terminar se vuelve a GLCD (JWPLC_Display dibuja en GLCD).
+void text(const JWPLC_TFTFont &font, int16_t x, int16_t baseline, uint16_t color, const char *s)
 {
-    JWPLC_TFT.fillRect(0, y, 320, 8 * size + 2, JWPLC_TFT_BLACK);
-    JWPLC_TFT.setTextSize(size);
+    JWPLC_TFT.setFont(font);
+    JWPLC_TFT.setTextSize(1);
     JWPLC_TFT.setTextColor(color);
-    JWPLC_TFT.setCursor(8, y);
-    JWPLC_TFT.print(text);
+    JWPLC_TFT.setCursor(x, baseline);
+    JWPLC_TFT.print(s);
+    JWPLC_TFT.setFont(JWPLC_FONT_GLCD);
 }
 
-constexpr uint16_t COLOR_SEL = 0x3186; // gris oscuro de la fila marcada
+void textCenter(const JWPLC_TFTFont &font, int16_t baseline, uint16_t color, const char *s)
+{
+    JWPLC_TFT.setFont(font);
+    const int16_t w = JWPLC_TFT.textWidth(s);
+    text(font, (int16_t)(w < 316 ? (320 - w) / 2 : 2), baseline, color, s);
+}
+
+// Texto chico (GLCD 6x8): etiquetas y ayudas.
+void small(int16_t x, int16_t y, uint16_t color, uint16_t bg, const char *s)
+{
+    JWPLC_TFT.setFont(JWPLC_FONT_GLCD);
+    JWPLC_TFT.setTextSize(1);
+    JWPLC_TFT.setTextColor(color, bg);
+    JWPLC_TFT.setCursor(x, y);
+    JWPLC_TFT.print(s);
+}
+
+void clear(int16_t y, int16_t h)
+{
+    JWPLC_TFT.fillRect(0, y, 320, h, JWPLC_TFT_BLACK);
+}
+
+constexpr uint16_t COLOR_SEL = 0x3186;  // gris oscuro de la fila marcada
+constexpr uint16_t COLOR_FOOT = 0x2104; // barra de teclas
+constexpr uint16_t COLOR_LINE = 0x39E7; // separadores
+
+// Barra inferior con las teclas, centrada.
+void footer(uint16_t color, const char *s)
+{
+    JWPLC_TFT.fillRect(0, footY, 320, screenH - footY, COLOR_FOOT);
+    const int16_t w = (int16_t)(strlen(s) * 6);
+    small((int16_t)(w < 316 ? (320 - w) / 2 : 2), (int16_t)(footY + (screenH - footY - 8) / 2), color, COLOR_FOOT, s);
+}
+
+// Fila «etiqueta  valor» de la pantalla principal (alto 20).
+void field(int16_t y, const char *label, uint16_t color, const char *value)
+{
+    clear(y, 20);
+    small(8, (int16_t)(y + 6), COLOR_GREY, JWPLC_TFT_BLACK, label);
+    text(JWPLC_FONT_SANS_BOLD_9, 76, (int16_t)(y + 15), color, value);
+}
 
 void drawRow(int16_t y, const MenuRow &r, bool selected)
 {
     const uint16_t bg = selected ? COLOR_SEL : JWPLC_TFT_BLACK;
-    JWPLC_TFT.fillRect(0, y, 320, ROW_H, bg);
+    JWPLC_TFT.fillRect(0, y, 320, ROW_H - 1, bg);
     if (selected)
-        JWPLC_TFT.fillRect(0, y, 4, ROW_H, COLOR_ORANGE);
-    JWPLC_TFT.setTextSize(2);
-    JWPLC_TFT.setTextColor(r.current ? JWPLC_TFT_GREEN : JWPLC_TFT_WHITE, bg);
-    JWPLC_TFT.setCursor(10, y + 2);
-    JWPLC_TFT.print(r.title);
-    JWPLC_TFT.setTextSize(1);
-    JWPLC_TFT.setTextColor(COLOR_GREY, bg);
-    JWPLC_TFT.setCursor(10, y + 20);
-    JWPLC_TFT.print(r.info);
+        JWPLC_TFT.fillRect(0, y, 4, ROW_H - 1, COLOR_ORANGE);
+    text(JWPLC_FONT_SANS_BOLD_9, 10, (int16_t)(y + 14), r.current ? JWPLC_TFT_GREEN : JWPLC_TFT_WHITE, r.title);
+    small(10, (int16_t)(y + 17), COLOR_GREY, bg, r.info);
 }
 
 void drawList(bool force)
@@ -687,18 +748,18 @@ void drawList(bool force)
     if (!force && menu.rev == drawn.menuRev)
         return;
     drawn.menuRev = menu.rev;
-    char buf[48];
-    snprintf(buf, sizeof(buf), "HISTORIAL  %u de %u   (maximo %u)", menu.total ? menu.sel + 1 : 0, menu.total,
-             HIST_MAX);
-    line(22, JWPLC_TFT_CYAN, 1, buf);
-    JWPLC_TFT.fillRect(0, LIST_Y, 320, ROW_H * visibleRows, JWPLC_TFT_BLACK);
+    char buf[40];
+    clear(HEADER_H, LIST_Y - HEADER_H);
+    text(JWPLC_FONT_SANS_BOLD_9, 8, (int16_t)(HEADER_H + 15), JWPLC_TFT_CYAN, "Historial de la microSD");
+    snprintf(buf, sizeof(buf), "%u de %u (max %u)", menu.total ? menu.sel + 1 : 0, menu.total, HIST_MAX);
+    small((int16_t)(312 - (int16_t)strlen(buf) * 6), (int16_t)(HEADER_H + 7), COLOR_GREY, JWPLC_TFT_BLACK, buf);
+    clear(LIST_Y, (int16_t)(ROW_H * visibleRows));
     if (menu.total == 0)
-        line(LIST_Y + 10, COLOR_GREY, 2, "No hay versiones");
+        textCenter(JWPLC_FONT_SANS_9, (int16_t)(LIST_Y + 40), COLOR_GREY, "No hay versiones guardadas");
     for (uint8_t i = 0; i < menu.rows; i++)
-        drawRow(LIST_Y + i * ROW_H, menu.row[i], i == menu.selRow);
-    line(footY, JWPLC_TFT_WHITE, 1,
-         fromPrograms ? "Arriba/Abajo elegir  OK restaurar  ESC al programa"
-                      : "Arriba/Abajo elegir  OK restaurar  ESC volver");
+        drawRow((int16_t)(LIST_Y + i * ROW_H), menu.row[i], i == menu.selRow);
+    footer(JWPLC_TFT_WHITE, fromPrograms ? "ARRIBA/ABAJO elegir  OK restaurar  ESC al programa"
+                                         : "ARRIBA/ABAJO elegir  OK restaurar  ESC volver");
 }
 
 void drawAsk(bool force)
@@ -706,13 +767,20 @@ void drawAsk(bool force)
     if (!force && menu.rev == drawn.menuRev)
         return;
     drawn.menuRev = menu.rev;
-    JWPLC_TFT.fillRect(0, HEADER_H, 320, screenH - HEADER_H, JWPLC_TFT_BLACK);
-    line(24, JWPLC_TFT_YELLOW, 2, "Restaurar esta version?");
-    drawRow(46, menu.ask, true);
-    line(82, JWPLC_TFT_WHITE, 1, "Se copia de la microSD al PLC y el PLC reinicia");
-    line(94, JWPLC_TFT_WHITE, 1, "con ese programa.");
-    line(120, JWPLC_TFT_WHITE, 2, "OK = si    ESC = no");
+    clear(HEADER_H, (int16_t)(footY - HEADER_H));
+    textCenter(JWPLC_FONT_SANS_BOLD_12, (int16_t)(HEADER_H + 24), JWPLC_TFT_YELLOW, "Restaurar esta version?");
+    drawRow((int16_t)(HEADER_H + 34), menu.ask, true);
+    textCenter(JWPLC_FONT_SANS_9, (int16_t)(HEADER_H + 88), JWPLC_TFT_WHITE, "Se copia de la microSD al PLC");
+    textCenter(JWPLC_FONT_SANS_9, (int16_t)(HEADER_H + 108), JWPLC_TFT_WHITE, "y el PLC reinicia con ese programa.");
+    footer(JWPLC_TFT_WHITE, "OK = si      ESC = no");
 }
+
+// Zonas de la pantalla principal (TFT de 170 px: cabecera 20, pie 18).
+constexpr int16_t MAIN_NET_Y = 24;
+constexpr int16_t MAIN_APP_Y = 44;
+constexpr int16_t MAIN_SEP_Y = 67;
+constexpr int16_t MAIN_STATUS_Y = 70;
+constexpr int16_t MAIN_STATUS_H = 58;
 
 void drawAll(bool force)
 {
@@ -720,7 +788,7 @@ void drawAll(bool force)
     const uint8_t view = ui.confirm ? (uint8_t)VIEW_MAIN : menu.view;
     if (view != drawn.view)
     {
-        JWPLC_TFT.fillRect(0, HEADER_H, 320, screenH - HEADER_H, JWPLC_TFT_BLACK);
+        clear(HEADER_H, (int16_t)(screenH - HEADER_H));
         drawn = Drawn();
         drawn.view = view;
         force = true;
@@ -737,6 +805,9 @@ void drawAll(bool force)
     }
 
     char buf[64];
+    if (force)
+        JWPLC_TFT.fillRect(8, MAIN_SEP_Y, 304, 1, COLOR_LINE);
+
     const uint32_t ip = netUp ? ui.ip : 0;
     if (force || netUp != drawn.netUp || ip != drawn.ip)
     {
@@ -744,12 +815,12 @@ void drawAll(bool force)
         {
             char ipText[16];
             formatIp(ipText, sizeof(ipText), ip);
-            snprintf(buf, sizeof(buf), "IP %s %s", ipText, ui.dhcp ? "(DHCP)" : "");
-            line(24, JWPLC_TFT_WHITE, 2, buf);
+            snprintf(buf, sizeof(buf), "%s  %s", ipText, ui.dhcp ? "DHCP" : "fija");
+            field(MAIN_NET_Y, "Red", JWPLC_TFT_WHITE, buf);
         }
         else
         {
-            line(24, COLOR_GREY, 2, "Red: conectando...");
+            field(MAIN_NET_Y, "Red", COLOR_GREY, "conectando...");
         }
         drawn.netUp = netUp;
         drawn.ip = ip;
@@ -757,17 +828,18 @@ void drawAll(bool force)
     const uint8_t app0 = platform.app0State();
     if (force || app0 != drawn.app0)
     {
-        static const char *TXT[] = {"Programa: vacio", "Programa: valido", "Programa: no arranco"};
-        line(44, app0 == APP0_VALID ? JWPLC_TFT_GREEN : JWPLC_TFT_YELLOW, 1, TXT[app0 % 3]);
+        static const char *TXT[] = {"vacio", "valido", "no arranco"};
+        field(MAIN_APP_Y, "Programa", app0 == APP0_VALID ? JWPLC_TFT_GREEN : JWPLC_TFT_YELLOW, TXT[app0 % 3]);
         drawn.app0 = app0;
     }
 
     const bool confirm = ui.confirm;
     const uint8_t ph = proto.phase();
     const uint8_t reason = proto.reason();
-    if (force || confirm != drawn.confirm || ph != drawn.phase || reason != drawn.reason)
+    const bool statusChanged = force || confirm != drawn.confirm || ph != drawn.phase || reason != drawn.reason;
+    if (statusChanged)
     {
-        JWPLC_TFT.fillRect(0, 56, 320, footY - 12 - 56, JWPLC_TFT_BLACK);
+        clear(MAIN_STATUS_Y, MAIN_STATUS_H);
         if (confirm)
         {
             char ipText[16];
@@ -776,16 +848,16 @@ void drawAll(bool force)
                 snprintf(buf, sizeof(buf), "Restaurar version %u?", (unsigned)ui.confirmId);
             else
                 snprintf(buf, sizeof(buf), "Actualizar programa?");
-            line(58, JWPLC_TFT_YELLOW, 2, buf);
-            snprintf(buf, sizeof(buf), "Desde %s", ipText);
-            line(78, JWPLC_TFT_WHITE, 1, buf);
-            line(120, JWPLC_TFT_WHITE, 2, "OK = si    ESC = no");
+            textCenter(JWPLC_FONT_SANS_BOLD_12, (int16_t)(MAIN_STATUS_Y + 20), JWPLC_TFT_YELLOW, buf);
+            snprintf(buf, sizeof(buf), "Pedido desde %s", ipText);
+            textCenter(JWPLC_FONT_SANS_9, (int16_t)(MAIN_STATUS_Y + 42), JWPLC_TFT_WHITE, buf);
         }
         else
         {
-            line(58, ph == PH_ERROR ? JWPLC_TFT_RED : JWPLC_TFT_CYAN, 2, phaseText(ph));
+            textCenter(JWPLC_FONT_SANS_BOLD_12, (int16_t)(MAIN_STATUS_Y + 20), ph == PH_ERROR ? JWPLC_TFT_RED : JWPLC_TFT_CYAN,
+                       phaseText(ph));
             if (ph == PH_ERROR)
-                line(78, JWPLC_TFT_RED, 1, reasonText(reason));
+                textCenter(JWPLC_FONT_SANS_9, (int16_t)(MAIN_STATUS_Y + 42), JWPLC_TFT_RED, reasonText(reason));
         }
         drawn.confirm = confirm;
         drawn.phase = ph;
@@ -796,19 +868,21 @@ void drawAll(bool force)
 
     const int16_t hist = ui.histReady ? ui.histCount : -1;
     const bool leaving = ui.leaving;
-    if (force || hist != drawn.hist || leaving != drawn.leaving)
+    if (statusChanged || hist != drawn.hist || leaving != drawn.leaving)
     {
+        const int16_t y = (int16_t)(MAIN_STATUS_Y + MAIN_STATUS_H);
+        clear(y, (int16_t)(footY - y));
         if (hist < 0)
-            line(footY - 12, COLOR_GREY, 1, "Sin microSD: no se guarda historial");
+            snprintf(buf, sizeof(buf), "Sin microSD: no se guarda historial");
         else
-        {
             snprintf(buf, sizeof(buf), "Historial: %d version%s en la microSD", hist, hist == 1 ? "" : "es");
-            line(footY - 12, COLOR_GREY, 1, buf);
-        }
-        if (leaving)
-            line(footY, JWPLC_TFT_CYAN, 1, "Arrancando el programa...");
+        textCenter(JWPLC_FONT_SANS_9, (int16_t)(footY - 6), COLOR_GREY, buf);
+        if (confirm)
+            footer(JWPLC_TFT_WHITE, "OK = si      ESC = no");
+        else if (leaving)
+            footer(JWPLC_TFT_CYAN, "Arrancando el programa...");
         else
-            line(footY, JWPLC_TFT_WHITE, 1, hist < 0 ? "ESC salir al programa" : "OK historial    ESC salir al programa");
+            footer(JWPLC_TFT_WHITE, hist < 0 ? "ESC salir al programa" : "OK historial      ESC salir al programa");
         drawn.hist = hist;
         drawn.leaving = leaving;
     }
@@ -818,8 +892,8 @@ void drawAll(bool force)
         const uint32_t left = (CONFIRM_TIMEOUT_MS - (millis() - ui.confirmMs)) / 1000;
         if ((int16_t)left != drawn.countdown)
         {
-            snprintf(buf, sizeof(buf), "%lu s", (unsigned long)left);
-            line(90, COLOR_GREY, 1, buf);
+            snprintf(buf, sizeof(buf), "%2lu s", (unsigned long)left);
+            small(284, (int16_t)(MAIN_STATUS_Y + 2), COLOR_GREY, JWPLC_TFT_BLACK, buf);
             drawn.countdown = (int16_t)left;
         }
     }
@@ -828,11 +902,14 @@ void drawAll(bool force)
         const int8_t pct = (int8_t)((uint64_t)proto.fwDone() * 100 / proto.fwTotal());
         if (pct != drawn.percent)
         {
-            JWPLC_TFT.drawRect(8, 92, 304, 14, JWPLC_TFT_WHITE);
-            JWPLC_TFT.fillRect(10, 94, (int16_t)(300 * pct / 100), 10, COLOR_ORANGE);
-            snprintf(buf, sizeof(buf), "%d %%  %lu / %lu KB", pct, (unsigned long)(proto.fwDone() / 1024),
+            const int16_t by = (int16_t)(MAIN_STATUS_Y + 28);
+            JWPLC_TFT.drawRect(8, by, 304, 12, JWPLC_TFT_WHITE);
+            JWPLC_TFT.fillRect(10, (int16_t)(by + 2), (int16_t)(300 * pct / 100), 8, COLOR_ORANGE);
+            snprintf(buf, sizeof(buf), "%d %%   %lu / %lu KB", pct, (unsigned long)(proto.fwDone() / 1024),
                      (unsigned long)(proto.fwTotal() / 1024));
-            line(110, JWPLC_TFT_WHITE, 1, buf);
+            clear((int16_t)(by + 15), 10);
+            const int16_t w = (int16_t)(strlen(buf) * 6);
+            small((int16_t)((320 - w) / 2), (int16_t)(by + 16), JWPLC_TFT_WHITE, JWPLC_TFT_BLACK, buf);
             drawn.percent = pct;
         }
     }
@@ -844,10 +921,8 @@ extern "C" void jwplcUIEnter()
 {
     JWPLC_TFT.fillScreen(JWPLC_TFT_BLACK);
     JWPLC_TFT.fillRect(0, 0, 320, HEADER_H, COLOR_ORANGE);
-    JWPLC_TFT.setTextSize(2);
-    JWPLC_TFT.setTextColor(JWPLC_TFT_BLACK);
-    JWPLC_TFT.setCursor(8, 2);
-    JWPLC_TFT.print("MODO RECUPERACION");
+    text(JWPLC_FONT_SANS_BOLD_9, 8, 15, JWPLC_TFT_BLACK, "MODO RECUPERACION");
+    small(248, 6, JWPLC_TFT_BLACK, COLOR_ORANGE, "JWPLC Basic");
     drawAll(true);
 }
 
@@ -881,8 +956,8 @@ void setup()
     if (h >= 120)
     {
         screenH = h;
-        footY = (int16_t)(h - 12);
-        const int16_t rows = (int16_t)((footY - 4 - LIST_Y) / ROW_H);
+        footY = (int16_t)(h - 18);
+        const int16_t rows = (int16_t)((footY - 2 - LIST_Y) / ROW_H);
         visibleRows = (uint8_t)(rows < 1 ? 1 : rows > MENU_ROWS ? MENU_ROWS : rows);
     }
     Serial.printf("[REC] TFT %dx%d, %u filas de historial\r\n", JWPLC_TFT.width(), h, visibleRows);

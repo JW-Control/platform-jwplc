@@ -33,17 +33,17 @@
             },
             {
               "type": "VIEW_TEXT",
-              "label": "MAC ESP32",
-              "variable": "cfgMac",
-              "capacity": 17,
-              "initialText": "A4:CF:12:9B:30:7C"
-            },
-            {
-              "type": "VIEW_TEXT",
-              "label": "MAC Eth",
+              "label": "MAC router",
               "variable": "cfgMacEth",
               "capacity": 17,
               "initialText": "02:4A:57:12:CF:A4"
+            },
+            {
+              "type": "VIEW_TEXT",
+              "label": "MAC chip",
+              "variable": "cfgMac",
+              "capacity": 17,
+              "initialText": "A4:CF:12:9B:30:7C"
             },
             {
               "type": "EDIT_ENUM",

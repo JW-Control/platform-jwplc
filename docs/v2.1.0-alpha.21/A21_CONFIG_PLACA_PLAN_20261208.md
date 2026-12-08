@@ -8,7 +8,7 @@ Fecha: 08/12/2026 · Pedido del jefe, conversado con el usuario · Rama: `v2.1.0
 A21_CFG_PLACA_DISENO=IN_PROGRESS  # maqueta aprobada con cambios (§5); decisiones en §5.5
 A21_CFG_PLACA_C0_MENU=PASS_PHYSICAL # nodos nuevos del MENU + PIN, firmware y Designer (§6, §6.2)
 A21_CFG_PLACA_NVS=IN_PROGRESS     # C1: JWPLC_SysConfig + ganchos en el firmware y el HAL (§7); falta prueba física
-A21_CFG_PLACA_MENU=PENDING        # árbol en la botonera, edición con PIN
+A21_CFG_PLACA_MENU=IN_PROGRESS    # C2: pantalla de sistema en JWPLC_Display + JWPLC_SysScreen + HAL (§10); falta prueba del usuario
 A21_CFG_PLACA_C3_PROGRAMAS=IN_PROGRESS # «Programas» → recuperación con el historial abierto (§8); falta prueba del usuario
 A21_CFG_PLACA_PIN_RED=PENDING     # mismo PIN para el historial por red
 ```
@@ -284,3 +284,98 @@ Verificación:
 
 Pendiente para C2: pasar el combo y «Programas» a `JWPLC_Display` + HAL para que funcionen con cualquier proyecto de
 OpenPLC. Para C4: PIN en HIST_* por la red.
+
+## 9. Decisiones para C2 sobre la página Red (08/12/2026, usuario)
+
+- **MAC:** se muestran las dos, de sólo lectura y con etiqueta que dice cuál es cuál: **«MAC router»** (la del W5500,
+  `…:13:83` en la placa del usuario; la que aparece en la tabla del router y sirve para reconocer qué JWPLC es) primero,
+  y **«MAC chip»** (MAC base del ESP32, `…:13:80`, la del WiFi). Las dos son de fábrica y no cambian con el router; lo
+  que el router puede cambiar con DHCP es la IP. Banco actualizado.
+- **DHCP:** con SÍ, la fila IP muestra la IP que dio el router y no se edita; con NO se edita la IP fija (más máscara,
+  puerta y DNS). La IP fija queda guardada aunque se pase a SÍ. Más «Origen: placa / proyecto» y «Usar la del proyecto».
+- Corrección del banco: `cfgPin[0] = '\0'` había quedado con un NUL literal en el archivo (compilaba igual); arreglado.
+
+## 10. C2: pantalla de sistema en cualquier programa de OpenPLC (08/12/2026)
+
+Decisión del usuario: con DHCP en **NO** aparecen IP, máscara, puerta y DNS; con **SÍ** se ocultan.
+
+### 10.1 Qué entra
+
+| Archivo | Cambio |
+|---|---|
+| `JWPLC_Display/src/JWPLC_UI_Menu.h/.cpp` | Filas condicionales (`JWPLC_UIMenuNodeShowIf(node, &flag, when)`): el MENU se rearma solo al cambiar la variable. Instancia de MENU **de sistema** aparte de los del proyecto, con bloqueo propio y confirmación propia (no usa las ventanas emergentes del proyecto). `executeNode` por referencia. |
+| `JWPLC_Display/src/JWPLC_UI_System.cpp` (nuevo) + `JWPLC_UI_SystemMenu.h`, `JWPLC_UI_SystemHooks.h` | Modo sistema: barra de título (JWPLC Basic, ADMIN si está desbloqueado, fecha y hora con segundos), menú de la página, pestañas abajo (◄► en la raíz), recuadro de confirmación (OK sí / ESC no), avisos, página del PIN. ESC en la raíz o 5 min sin teclas → IDLE y vuelve a bloquear. |
+| `JWPLC_Display/src/JWPLC_Display.cpp/.h`, `JWPLC_Display_API.h` | `DISPLAY_MODE_SYSTEM`; combo ESC + OK 3 s (estricto, como el banco) desde la IDLE o el HMI del proyecto, sólo si hay páginas de sistema registradas; ganchos débiles (sin pantalla de sistema, nada cambia). API: `setSystemPages`, `setSystemConfirmTexts`, `setSystemPinCheck`, `enterSystem`, `systemActive`, `systemLocked`, `systemChanged`, `systemNotice`. |
+| `JWPLC_SysScreen` (librería nueva 0.1.0) | Contenido: **Estado** (PLC RUN/STOP, programa, IP, red, RTU, MAC router), **Red TCP** (DHCP; IP, máscara, puerta y DNS sólo con DHCP en NO; MAC router y chip; origen; usar la del proyecto; aplicar), **Modbus RTU** (baudios, formato, ID; origen; usar la del proyecto; aplicar), **Programas** (historial de la microSD; cambiar PIN). Borrador hasta «Aplicar» (se recarga al abrir), valida con `JWPLC_SysConfig`, guarda en `jwcfg` y reinicia el PLC 1,5 s después del aviso. Acciones en el loop, nunca en la tarea de la pantalla. |
+| VPP `hal/jwplcbasic.cpp` | `JWPLC_SysScreen.begin()` en `hardwareInit`, `service()` y RUN/STOP (`runtime_get_plc_state`) en `hardwareService`, RTU aplicado en `hardwareSerialConfig`, programa = `OpenPLC md5 <8>` de `program_md5.h`. |
+
+### 10.2 Verificación
+
+- `[ejecutado]` `menu-host-sim` (motor del MENU en la PC): todas PASS, el HMI de los proyectos sigue igual.
+- `[ejecutado]` Test435 (OpenPLC, red DHCP, RTU en Serial2) con el HAL y el Baremetal de la rama: 559 533 B (+25 KB),
+  RAM 57 804 B; `nm`: ganchos `jwplcSysScreen*` fuertes y `JWPLC_SysScreenClass::begin`.
+- `[ejecutado]` subido a la placa del usuario (COM3, MAC `c4:d8:d5:8d:13:80`): arranca una vez, sin pánico.
+- `[no verificado]` por el usuario con la botonera: combo, pestañas, PIN, DHCP sí/no ocultando filas, aplicar red y RTU,
+  usar la del proyecto, programas, cambiar PIN, ESC/5 min.
+
+### 10.3 Pendiente
+
+- El Designer todavía no ofrece filas condicionales (`showIf`): por ahora sólo en C++.
+- La página del PIN pide 4 dígitos (el PIN admite 4–6).
+- Tarjetas de la maqueta en «Estado» (hoy filas de texto) y página E/S: más adelante.
+- C4 (PIN en HIST_* por la red) y C5 (el editor lee la configuración de la placa).
+
+### 10.1 Ajustes tras la primera prueba en placa (2026-12-08)
+
+El usuario probó C2 en la placa: combo, PIN, Aplicar (la IP nueva quedó) y Programas funcionan. Cambios pedidos:
+
+- **DHCP en SÍ muestra la red actual.** IP, Máscara, Puerta y DNS siguen en la página Red como filas de solo lectura
+  con la red que dio el router (`JWPLC_Ethernet.localIP()`, `subnetMask()`, `gatewayIP()`, `dnsServerIP()`); con NO
+  se ven las editables. Si no hay red fija guardada, el borrador parte de la red actual.
+- **Combo ESC+OK.** La ventana para que baje la segunda tecla pasa de 400 ms a 1 s. Con 400 ms una pulsación algo
+  desfasada anulaba el intento sin aviso y había que soltar y repetir (parecía que tardaba más de 3 s). Los 3 s se
+  siguen contando desde que las dos están apretadas.
+- **Pantalla de recuperación.** Fuentes proporcionales (Sans 9/12 en negrita) en vez de GLCD x1 y x2, filas
+  «etiqueta valor», separador, estado centrado y barra inferior con las teclas. `firmware/JWPLC_Recovery.bin`
+  regenerado (547 472 B).
+
+`[ejecutado]` compilado y subido a COM3. `[no verificado]` prueba visual del usuario.
+
+Pendiente: que OpenPLC lea la configuración de la placa es C5 (aún no hecho).
+
+### 10.2 Segunda ronda (2026-12-08)
+
+- Red con DHCP en SÍ: **solo la IP** (la que dio el router, sin editar); Máscara, Puerta y DNS solo aparecen con DHCP
+  en NO (editables). Pedido del usuario.
+- «ADMIN» en la barra de título va justo después de «JWPLC Basic» (ancho medido), sin taparlo.
+- **Combo ESC+OK lento (corregido).** El usuario medía 30 s o más. Causa `[ejecutado]` con trazas por serie: la marca
+  de tiempo usaba `now | 1` como «hay hora»; con `millis()` par queda 1 ms en el futuro, `now - firstDownAt` da
+  0xFFFFFFFF y el intento se anulaba en la primera lectura (la mitad de los intentos, sin aviso). Los intentos con
+  `millis()` impar abrían a los 3,0 s y el dibujo completo tarda 40 ms. Ahora el combo usa banderas aparte. Mismo
+  arreglo en el sketch de banco `A21_C0_MenuNodos`.
+
+## 11. C4: PIN en el historial por la red y red de la placa en la recuperación (2026-12-08)
+
+| Pieza | Cambio |
+|---|---|
+| `rec_protocol.h/.cpp` | FC nuevo `AUTH` = `0x6E`: petición `fc, n, n dígitos ASCII` (1–6); respuesta `fc, estado, segundos` (2 bytes). Estados nuevos `ST_AUTH` = 13 (falta el PIN o caducó), `ST_PIN` = 14 (equivocado), `ST_LOCKED` = 15 (bloqueado). |
+| Regla | `HIST_LISTA`, `HIST_LEER`, `HIST_RESTAURAR` y `HIST_BORRAR` piden el PIN **solo si ya no es el de fábrica** (`JWPLC_SysConfig.pinIsDefault()`). El permiso queda para la IP que lo dio, dura 5 min desde el último uso del historial; 5 PIN equivocados seguidos bloquean `AUTH` 1 min (aun con el PIN bueno). Estado, subida y arrancar no piden PIN (decisión del 08/12: subir por red no pide nada). |
+| `Platform` | `pinRequired()` y `checkPin()` virtuales con valor por defecto (sin PIN), así las pruebas viejas siguen igual. `EspPlatform` las resuelve con `JWPLC_SysConfig`. |
+| Red | Si la red la manda la placa (`jwcfg`, origen placa), la recuperación la usa aunque `jwnet` no esté al día. Sin MAC guardada usa la Ethernet propia del ESP32 (`JWPLC_SysConfig.ethernetMac()`), también en la IP de fábrica sin DHCP; antes `DE:AD:BE:EF:00:01`. |
+| `jwrec.mjs` | `--pin <dígitos>` en historial, leer, restaurar y borrar: si la placa contesta `ST_AUTH`, manda `AUTH` y repite una vez. |
+
+`[ejecutado]` pruebas de host `tests/run-host-tests.cjs`: 103/103 (nuevas: sin PIN de fábrica no pide nada; con PIN
+cada `HIST_*` devuelve `ST_AUTH`; formato; PIN malo; permiso por IP; renovación y caducidad a los 5 min; bloqueo tras
+5 intentos y desbloqueo al minuto). Recuperación compilada (553 616 B) y grabada en COM3 con el programa de prueba.
+`[ejecutado]` en la placa (PIN 0001 puesto por el usuario, IP fija 192.168.0.251): `jwrec.mjs recuperacion` (nuevo:
+FC 0x4C con la palabra mágica en la unidad 0, como el editor) reinicia en la recuperación; `historial` sin PIN →
+«la placa pide el PIN»; `--pin 1234` → «PIN equivocado»; `--pin 0001` → lista de 20 versiones; `arrancar` vuelve
+al programa. Si el programa está corriendo, `jwrec` ahora lo dice y sugiere `recuperacion`.
+
+```text
+A21_CFG_PLACA_C4_PIN_RED=PASS_PHYSICAL
+```
+
+Para probar: cambiar el PIN en la pantalla de sistema (Programas › Cambiar PIN), entrar a la recuperación
+(Programas › Historial) y desde la PC: `node tools/jwplc-recovery/jwrec.mjs historial <ip>` (debe pedir el PIN) y
+`... historial <ip> --pin <PIN>` (lista).

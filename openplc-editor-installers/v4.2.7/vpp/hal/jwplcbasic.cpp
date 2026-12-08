@@ -138,6 +138,11 @@ static inline void jwplcNetSaveTick()
 // (esp_read_mac(ESP_MAC_ETH)), salvo que el proyecto fije una: antes todas las placas salían con DE:AD:BE:EF:00:01.
 // Sin __has_include, igual que JWPLC_ModbusRTU: así arduino-cli descubre la librería.
 #include <JWPLC_SysConfig.h>
+// A21 C2: pantalla de sistema (ESC + OK 3 s): estado, red, Modbus RTU y programas de la microSD.
+#include <JWPLC_SysScreen.h>
+#if __has_include("program_md5.h")
+#include "program_md5.h"
+#endif
 
 #ifndef JWPLC_ETH_MAC_FROM_EFUSE
 #define JWPLC_ETH_MAC_FROM_EFUSE 1
@@ -176,12 +181,14 @@ extern "C" void hardwareSerialConfig(uint32_t *baud, uint32_t *config, uint8_t *
     JWPLC_SysConfig.begin();
     if (!JWPLC_SysConfig.rtuFromBoard())
     {
+        JWPLC_SysScreen.noteRtu(*baud, 0, *slaveId, false); // el del proyecto: siempre 8N1
         return;
     }
     const jwcfg::RtuConfig &rtu = JWPLC_SysConfig.rtu();
     *baud = rtu.baud;
     *config = JWPLC_SysConfigClass::serialConfig(rtu.format);
     *slaveId = rtu.slaveId;
+    JWPLC_SysScreen.noteRtu(rtu.baud, rtu.format, rtu.slaveId, true);
 }
 
 // A21 F3: el editor pide subir por red con el FC 0x4C de upstream (clave mágica, Baremetal/modbus_debug.cpp). El JWPLC
@@ -1447,6 +1454,8 @@ void hardwareService()
     jwplcAppValidateTick();
     jwplcNetSaveTick();
     jwplcRecoveryRebootTick();
+    JWPLC_SysScreen.notePlcRunning(runtime_get_plc_state() == PLC_STATE_RUNNING);
+    JWPLC_SysScreen.service();
 
     if (!jwplcRemoteEnabled)
     {
@@ -1470,6 +1479,14 @@ void hardwareInit()
 #if JWPLC_HMI_ENABLED
     jwplcHMIBegin();
 #endif
+#if defined(PROGRAM_MD5)
+    {
+        char prog[24];
+        snprintf(prog, sizeof(prog), "OpenPLC md5 %.8s", PROGRAM_MD5);
+        JWPLC_SysScreen.noteProgram(prog);
+    }
+#endif
+    JWPLC_SysScreen.begin();
     jwplcTimingInit();
     // JWPLC Basic v2.x:
     // La inicializacion de E/S industriales ya la realiza el core jwcontrol

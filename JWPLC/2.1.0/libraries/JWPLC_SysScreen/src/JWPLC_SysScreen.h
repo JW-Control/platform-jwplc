@@ -1,0 +1,30 @@
+// JWPLC_SysScreen: pantalla de sistema del JWPLC Basic (A21 C2).
+//
+// ESC + OK juntos 3 s la abren desde la IDLE o el HMI del proyecto (JWPLC_Display). Páginas, con ◄► en la raíz:
+//   Estado     PLC, programa, IP, red, RTU y MAC (sólo lectura)
+//   Red TCP    DHCP; con DHCP en NO, IP / máscara / puerta / DNS; MAC router y chip; origen; usar la del proyecto; aplicar
+//   Modbus RTU baudios, formato, ID; origen; usar la del proyecto; aplicar
+//   Programas  historial de la microSD (reinicia en la recuperación), cambiar el PIN
+// Lo editado es un borrador hasta «Aplicar», que guarda en la NVS "jwcfg" (JWPLC_SysConfig) y reinicia el PLC. Lo que
+// cambia algo pide el PIN de administrador (de fábrica 0000) y una confirmación.
+//
+// Uso (lo hace el HAL de OpenPLC del VPP; en un sketch de Arduino, igual):
+//   JWPLC_SysScreen.begin();      // en el arranque
+//   JWPLC_SysScreen.service();    // en el loop: acciones, reinicios y textos de «Estado»
+#pragma once
+
+#include <Arduino.h>
+
+class JWPLC_SysScreenClass
+{
+public:
+    bool begin();
+    void service();
+
+    // Lo que el programa aplicó de verdad, para «Estado» (lo informa el HAL).
+    void noteRtu(uint32_t baud, uint8_t format, uint8_t slaveId, bool fromBoard);
+    void noteProgram(const char *text);
+    void notePlcRunning(bool running);
+};
+
+extern JWPLC_SysScreenClass JWPLC_SysScreen;
