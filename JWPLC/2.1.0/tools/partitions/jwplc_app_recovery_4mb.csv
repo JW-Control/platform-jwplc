@@ -1,0 +1,12 @@
+# JWPLC Basic 4 MB: programa grande + recuperacion (A21, carga por Modbus TCP).
+# app0     (ota_0)   programa del usuario; la subida USB lo escribe en 0x10000 como siempre.
+# factory  (factory) JWPLC_Recovery: recibe el programa por Ethernet y reescribe app0.
+#                    El bootloader arranca aqui si app0 no es valido o si un programa
+#                    nuevo se cae antes de validarse (rollback).
+# nvs, otadata y coredump quedan en las mismas direcciones que jwplc_max_app_4mb.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+app0,     app,  ota_0,   0x10000,  0x2E0000,
+factory,  app,  factory, 0x2F0000, 0x100000,
+coredump, data, coredump,0x3F0000, 0x10000,

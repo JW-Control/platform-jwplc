@@ -25,6 +25,57 @@ extern "C"
 #define JWPLC_HMI_ENABLED 0
 #endif
 
+// =====================================================
+// A21 F0: validación del programa nuevo (rollback)
+// =====================================================
+// Con la tabla jwplc_app_recovery_4mb, JWPLC_Recovery (partición factory) escribe
+// el programa en app0 por Ethernet y lo deja como siguiente arranque: el
+// bootloader lo arranca en ESP_OTA_IMG_PENDING_VERIFY. Si el programa se cae
+// (pánico, watchdog, reset) antes de validarse, el bootloader vuelve a la
+// recuperación en el siguiente arranque.
+//
+// verifyRollbackLater() = true le quita al core la validación inmediata de
+// initArduino() (esp32-hal-misc.c, símbolo débil); el HAL valida cuando el loop
+// del PLC lleva JWPLC_APP_VALIDATE_AFTER_MS desde el arranque, en RUN o en STOP.
+// Un programa subido por USB no queda pendiente (boot_app0.bin = estado
+// UNDEFINED, que el bootloader toma como válido) y aquí no pasa nada.
+// Con la tabla jwplc_max_app_4mb (menú PartitionScheme = maxapp) no se compila.
+#if defined(ARDUINO_PARTITION_jwplc_app_recovery_4mb) && __has_include(<esp_ota_ops.h>)
+#include <esp_ota_ops.h>
+#define JWPLC_APP_ROLLBACK 1
+
+static constexpr uint32_t JWPLC_APP_VALIDATE_AFTER_MS = 5000UL;
+static bool jwplcAppValidated = false;
+
+extern "C" bool verifyRollbackLater()
+{
+    return true;
+}
+
+static void jwplcAppValidateTick()
+{
+    if (jwplcAppValidated || millis() < JWPLC_APP_VALIDATE_AFTER_MS)
+    {
+        return;
+    }
+    jwplcAppValidated = true;
+
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state;
+    if (running != NULL &&
+        esp_ota_get_state_partition(running, &state) == ESP_OK &&
+        state == ESP_OTA_IMG_PENDING_VERIFY)
+    {
+        esp_ota_mark_app_valid_cancel_rollback();
+    }
+}
+#else
+#define JWPLC_APP_ROLLBACK 0
+static inline void jwplcAppValidateTick()
+{
+}
+#endif
+
 #if JWPLC_HMI_ENABLED
 static void jwplcHMIBegin()
 {
@@ -1247,6 +1298,8 @@ static constexpr uint32_t JWPLC_REMOTE_IDLE_SERVICE_PERIOD_US = 1000UL;
 
 void hardwareService()
 {
+    jwplcAppValidateTick();
+
     if (!jwplcRemoteEnabled)
     {
         return;
@@ -1459,6 +1512,9 @@ void updateOutputBuffers()
 
     jwplcServiceRemoteRtu();
     jwplcTimingMaybePrint();
+    // Respaldo de hardwareService(): con un scan que no deja tiempo ocioso
+    // el loop no pasa por allí.
+    jwplcAppValidateTick();
 
 #if JWPLC_HMI_TIMING
     jwplcHmiTimingScanEnd(hmiUs);

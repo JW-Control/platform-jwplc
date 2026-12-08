@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+// A21 F0 (carga por Modbus TCP): la tabla programa + recuperación, boards.txt y el HAL del VPP
+// cuentan lo mismo. Sin dependencias ni hardware: node tools/alpha21/particiones.test.cjs
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const PKG = path.join(ROOT, 'JWPLC', '2.1.0');
+const HAL = path.join(ROOT, 'openplc-editor-installers', 'v4.2.7', 'vpp', 'hal', 'jwplcbasic.cpp');
+const FLASH_SIZE = 0x400000;
+
+function readTable(name) {
+  return fs.readFileSync(path.join(PKG, 'tools', 'partitions', `${name}.csv`), 'utf8')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'))
+    .map((l) => {
+      const [label, type, subtype, offset, size] = l.split(',').map((c) => c.trim());
+      return { label, type, subtype, offset: parseInt(offset, 16), size: parseInt(size, 16) };
+    });
+}
+
+function boardsProp(key) {
+  const re = new RegExp(`^${key.replace(/\./g, '\\.')}=(.*)$`, 'm');
+  const m = fs.readFileSync(path.join(PKG, 'boards.txt'), 'utf8').match(re);
+  return m ? m[1].trim() : undefined;
+}
+
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+const recovery = readTable('jwplc_app_recovery_4mb');
+const maxApp = readTable('jwplc_max_app_4mb');
+const byLabel = (table, label) => table.find((p) => p.label === label);
+
+test('la tabla nueva cabe en 4 MB, sin solapes y con las apps alineadas a 64 KB', () => {
+  const sorted = [...recovery].sort((a, b) => a.offset - b.offset);
+  sorted.forEach((p, i) => {
+    assert(p.offset >= 0x9000, `${p.label} pisa el bootloader o la tabla`);
+    if (i > 0) assert(p.offset >= sorted[i - 1].offset + sorted[i - 1].size, `${p.label} se solapa con ${sorted[i - 1].label}`);
+    if (p.type === 'app') assert.strictEqual(p.offset % 0x10000, 0, `${p.label} no está alineada a 64 KB`);
+  });
+  const last = sorted[sorted.length - 1];
+  assert(last.offset + last.size <= FLASH_SIZE, 'la tabla pasa de 4 MB');
+});
+
+test('app0 (ota_0) en 0x10000 y la recuperación es la factory en 0x2F0000 con 1 MB', () => {
+  assert.deepStrictEqual(byLabel(recovery, 'app0'), { label: 'app0', type: 'app', subtype: 'ota_0', offset: 0x10000, size: 0x2e0000 });
+  const apps = recovery.filter((p) => p.type === 'app');
+  assert.deepStrictEqual(apps.map((p) => p.subtype), ['ota_0', 'factory'], 'una sola app de programa y una factory');
+  const factory = apps[1];
+  assert.strictEqual(factory.offset, 0x2f0000);
+  assert.strictEqual(factory.size, 0x100000);
+});
+
+test('nvs, otadata y coredump quedan donde estaban (subir no borra la configuración)', () => {
+  for (const label of ['nvs', 'otadata', 'coredump']) {
+    assert.deepStrictEqual(byLabel(recovery, label), byLabel(maxApp, label), label);
+  }
+});
+
+test('boards.txt: la tabla nueva es la predeterminada y el máximo es app0', () => {
+  assert.strictEqual(boardsProp('jwplcbasic.build.partitions'), 'jwplc_app_recovery_4mb');
+  assert.strictEqual(Number(boardsProp('jwplcbasic.upload.maximum_size')), byLabel(recovery, 'app0').size);
+});
+
+test('boards.txt: menú PartitionScheme, primera opción = la de OpenPLC (sin opciones en el FQBN)', () => {
+  const text = fs.readFileSync(path.join(PKG, 'boards.txt'), 'utf8');
+  const options = [...text.matchAll(/^jwplcbasic\.menu\.PartitionScheme\.([A-Za-z0-9_]+)=/gm)].map((m) => m[1]);
+  assert.deepStrictEqual(options, ['recovery', 'maxapp']);
+  assert.strictEqual(boardsProp('jwplcbasic.menu.PartitionScheme.recovery.build.partitions'), 'jwplc_app_recovery_4mb');
+  assert.strictEqual(Number(boardsProp('jwplcbasic.menu.PartitionScheme.recovery.upload.maximum_size')), byLabel(recovery, 'app0').size);
+  assert.strictEqual(boardsProp('jwplcbasic.menu.PartitionScheme.maxapp.build.partitions'), 'jwplc_max_app_4mb');
+  assert.strictEqual(Number(boardsProp('jwplcbasic.menu.PartitionScheme.maxapp.upload.maximum_size')), byLabel(maxApp, 'app0').size);
+  assert(/^menu\.PartitionScheme=/m.test(text), 'falta declarar menu.PartitionScheme');
+});
+
+test('platform.txt define ARDUINO_PARTITION_<tabla> en C y C++ (lo usa el HAL)', () => {
+  const platform = fs.readFileSync(path.join(PKG, 'platform.txt'), 'utf8');
+  for (const recipe of ['c', 'cpp']) {
+    const line = platform.match(new RegExp(`^recipe\\.${recipe}\\.o\\.pattern=(.*)$`, 'm'));
+    assert(line && line[1].includes('-DARDUINO_PARTITION_{build.partitions}'), `recipe.${recipe}.o.pattern`);
+  }
+});
+
+test('HAL: verifyRollbackLater() fuerte y validación sólo con la tabla de recuperación', () => {
+  const hal = fs.readFileSync(HAL, 'utf8');
+  const guard = hal.indexOf('#if defined(ARDUINO_PARTITION_jwplc_app_recovery_4mb)');
+  const strong = hal.indexOf('extern "C" bool verifyRollbackLater()');
+  const orElse = hal.indexOf('#define JWPLC_APP_ROLLBACK 0');
+  assert(guard >= 0 && strong > guard && orElse > strong, 'verifyRollbackLater debe quedar dentro del #if de la tabla');
+  assert(/state == ESP_OTA_IMG_PENDING_VERIFY\)\s*\{\s*esp_ota_mark_app_valid_cancel_rollback\(\);/.test(hal),
+    'sólo se valida un programa pendiente');
+  const service = hal.slice(hal.indexOf('void hardwareService()'));
+  assert(/^\{\s*jwplcAppValidateTick\(\);/.test(service.slice(service.indexOf('{'))), 'hardwareService valida antes de salir');
+  const output = hal.slice(hal.indexOf('void updateOutputBuffers()'));
+  assert(output.includes('jwplcAppValidateTick();'), 'updateOutputBuffers es el respaldo');
+});
+
+test('el core trae verifyRollbackLater débil y la validación en initArduino()', () => {
+  const misc = fs.readFileSync(path.join(PKG, 'cores', 'esp32', 'esp32-hal-misc.c'), 'utf8');
+  assert(/bool verifyRollbackLater\(\) __attribute__\(\(weak\)\);/.test(misc));
+  assert(/if \(!verifyRollbackLater\(\)\)/.test(misc));
+});
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  try {
+    fn();
+    console.log(`ok   ${name}`);
+  } catch (err) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${err.message}`);
+  }
+}
+console.log(`\n${tests.length - failed}/${tests.length} OK`);
+process.exit(failed ? 1 : 0);
