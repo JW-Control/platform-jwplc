@@ -88,7 +88,10 @@
     if (input.matches('[data-node-prop="variable"]')) {
       const node = menuApi()?.selectedNode?.(field);
       if (!node) return null;
-      const wants = node.type === 'EDIT_NUM' ? { hmi: 'number', rw: true }
+      // A21: texto, IP y PIN son variables C++ propias del HMI (char[]/uint8_t[4]):
+      // no se enlazan a variables del PLC.
+      if (node.type === 'VIEW_TEXT' || node.type === 'EDIT_IP' || node.type === 'EDIT_PIN') return null;
+      const wants = node.type === 'EDIT_NUM' || node.type === 'EDIT_ENUM' ? { hmi: 'number', rw: true }
         : node.type === 'EDIT_BOOL' ? { hmi: 'bool', rw: true }
           : { hmi: 'any', rw: false };
       return { kind: 'node', field, object: node, binding: node.plcBinding || null, wants };
@@ -236,7 +239,9 @@
       const kind = variable.hmiTypes.includes('bool') ? 'bool' : INTEGER_TYPES.has(variable.iecType) ? 'int32' : 'float';
       const name = uniqueName(sanitize(variable.name), target.object);
       const binding = { var: variable.name, access: target.wants?.rw ? 'RW' : 'R' };
-      const allowed = target.object.type === 'EDIT_NUM'
+      const allowed = target.object.type === 'EDIT_ENUM'
+        ? ['int32']
+        : target.object.type === 'EDIT_NUM'
         ? ['float', 'int32']
         : target.object.type === 'EDIT_BOOL'
           ? ['bool']

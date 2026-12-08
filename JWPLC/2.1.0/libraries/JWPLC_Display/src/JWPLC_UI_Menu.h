@@ -44,8 +44,16 @@ enum JWPLC_UIMenuNodeType : uint8_t
     // Sirve con el retorno "Nunca" del Designer: la salida la decide el menú.
     JWPLC_UI_MENU_GO_IDLE,
     // Alpha17+: acción "cambiar a subvista dentro de la misma página" (OK -> setPageView(page, targetView)).
-    JWPLC_UI_MENU_GO_VIEW
+    JWPLC_UI_MENU_GO_VIEW,
+    // A21 (pantalla de configuración de la placa):
+    JWPLC_UI_MENU_VIEW_TEXT, // texto de sólo lectura (char[] terminado en '\0')
+    JWPLC_UI_MENU_EDIT_ENUM, // lista de textos; la variable int32_t es el índice elegido
+    JWPLC_UI_MENU_EDIT_IP,   // dirección IPv4 por octetos (uint8_t[4]): LEFT/RIGHT octeto, UP/DOWN valor
+    JWPLC_UI_MENU_EDIT_PIN,  // PIN numérico oculto (char[digits + 1]): LEFT/RIGHT dígito, UP/DOWN valor
+    JWPLC_UI_MENU_ACTION     // acción: OK -> menuChanged() (con confirmación opcional), sin variable
 };
+
+#define JWPLC_UI_HAS_MENU_A21_NODES 1
 
 #define JWPLC_UI_HAS_MENU_GO_IDLE 1
 #define JWPLC_UI_HAS_MENU_GO_VIEW 1
@@ -56,7 +64,9 @@ enum JWPLC_UIMenuValueKind : uint8_t
     JWPLC_UI_MENU_VALUE_NONE = 0,
     JWPLC_UI_MENU_VALUE_FLOAT,
     JWPLC_UI_MENU_VALUE_INT32,
-    JWPLC_UI_MENU_VALUE_BOOL
+    JWPLC_UI_MENU_VALUE_BOOL,
+    JWPLC_UI_MENU_VALUE_TEXT, // A21: const char[] (VIEW_TEXT) o char[] (EDIT_PIN)
+    JWPLC_UI_MENU_VALUE_IP4   // A21: uint8_t[4]
 };
 
 // Un nodo del árbol. parent es el índice (en la misma tabla) de un nodo
@@ -86,6 +96,12 @@ struct JWPLC_UIMenuNode
     bool directToggle = false;
     uint8_t targetView = 0xFFU;
     uint8_t confirmPopupId = 0xFFU;
+    // A21: opciones de EDIT_ENUM (tabla const que vive todo el programa).
+    const char *const *options = nullptr;
+    uint8_t optionCount = 0;
+    // A21: nodo protegido. Con el MENU bloqueado (setMenuLocked(true)) OK/RIGHT sobre
+    // este nodo no actúa: deja una solicitud de desbloqueo (menuUnlockRequested()).
+    bool locked = false;
 };
 
 enum JWPLC_UIMenuRowStyle : uint8_t
@@ -208,6 +224,41 @@ JWPLC_UIMenuNode JWPLC_UIMenuGoView(
     const char *label,
     uint8_t targetView);
 
+// A21: texto de sólo lectura (IP asignada, MAC, versión). El texto se relee en
+// cada refresco y la fila se repinta si cambia.
+JWPLC_UIMenuNode JWPLC_UIMenuViewText(
+    uint8_t parent,
+    const char *label,
+    const char *text);
+
+// A21: lista de opciones. index es la posición en options (0..count-1).
+JWPLC_UIMenuNode JWPLC_UIMenuEditEnum(
+    uint8_t parent,
+    const char *label,
+    int32_t *index,
+    const char *const *options,
+    uint8_t count);
+
+// A21: IPv4 editable por octetos (ip debe apuntar a 4 bytes).
+JWPLC_UIMenuNode JWPLC_UIMenuEditIp(
+    uint8_t parent,
+    const char *label,
+    uint8_t *ip);
+
+// A21: PIN numérico de 4 a 6 dígitos, oculto. pin necesita digits + 1 bytes.
+// La edición empieza en ceros (no muestra el PIN guardado).
+JWPLC_UIMenuNode JWPLC_UIMenuEditPin(
+    uint8_t parent,
+    const char *label,
+    char *pin,
+    uint8_t digits = 4);
+
+// A21: acción (Aplicar, Usar la del proyecto, Abrir historial…). OK la informa por
+// menuChanged()/menuNode(); con JWPLC_UIMenuNodeConfirm pide confirmación antes.
+JWPLC_UIMenuNode JWPLC_UIMenuAction(
+    uint8_t parent,
+    const char *label);
+
 // width/height obligatorios (> 0). textSize 1 (filas de 12 px) o 2 (20 px).
 JWPLC_UIMenu JWPLC_UIMenuField(
     uint8_t id,
@@ -312,8 +363,24 @@ inline JWPLC_UIMenuNode JWPLC_UIMenuNodeConfirm(
     return node;
 }
 
+// A21: marca un nodo como protegido por PIN (ver setMenuLocked).
+inline JWPLC_UIMenuNode JWPLC_UIMenuNodeLocked(
+    JWPLC_UIMenuNode node,
+    bool locked = true)
+{
+    node.locked = locked;
+    return node;
+}
+
 namespace JWPLCUI
 {
+    // A21: bloqueo de los nodos protegidos (PIN de administrador). Ver y moverse
+    // sigue libre; OK/RIGHT sobre un nodo protegido con el MENU bloqueado no actúa
+    // y deja una solicitud que la aplicación lee con menuUnlockRequested().
+    void setMenuLocked(bool locked);
+    bool menuLocked();
+    bool menuUnlockRequested(uint8_t *menuId, uint8_t *nodeIndex);
+
     bool setMenus(const JWPLC_UIMenu *menus, size_t count);
     void clearMenus();
     size_t menuCount();

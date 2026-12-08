@@ -110,6 +110,16 @@ public:
     uint8_t menuNode() const;
     bool menuEditing() const;
 
+    // A21: PIN de administrador sobre los nodos protegidos (JWPLC_UIMenuNodeLocked).
+    //   JWPLC_Display.setMenuLocked(true);
+    //   if (JWPLC_Display.menuUnlockRequested()) { /* pedir el PIN */ }
+    //   JWPLC_Display.menuUnlockMenu() / menuUnlockNode(): qué nodo lo pidió.
+    void setMenuLocked(bool locked);
+    bool menuLocked() const;
+    bool menuUnlockRequested();
+    uint8_t menuUnlockMenu() const;
+    uint8_t menuUnlockNode() const;
+
     // PixelMaps estáticos agrupados por página.
     //
     // setPixelMaps(): formato RGB565_RUN compatible, conservado sin cambios.

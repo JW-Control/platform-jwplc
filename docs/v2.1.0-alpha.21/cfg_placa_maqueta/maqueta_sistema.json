@@ -1,0 +1,72 @@
+{
+  "$schema": "../../../tools/jwplc-hmi-designer/schema/jwhmi.schema.json",
+  "projectName": "JWPLC_Sistema",
+  "display": { "start": "HMI" },
+  "pages": [
+    { "name": "Estado", "fields": [
+      { "type": "RECT", "x": 4, "y": 23, "x2": 157, "y2": 84, "fill": true, "fillColor": "#18222E", "frameColor": "#2E3E50", "cornerRadius": 5 },
+      { "type": "RAW_TEXT", "text": "PROGRAMA", "x": 10, "y": 28, "textColor": "#7F95AA" },
+      { "type": "TEXT", "id": "SYS_PROG", "variable": "sysProg", "capacity": 12, "preview": "Bombeo", "x": 7, "y": 39, "valueSize": 2, "valueColor": "WHITE", "backgroundColor": "#18222E" },
+      { "type": "TEXT", "id": "SYS_PROGVER", "variable": "sysProgVer", "capacity": 20, "preview": "v7 · 08/12 10:32", "x": 7, "y": 63, "valueSize": 1, "valueColor": "#7F95AA", "backgroundColor": "#18222E" },
+
+      { "type": "RECT", "x": 162, "y": 23, "x2": 315, "y2": 84, "fill": true, "fillColor": "#18222E", "frameColor": "#2E3E50", "cornerRadius": 5 },
+      { "type": "RAW_TEXT", "text": "RED TCP", "x": 168, "y": 28, "textColor": "#7F95AA" },
+      { "type": "TEXT", "id": "SYS_NETMODE", "variable": "sysNetMode", "capacity": 10, "preview": "DHCP·placa", "x": 245, "y": 25, "valueSize": 1, "align": "RIGHT", "valueColor": "#3BD16F", "backgroundColor": "#18222E" },
+      { "type": "TEXT", "id": "SYS_IP", "variable": "sysIp", "capacity": 15, "preview": "192.168.0.87", "x": 165, "y": 41, "valueSize": 1, "valueFont": "FONT2", "valueColor": "WHITE", "backgroundColor": "#18222E" },
+      { "type": "TEXT", "id": "SYS_LINK", "variable": "sysLink", "capacity": 20, "preview": "Enlace 100M · 502", "x": 165, "y": 63, "valueSize": 1, "valueColor": "#7F95AA", "backgroundColor": "#18222E" },
+
+      { "type": "RECT", "x": 4, "y": 89, "x2": 157, "y2": 144, "fill": true, "fillColor": "#18222E", "frameColor": "#2E3E50", "cornerRadius": 5 },
+      { "type": "RAW_TEXT", "text": "PLC", "x": 10, "y": 94, "textColor": "#7F95AA" },
+      { "type": "BOOL", "id": "SYS_RUN", "variable": "sysRun", "falseText": "STOP", "trueText": "RUN", "boolValue": true, "stateColors": true, "trueBackground": "#1E8E3E", "falseBackground": "#B3261E", "trueColor": "WHITE", "falseColor": "WHITE", "x": 7, "y": 107, "valueSize": 2, "backgroundColor": "#18222E" },
+      { "type": "TEXT", "id": "SYS_SCAN", "variable": "sysScan", "capacity": 10, "preview": "scan 52us", "x": 72, "y": 113, "valueSize": 1, "valueColor": "#7F95AA", "backgroundColor": "#18222E" },
+      { "type": "TEXT", "id": "SYS_RTU", "variable": "sysRtu", "capacity": 20, "preview": "RTU 19200 8N1 ID1", "x": 7, "y": 130, "valueSize": 1, "valueColor": "#7F95AA", "backgroundColor": "#18222E" },
+
+      { "type": "RECT", "x": 162, "y": 89, "x2": 315, "y2": 144, "fill": true, "fillColor": "#18222E", "frameColor": "#2E3E50", "cornerRadius": 5 },
+      { "type": "RAW_TEXT", "text": "microSD", "x": 168, "y": 94, "textColor": "#7F95AA" },
+      { "type": "BAR", "id": "SYS_SDBAR", "variable": "sysSdUso", "showLabel": false, "barUnit": "", "barValue": 21, "barWidth": 140, "barHeight": 8, "barCornerRadius": 3, "trackColor": "#2E3E50", "valueColor": "#2FA4E7", "x": 165, "y": 106, "backgroundColor": "#18222E" },
+      { "type": "TEXT", "id": "SYS_SD", "variable": "sysSd", "capacity": 20, "preview": "3,1 / 14,8 GB", "x": 165, "y": 116, "valueSize": 1, "valueColor": "WHITE", "backgroundColor": "#18222E" },
+      { "type": "TEXT", "id": "SYS_HIST", "variable": "sysHist", "capacity": 20, "preview": "Historial 7/20", "x": 165, "y": 131, "valueSize": 1, "valueColor": "#7F95AA", "backgroundColor": "#18222E" }
+    ] },
+    { "name": "Red", "fields": [
+      { "type": "MENU", "id": "SYS_MENU_RED", "title": "Red TCP", "x": 4, "y": 22, "width": 312, "height": 123, "frame": false,
+        "rowStyle": "CARDS", "rowGap": 3, "rowPadY": 4, "cornerRadius": 4, "selectOutlineOnly": true,
+        "nodes": [
+          { "type": "EDIT_BOOL", "label": "DHCP", "variable": "sysDhcp", "falseText": "NO", "trueText": "SI", "initial": 0 },
+          { "type": "SUBMENU", "label": "IP          192.168.0.87" },
+          { "type": "SUBMENU", "label": "Mascara     255.255.255.0" },
+          { "type": "SUBMENU", "label": "Puerta      192.168.0.1" },
+          { "type": "SUBMENU", "label": "DNS         192.168.0.1" },
+          { "type": "VIEW", "label": "MAC  A4:CF:12:9B:30:7C", "variable": "sysMacDummy", "valueType": "bool", "falseText": "", "trueText": "" },
+          { "type": "SUBMENU", "label": "Aplicar y reiniciar red" },
+          { "type": "SUBMENU", "label": "Usar la del proyecto" }
+        ] }
+    ] },
+    { "name": "RTU", "fields": [
+      { "type": "MENU", "id": "SYS_MENU_RTU", "title": "Modbus RTU", "x": 4, "y": 22, "width": 312, "height": 123, "frame": false,
+        "rowStyle": "CARDS", "rowGap": 3, "rowPadY": 4, "cornerRadius": 4, "selectOutlineOnly": true,
+        "nodes": [
+          { "type": "EDIT_NUM", "label": "Baudios", "variable": "sysBaud", "valueType": "int32", "initial": 19200, "min": 1200, "max": 115200 },
+          { "type": "SUBMENU", "label": "Formato                           8N1" },
+          { "type": "EDIT_NUM", "label": "ID", "variable": "sysSlaveId", "valueType": "int32", "initial": 1, "min": 1, "max": 247 },
+          { "type": "SUBMENU", "label": "Aplicar" },
+          { "type": "SUBMENU", "label": "Usar la del proyecto" }
+        ] }
+    ] },
+    { "name": "SD", "fields": [
+      { "type": "MENU", "id": "SYS_MENU_PROG", "title": "Programas", "x": 4, "y": 22, "width": 312, "height": 123, "frame": false,
+        "rowStyle": "CARDS", "rowGap": 3, "rowPadY": 4, "cornerRadius": 4, "selectOutlineOnly": true,
+        "nodes": [
+          { "type": "SUBMENU", "label": "Historial de la microSD   7" },
+          { "type": "SUBMENU", "label": "Entrar a recuperacion" },
+          { "type": "SUBMENU", "label": "Cambiar PIN" }
+        ] }
+    ] }
+  ],
+  "fields": [
+    { "type": "RECT", "pages": [0,1,2,3], "x": 0, "y": 0, "x2": 319, "y2": 18, "fill": true, "fillColor": "#0B3A66", "borderEnabled": false },
+    { "type": "RAW_TEXT", "pages": [0,1,2,3], "text": "JWPLC Basic", "x": 4, "y": 4, "font": "SANS_BOLD_9", "textColor": "WHITE" },
+    { "type": "VALUE", "id": "SYS_FECHA", "pages": [0,1,2,3], "variable": "sysFecha", "valueKind": "DATETIME", "dateTimePattern": "DD_MM_YYYY", "x": 192, "y": 2, "valueSize": 1, "valueColor": "WHITE", "backgroundColor": "#0B3A66" },
+    { "type": "VALUE", "id": "SYS_HORA", "pages": [0,1,2,3], "variable": "sysHora", "valueKind": "DATETIME", "dateTimePattern": "HH_MM_SS", "x": 262, "y": 2, "valueSize": 1, "valueColor": "WHITE", "backgroundColor": "#0B3A66" },
+    { "type": "NAV_BAR", "preset": "industrial-color" }
+  ]
+}

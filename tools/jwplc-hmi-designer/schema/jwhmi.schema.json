@@ -4421,14 +4421,19 @@
           "description": "Clave del nodo padre (SUBMENU). null = raíz. Con `children` no hace falta."
         },
         "type": {
-          "description": "SUBMENU: abre hijos. VIEW: muestra una variable. EDIT_NUM/EDIT_BOOL: el operador la edita. GO_IDLE: vuelve a inicio. GO_VIEW: cambia a otra subvista de la página.",
+          "description": "SUBMENU: abre hijos. VIEW: muestra una variable. EDIT_NUM/EDIT_BOOL: el operador la edita. GO_IDLE: vuelve a inicio. GO_VIEW: cambia a otra subvista de la página. VIEW_TEXT: texto de sólo lectura (char[]). EDIT_ENUM: elegir de una lista (int32 = posición). EDIT_IP: IPv4 por octetos (uint8_t[4]). EDIT_PIN: PIN oculto de 4 a 6 dígitos (char[]). ACTION: OK avisa al programa (menuChanged).",
           "enum": [
             "SUBMENU",
             "VIEW",
             "EDIT_NUM",
             "EDIT_BOOL",
             "GO_IDLE",
-            "GO_VIEW"
+            "GO_VIEW",
+            "VIEW_TEXT",
+            "EDIT_ENUM",
+            "EDIT_IP",
+            "EDIT_PIN",
+            "ACTION"
           ]
         },
         "label": {
@@ -4443,11 +4448,14 @@
           "default": ""
         },
         "valueType": {
-          "description": "VIEW: float|int32|bool. EDIT_NUM: float|int32. EDIT_BOOL: bool. SUBMENU/GO_IDLE/GO_VIEW: vacío.",
+          "description": "VIEW: float|int32|bool. EDIT_NUM: float|int32. EDIT_BOOL: bool. VIEW_TEXT: text. EDIT_ENUM: int32. EDIT_IP: ip4. EDIT_PIN: pin. SUBMENU/GO_IDLE/GO_VIEW/ACTION: vacío.",
           "enum": [
             "float",
             "int32",
             "bool",
+            "text",
+            "ip4",
+            "pin",
             ""
           ]
         },
@@ -4578,6 +4586,39 @@
           "minimum": -1,
           "maximum": 254,
           "default": -1
+        },
+        "options": {
+          "description": "Opciones de EDIT_ENUM (textos, en orden). `initial` es la posición inicial.",
+          "type": "array"
+        },
+        "capacity": {
+          "description": "Caracteres del texto de VIEW_TEXT (la variable es char[capacity + 1]).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 39,
+          "default": 16
+        },
+        "initialText": {
+          "description": "Texto inicial / de prueba de VIEW_TEXT.",
+          "type": "string",
+          "default": ""
+        },
+        "initialIp": {
+          "description": "IP inicial / de prueba de EDIT_IP (\"a.b.c.d\").",
+          "type": "string",
+          "default": "0.0.0.0"
+        },
+        "digits": {
+          "description": "Dígitos del PIN (EDIT_PIN).",
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 6,
+          "default": 4
+        },
+        "locked": {
+          "description": "Protegido con PIN: con JWPLC_Display.setMenuLocked(true), OK no actúa y el programa lo sabe por menuUnlockRequested().",
+          "type": "boolean",
+          "default": false
         },
         "children": {
           "type": "array",

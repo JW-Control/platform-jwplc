@@ -5,9 +5,11 @@ Fecha: 08/12/2026 · Pedido del jefe, conversado con el usuario · Rama: `v2.1.0
 `A21_TCP_F3_EDITOR_SUBIDA_20261208.md` §7–§8.
 
 ```text
-A21_CFG_PLACA_DISENO=PENDING      # pantalla en el HMI Designer
-A21_CFG_PLACA_NVS=PENDING         # configuración del sistema en NVS + prioridad placa
+A21_CFG_PLACA_DISENO=IN_PROGRESS  # maqueta aprobada con cambios (§5); decisiones en §5.5
+A21_CFG_PLACA_C0_MENU=PASS_PHYSICAL # nodos nuevos del MENU + PIN, firmware y Designer (§6, §6.2)
+A21_CFG_PLACA_NVS=IN_PROGRESS     # C1: JWPLC_SysConfig + ganchos en el firmware y el HAL (§7); falta prueba física
 A21_CFG_PLACA_MENU=PENDING        # árbol en la botonera, edición con PIN
+A21_CFG_PLACA_C3_PROGRAMAS=IN_PROGRESS # «Programas» → recuperación con el historial abierto (§8); falta prueba del usuario
 A21_CFG_PLACA_PIN_RED=PENDING     # mismo PIN para el historial por red
 ```
 
@@ -62,3 +64,223 @@ hace falta** con la configuración en NVS. Queda como opción si más adelante e
 - Confirmar con el jefe: formato del PIN y qué pasa si se olvida (reset por USB).
 - Atajo de botonera para entrar a la recuperación sin PC (OK + ESC 3 s al encender) y el comando
   `jwrec.mjs recuperacion <ip>`: se pidieron el 08/12/2026; encajan en «Programas».
+
+## 5. Propuesta de pantalla (paso 1, 08/12/2026)
+
+### 5.1 Lo que hay hoy
+
+| Hecho | Fuente | Consecuencia |
+|---|---|---|
+| La pantalla idle es un dibujo fijo en C++: título, PWR/RUN/ERR/BUS/ETH, 8 entradas y 8 salidas, hora del RTC. No sale del Designer y no muestra IP, programa ni microSD. | `[visto]` `JWPLC_Display/src/JWPLC_IdleScreen.cpp` | La pantalla nueva no se arma sobre la idle: es otra pantalla, hecha con campos del Designer. |
+| El MENU del Display ya es un árbol: 3 niveles, 64 nodos, `SUBMENU`, `VIEW` (float/int32/bool), `EDIT_NUM`, `EDIT_BOOL`, `GO_IDLE`, `GO_VIEW`, estilo tarjetas, confirmación con popup y `menuChanged()`. | `[visto]` `JWPLC_UI_Menu.h` | Sirve de base. **Faltan nodos**: texto de solo lectura (IP, MAC, versión), lista de opciones (baudios, formato), IP por octetos, PIN y acción (Aplicar, Usar la del proyecto, Abrir historial). |
+| El header del Designer define símbolos globales fuertes (`jwplcHMISetup`, `jwplcUIPageEnter`, `jwplcUIUpdate`, `jwplcUIPageModeChanged`, `HMI_FIELDS`) y registra todo con setters globales (`setFields`, `setMenus`, `setUserPageCount`). | `[visto]` `examples/06.HMI_Botonera_Interactiva/JWPLC_HMI_Generated.h` | Hoy cabe **una** pantalla del Designer por firmware. Una pantalla de sistema hecha con el Designer choca con el HMI del proyecto si no se cambia el codegen o la librería. |
+| La red arranca en `mbconfig_ethernet_iface()` (bloque `JWPLC_BASIC` del fork) con los `MBTCP_*` compilados; el RTU, en `Baremetal.ino` con `MBSERIAL_BAUD` / `MBSERIAL_SLAVE`. Sin `OPLC_NET_ENABLED` la red no se levanta. | `[visto]` editor `resources/sources/Baremetal/modbus_tcp.cpp:177`, `Baremetal.ino:216-246, 293` | Para que mande la placa hace falta un gancho débil en cada punto (red y RTU). |
+| El RTU va por RS-485 (`Serial2`) solo sin módulos en el Backplane; `Serial` (USB) comparte puerto con la depuración. | `[visto]` VPP `manifest.json` `serialPortLabels` | La rama Modbus RTU de la placa configura el RS-485; con Backplane activo se muestra «ocupado por el Backplane». |
+| `JWPLC_Display` es `precompiled=full`. | `[visto]` `library.properties` | Para cambiar el MENU se pone en modo fuente durante el alpha y el `.a` se regenera al cierre (CLAUDE.md §3.4). |
+
+### 5.2 Maqueta
+
+Hecha con la CLI del Designer (`jwhmi preview`, el mismo dibujo que el firmware), solo con los widgets de hoy: los
+valores de IP, formato y las acciones son texto de muestra. Proyecto: `cfg_placa_maqueta/maqueta_sistema.json`.
+
+| Estado (pantalla de inicio) | Red |
+|---|---|
+| ![Estado](cfg_placa_maqueta/pagina_0_Estado.png) | ![Red](cfg_placa_maqueta/pagina_1_Red.png) |
+| **Modbus RTU** | **SD (programas)** |
+| ![RTU](cfg_placa_maqueta/pagina_2_RTU.png) | ![SD](cfg_placa_maqueta/pagina_3_SD.png) |
+
+- Barra de título con fecha y hora con segundos a la derecha (`DD/MM/AAAA HH:MM:SS`: dos `VALUE` DATETIME, `DD_MM_YYYY` + `HH_MM_SS`, porque el Designer no tiene un formato de fecha con segundos), una `NAV_BAR` abajo y ◄► para cambiar de página: **Estado · E/S · Red · RTU · SD**.
+  `E/S` (no está en la maqueta) son 16 pilotos `BOOL` (I0.0–I0.7, Q0.0–Q0.7) para no perder lo que muestra la idle.
+- **Estado** (libre, sin PIN): cuatro tarjetas — programa (nombre, versión del historial, fecha), red (IP, DHCP o
+  fija, origen placa/proyecto, enlace), PLC (RUN/STOP, scan, RTU) y microSD (barra de uso, GB, versiones guardadas).
+- **Red / RTU / SD**: un MENU de tarjetas cada una. Ver es libre; **OK sobre un valor o una acción pide el PIN**
+  (sesión de administrador de 5 min sin teclas). Lo editado queda en borrador hasta **Aplicar** (confirmación);
+  **Usar la del proyecto** borra la configuración de la placa (`src = 0`).
+- Red: DHCP sí/no; con DHCP, IP / máscara / puerta de enlace / DNS se ven (asignadas) pero no se editan. MAC solo
+  lectura. Aplicar guarda `jwcfg`, actualiza `jwnet` y reinicia la red (o el PLC, si reiniciar el W5500 en marcha no
+  es seguro: se decide en C1).
+- RTU: baudios (1200…115200), formato (8N1, 8E1, 8O1, 8N2; valor entre el centro y la derecha de la fila), **ID** del esclavo (1–247). Cambios del jefe, 08/12/2026: fecha y hora con segundos más a la derecha, «ID» en lugar de «Esclavo», formato más a la derecha.
+- SD: «Historial de la microSD» (reinicia en la recuperación con el menú del historial abierto), «Entrar a
+  recuperación», «Cambiar PIN».
+- Con HMI del proyecto: la pantalla de sistema reemplaza a la idle como «inicio»; el HMI del proyecto se abre como
+  hoy (tecla según el Designer) y ESC / tiempo agotado vuelven a Estado.
+
+### 5.3 Cambios que hacen falta
+
+| Fase | Dónde | Qué |
+|---|---|---|
+| C0 | `JWPLC_Display` (MENU, modo fuente) | Nodos nuevos: `VIEW_TEXT` (texto), `EDIT_ENUM` (lista de textos), `EDIT_IP` (4 octetos: ◄► elige octeto, ▲▼ valor), `EDIT_PIN` (dígitos ocultos), `ACTION` (OK → bandera, con confirmación). Marca de nodo protegido + gancho débil de autorización. Prueba en host (`menu-host-sim`). |
+| C0 | Designer | Los mismos nodos en esquema, inspector, lienzo y codegen; **pantalla de sistema**: codegen con prefijo y sin ganchos globales, para convivir con el HMI del proyecto. Es el área de André: coordinar. |
+| C1 | Librería nueva `JWPLC_SysConfig` (package) | `jwcfg` en NVS (leer, validar, guardar, PIN con hash y sal), la usan el HAL y `JWPLC_Recovery`. |
+| C1 | Firmware del editor (fork) | Ganchos débiles: red (`modbus_tcp.cpp`, bloque `JWPLC_BASIC`) y RTU (`Baremetal.ino`). Lo demás vive en el HAL del VPP. |
+| C2 | HAL del VPP | Pantalla de sistema (header generado), datos de Estado fuera de `jwplcUIUpdate()` (W5500 y SD en el loop con el mutex), cambio entre sistema y HMI del proyecto. |
+| C3 | HAL + recuperación | PIN; «Historial» reinicia a `factory` con bandera en NVS que abre el menú del historial; atajo OK+ESC 3 s. |
+| C4 | Recuperación | Red desde `jwcfg`; PIN en `HIST_*` (FC `AUTH`). |
+| C5 | Editor | Indicador «Configuración de red: placa / proyecto», «Usar la del proyecto», PIN en el panel de historial. |
+
+### 5.4 Alternativa más corta (no recomendada)
+
+Hacer la pantalla en C++ a mano en el HAL, como la idle, sin tocar el Designer ni el MENU. Sale antes, pero no
+cumple «diseñada con el HMI Designer» y deja dos formas de dibujar menús.
+
+### 5.5 Decisiones (08/12/2026, usuario y jefe)
+
+1. **La idle no se reemplaza: se acompaña.** La idle sigue al encender; la pantalla Configuración / Estado se abre
+   desde ella con una tecla (se fija en C2) y vuelve con ESC o por tiempo. La página E/S de la maqueta sobra.
+2. **Los nodos nuevos del MENU y la pantalla de sistema en el Designer se hacen en esta rama** (no André), de una vez.
+3. **PIN de fábrica `0000`.** Con `jwcfg` vacío el PIN es `0000`; se cambia en SD › Cambiar PIN.
+4. **Aplicar reinicia el PLC completo.** Red y RTU son valores importantes: se guardan en NVS («EEPROM») y se aplican
+   al arrancar, no en caliente. **OpenPLC los debe reconocer**: el editor lee la configuración de la placa (red, RTU,
+   origen placa/proyecto) al conectarse y antes de cargar, la muestra junto a la del proyecto, avisa si difieren y
+   permite traerla al proyecto o «Usar la del proyecto» (C5, ampliado).
+
+## 6. C0: nodos nuevos del MENU y bloqueo con PIN (08/12/2026)
+
+| Pieza | Cambio |
+|---|---|
+| `JWPLC_Display` (`JWPLC_UI_Menu.h/.cpp`, `JWPLC_Display_API.h`) | Nodos `VIEW_TEXT` (`JWPLC_UIMenuViewText`, `char[]`), `EDIT_ENUM` (`JWPLC_UIMenuEditEnum`, índice `int32_t` + tabla de textos), `EDIT_IP` (`JWPLC_UIMenuEditIp`, `uint8_t[4]`: ◄► octeto, ▲▼ valor), `EDIT_PIN` (`JWPLC_UIMenuEditPin`, 4–6 dígitos ocultos, la edición empieza en ceros) y `ACTION` (`JWPLC_UIMenuAction`, OK → `menuChanged`). Nodo protegido con `JWPLC_UIMenuNodeLocked`; API con punto: `JWPLC_Display.setMenuLocked()`, `menuLocked()`, `menuUnlockRequested()`, `menuUnlockMenu()`, `menuUnlockNode()`. La caché de filas pasa de `float` a una clave de 32 bits (texto por hash, IP empaquetada). Macro `JWPLC_UI_HAS_MENU_A21_NODES`. |
+| `JWPLC_Display/library.properties` | **Modo fuente** (sin `precompiled=full`) durante el alpha: el `.a` se regenera al cierre (`tools/alpha16/regenerate_precompiled.sh`). |
+| Designer (`designer-menu.js`) | Los cinco nodos en el inspector (chips «Ver texto», «Lista», «IP», «PIN», «Acción»), propiedades propias (capacidad y texto, opciones una por línea, IP inicial, dígitos), «Protegido con PIN» para cualquier nodo (🔒 en el árbol), pintor gemelo del firmware y codegen (tabla `HMI_<NODO>_OPCIONES`, arreglos sin `&`, `JWPLC_UIMenuNodeLocked`). |
+| Designer (otros) | `designer-sketch-guide.js` lee variables de arreglo y nodos envueltos; `designer-openplc-host.js` no enlaza texto/IP/PIN a variables del PLC y la lista acepta enteros; `?v=` y `CACHE_NAME` (`a17-v33`) subidos. |
+| CLI | `spec.cjs`: tipos, `valueType` (`text`, `ip4`, `pin`) y propiedades nuevas; esquema y `REFERENCIA_JWHMI.md` regenerados. |
+
+Verificación `[ejecutado]`:
+
+- `tests/menu-host-sim.cjs` (firmware real en host): todo PASS, con 29 comprobaciones nuevas (texto en vivo, lista con vuelta, IP por octetos y ESC, PIN, acción, bloqueo y solicitud de desbloqueo).
+- `tests/menu-smoke.cjs`: PASS; paridad lienzo/firmware de 54 400 px en el menú A21 en reposo y editando la IP.
+- `tests/codegen-golden.cjs` y `tests/sketch-guide.test.cjs`: PASS (sin cambios en los golden).
+- `tests/agent-cli.test.cjs`: las únicas fallas son las comprobaciones `nm` de `02_figuras_texto` y `04_paginas_navegacion` (ejemplos sin MENU), que ya fallaban por el entorno de esta PC.
+- `jwhmi check` del proyecto `tools/alpha21/c0_menu_nodos/nodos_a21.json`: OK; compilación ESP32 real con `jwplc_local` del banco `tools/alpha21/c0_menu_nodos/A21_C0_MenuNodos/`: 502 237 bytes.
+
+Prueba en la placa: §6.2.
+
+Siguiente: C1 (`jwcfg` en NVS, librería `JWPLC_SysConfig`, ganchos de red y RTU) y C2 (pantalla de sistema junto a la idle).
+Para C2 queda por resolver cómo se pide el PIN en cada página: el límite es de 4 MENU por pantalla y la maqueta ya usa
+3 (una opción es subir el límite a 8; otra, una sola página «PIN» a la que se salta y se vuelve).
+
+### 6.1 Espacio en la NVS de la placa (08/12/2026)
+
+`[ejecutado]` banco `A21_C0_MenuNodos` (informe al arrancar o con `n` por serie) en la placa del usuario (COM4):
+partición `nvs` en 0x9000, 20 KB = 5 páginas × 126 entradas de 32 bytes = **630 entradas; usadas 192 (30,5 %), libres
+438**. Una página queda siempre reservada para la compactación, así que lo realmente disponible son ~312 entradas
+(~10 KB).
+
+| Espacio de nombres | Entradas | Qué es |
+|---|---|---|
+| `nvs.net80211` | 94 | Configuración WiFi que guarda el propio ESP32 (de un programa anterior con WiFi) |
+| `phy` | 67 | Calibración de radio del ESP32 |
+| `jwnet` | 19 | Red para la recuperación (A21 F1) |
+| `jwweb` | 3 | — |
+| `jwf0`, `jwrec` | 1 + 1 | Banco F0 (se puede borrar) y versión actual de la recuperación |
+
+`jwcfg` estimado: ~15 entradas (origen, DHCP, IP/máscara/puerta/DNS como `u32`, baudios, formato, ID, hash + sal del
+PIN, versión). Sobra espacio.
+
+### 6.2 Prueba en la placa (08/12/2026, usuario, COM4)
+
+`[ejecutado]` banco `A21_C0_MenuNodos`, registro serie 14:24–14:27:
+
+- Bloqueado: OK sobre DHCP y sobre Aplicar no actúa; el serie informa `pide PIN (nodo 0)` y `(nodo 5)`.
+- PIN `0000` + OK: `PIN correcto: desbloqueado`.
+- Desbloqueado: IP editada por octetos (`192.168.0.87` → `192.168.0.88`), Formato `8N2` (índice 3), Aplicar informa
+  la acción. Los valores siguen al salir y volver a entrar al menú (en RAM: guardarlos en NVS es C1).
+- La MAC (`VIEW_TEXT`) se repinta sola al cambiar.
+- DHCP desbloqueado no se ejercitó (no hay línea `DHCP:` en el registro); es un `EDIT_BOOL`, igual que antes de A21.
+
+Observaciones para C2 (no son fallas del MENU):
+
+1. **Sin aviso en la pantalla** cuando un nodo pide el PIN: el banco sólo lo informa por serie y el operador cree que
+   el ítem no se puede editar. La pantalla de sistema saltará a la vista del PIN con el mensaje «Ingrese el PIN».
+2. **Aplicar sin confirmación**: el nodo del banco no tiene `confirmPopupId`. En la pantalla de sistema, Aplicar lleva
+   una ventana CONFIRM («¿Guardar y reiniciar el PLC?»).
+
+## 7. C1: configuración del sistema en la NVS `jwcfg` (08/12/2026)
+
+### 7.1 Qué entra
+
+| Archivo | Cambio |
+|---|---|
+| `JWPLC/2.1.0/libraries/JWPLC_SysConfig/` (nueva, 0.1.0, en fuente) | Espacio NVS `jwcfg`: red (DHCP, IP, máscara, puerta, DNS), Modbus RTU (baudios, formato, ID), origen de cada sección (`placa`/`proyecto`) y PIN de administrador (SHA-256 con sal, de fábrica `0000`, comparación en tiempo constante). Valida antes de guardar (máscara contigua, IP no de red/difusión, puerta en la red, ID 1..247, baudios de la lista). No escribe si el valor no cambió. Nunca usa la FRAM. Núcleo puro en `jwcfg_core.*` (formato y claves en su cabecera). |
+| `tools/alpha21/syscfg_host/` | Pruebas de host del núcleo con un almacén en memoria (`node run.cjs`). |
+| editor `resources/sources/Baremetal/modbus_tcp.cpp` | Gancho débil `hardwareNetConfig(macFromProject, mac, &dhcp, ip, dns, gateway, subnet)` en el bloque `MBETH_JWPLC`, justo antes de levantar el W5500, con la red que compiló el proyecto (mismos valores por defecto que antes). Sin HAL que lo implemente, nada cambia. |
+| editor `resources/sources/Baremetal/Baremetal.ino` | Gancho débil `hardwareSerialConfig(&baud, &config, &slaveId)` (sólo `JWPLC_BASIC` con RTU en `Serial2` = RS-485); `begin(baud, config)` admite paridad y bits de parada. El RTU en el `Serial` por defecto no se toca: es también el del depurador y debe quedar a la velocidad del editor. |
+| VPP `hal/jwplcbasic.cpp` | Implementa los dos ganchos con `JWPLC_SysConfig`: si el origen es `placa`, reemplaza red y RTU del proyecto. Incluye la librería sin `__has_include` (como `JWPLC_ModbusRTU`) para que arduino-cli la descubra: **el VPP de A21 exige un package con `JWPLC_SysConfig`**. |
+| banco `tools/alpha21/c0_menu_nodos/A21_C0_MenuNodos` | Arranca con lo guardado en `jwcfg`; Aplicar guarda red y RTU y reinicia; PIN contra `JWPLC_SysConfig.checkPin`; MAC reales; serie `c` (config), `p` (usar la del proyecto), `n` (NVS). |
+
+`jwnet` sigue igual: el HAL guarda la red **con la que corre** el programa (ya con la de la placa aplicada), así que
+la recuperación aparece en la misma IP y MAC.
+
+### 7.2 MAC del W5500
+
+`[ejecutado]` en la placa del usuario: MAC base del eFuse `C4:D8:D5:8D:13:80`; Ethernet del ESP32
+(`esp_read_mac(ESP_MAC_ETH)`) `C4:D8:D5:8D:13:83`.
+
+Hasta ahora, sin MAC en el proyecto, el firmware de OpenPLC usaba `DE:AD:BE:EF:00:01` **en todas las placas** (dos
+JWPLC en la misma red chocan) y `JWPLC_Ethernet::generateDefaultMac()` arma `02:4A:57` con los bytes del OUI de
+Espressif (no únicos). Con C1 el HAL le da al W5500 la MAC de Ethernet del ESP32 cuando el proyecto no fija una
+(`JWPLC_ETH_MAC_FROM_EFUSE=1`, se desactiva con `0`). Efecto: la placa cambia de MAC una vez, y con DHCP el router
+puede darle otra IP. `generateDefaultMac()` (librería precompilada) queda pendiente de corregir al cierre.
+
+### 7.3 Verificación
+
+- `[ejecutado]` pruebas de host de `jwcfg_core`: todas PASS.
+- `[ejecutado]` Test435 (OpenPLC, red con DHCP) compilado con el Baremetal y el HAL de la rama y `jwplc_local`:
+  531 121 B; `nm`: `T hardwareNetConfig` (el del HAL, fuerte).
+- `[ejecutado]` la misma copia con `MODBUS_ENABLED` y RTU en `Serial2` (`MBSERIAL_ON_SECONDARY`): 534 025 B;
+  `T hardwareNetConfig` y `T hardwareSerialConfig`.
+- `[ejecutado]` banco subido a COM4: arranca con `jwcfg` vacío → `red (proyecto): DHCP`, `RTU (proyecto): 19200 8N1
+  ID 1; PIN de fabrica`; MAC reales arriba.
+- `[no verificado]` en la placa: Aplicar → reinicio → valores de vuelta; programa de OpenPLC con red de la placa
+  (IP fija editada) y MAC nueva; RTU con formato 8E1 contra un maestro.
+
+### 7.4 Límites
+
+- Si el proyecto no tiene red (`OPLC_NET_ENABLED`) o no tiene Modbus RTU en `Serial2`, la configuración de la placa
+  no se aplica: no hay nada que levantar. Para el RTU, el puerto lo pone el proyecto.
+- El editor todavía no sabe que la placa manda (C5): al conectarse por la IP del proyecto puede no encontrarla.
+
+### 7.5 Prueba en la placa y decisiones (08/12/2026, usuario)
+
+- `[ejecutado]` Aplicar guardó en `jwcfg` (DHCP = SÍ) y reinició; al volver, el registro serie lee `red (placa): DHCP`
+  y `RTU (placa)`. `jwcfg` ocupa 11 entradas de la NVS. **Persistencia: PASS.**
+- Tras el reinicio la IP y el Formato «no se dejaban editar»: el MENU vuelve a arrancar bloqueado y no había aviso en
+  la pantalla (observación 1 de §6.2). El banco ahora muestra avisos: «PIN requerido», «Desbloqueado», «PIN incorrecto»
+  y «Guardada. Reiniciando el PLC...».
+- **MAC (decisión del usuario):** la que importa es la del ESP32. El W5500 (Ethernet al router, por donde se sube el
+  programa) usa la MAC de Ethernet propia del ESP32 (`C4:D8:D5:8D:13:83`); queda `JWPLC_ETH_MAC_FROM_EFUSE=1`.
+- **Entrada (decisión del usuario):** se ve siempre la IDLE; a la configuración se entra **sólo con ESC + OK juntos
+  durante ~3 s** (ninguna otra tecla). ESC en la raíz vuelve a la IDLE y bloquea otra vez. En el banco lo hace el
+  sketch (`serviceConfigCombo`); en C2 pasa a `JWPLC_Display` para que funcione con cualquier proyecto, también con un
+  HMI propio. Esto reemplaza la idea de «OK + ESC 3 s al encender → recuperación»: a la recuperación se llega por la rama
+  «Programas» de la configuración (C3).
+
+## 8. C3: «Programas» → recuperación con el historial de la microSD (08/12/2026)
+
+Recorrido: ESC + OK 3 s → PIN → **Programas** (protegido) → CONFIRM «¿Detener el PLC e ir a Programas (microSD)?» →
+aviso «Reiniciando en recuperación...» → la placa reinicia en `JWPLC_Recovery` con el historial abierto (4 filas, la
+del PLC en verde) → OK elige, OK confirma y restaura esa versión (~10 s, arranca sola) · **ESC vuelve al programa** sin
+cambios. Las salidas quedan apagadas en la recuperación: el core pone `EN_IO` en 0 y los bancos del TCA6424A en 0 en
+cada arranque (`[visto]` `cores/jwcontrol/peripherals_init.cpp`).
+
+| Archivo | Cambio |
+|---|---|
+| `JWPLC_SysConfig` 0.2.0 | `rebootToPrograms()`: deja `jwrec/abrir = 1` en la NVS, pone `factory` como arranque y reinicia (false con `lastError()` si no hay recuperación). `takeProgramsRequest()`: para la recuperación, lee y borra el pedido. |
+| `tools/jwplc-recovery/JWPLC_Recovery` | Al arrancar lee el pedido; cuando la microSD está lista abre el historial. Desde ahí ESC arranca el programa (pie «ESC al programa»); entrando por la red o por falla, ESC sigue volviendo a la pantalla principal. |
+| `JWPLC/2.1.0/firmware/JWPLC_Recovery.bin` | Build nuevo (538 400 B); cada subida USB con la tabla `recovery` lo graba en 0x2F0000. |
+| banco `A21_C0_MenuNodos` | Nodo ACTION «Programas» (protegido) y ventanas CONFIRM para Aplicar y Programas (Designer, `nodos_a21.json`). Combo ESC + OK más estricto (abajo). Serie `g`: Programas sin PIN, sólo banco. |
+
+Combo ESC + OK (observación del usuario: «a veces jugando con ESC y OK sale la configuración»): ahora el intento
+empieza con toda la botonera suelta, ESC y OK tienen que bajar casi a la vez (≤ 400 ms) y quedar las dos abajo 3 s sin
+soltar; otra tecla, soltar antes o apretar una mucho antes que la otra anulan el intento hasta soltar todo. El serie
+informa `ESC+OK <ms> ms: configuracion`.
+
+Verificación:
+
+- `[ejecutado]` recuperación y banco compilan con `jwplc_local`; subida USB graba banco y recuperación.
+- `[ejecutado]` serie `g` en el banco: `Programas: reinicio en la recuperacion` → `[REC] pedido del programa: abrir
+  Programas` → `[REC] Programas: historial abierto` (20 versiones en la microSD).
+- `[no verificado]` por el usuario con la botonera: PIN + Programas + CONFIRM; ESC vuelve al programa; restaurar una
+  versión; el pedido no se repite en el siguiente arranque; combo sin disparos falsos.
+
+Pendiente para C2: pasar el combo y «Programas» a `JWPLC_Display` + HAL para que funcionen con cualquier proyecto de
+OpenPLC. Para C4: PIN en HIST_* por la red.

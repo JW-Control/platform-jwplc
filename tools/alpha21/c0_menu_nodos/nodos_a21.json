@@ -1,0 +1,104 @@
+{
+  "projectName": "Prueba_A21_Nodos",
+  "display": {
+    "start": "HMI"
+  },
+  "pages": [
+    {
+      "name": "Red",
+      "fields": [
+        {
+          "type": "MENU",
+          "id": "MENU_RED",
+          "title": "Red TCP",
+          "x": 4,
+          "y": 4,
+          "width": 312,
+          "height": 160,
+          "nodes": [
+            {
+              "type": "EDIT_BOOL",
+              "label": "DHCP",
+              "variable": "cfgDhcp",
+              "falseText": "NO",
+              "trueText": "SI",
+              "locked": true
+            },
+            {
+              "type": "EDIT_IP",
+              "label": "IP",
+              "variable": "cfgIp",
+              "initialIp": "192.168.0.87",
+              "locked": true
+            },
+            {
+              "type": "VIEW_TEXT",
+              "label": "MAC ESP32",
+              "variable": "cfgMac",
+              "capacity": 17,
+              "initialText": "A4:CF:12:9B:30:7C"
+            },
+            {
+              "type": "VIEW_TEXT",
+              "label": "MAC Eth",
+              "variable": "cfgMacEth",
+              "capacity": 17,
+              "initialText": "02:4A:57:12:CF:A4"
+            },
+            {
+              "type": "EDIT_ENUM",
+              "label": "Formato",
+              "variable": "cfgFormato",
+              "options": [
+                "8N1",
+                "8E1",
+                "8O1",
+                "8N2"
+              ],
+              "initial": 0,
+              "locked": true
+            },
+            {
+              "type": "EDIT_PIN",
+              "label": "PIN",
+              "variable": "cfgPin",
+              "digits": 4
+            },
+            {
+              "type": "ACTION",
+              "label": "Aplicar",
+              "locked": true,
+              "confirmPopupId": 0
+            },
+            {
+              "type": "ACTION",
+              "label": "Programas",
+              "locked": true,
+              "confirmPopupId": 1
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "popups": [
+    {
+      "id": 0,
+      "name": "Aplicar",
+      "preset": "CONFIRM",
+      "title": "APLICAR",
+      "message": "Guardar y reiniciar el PLC?",
+      "acceptText": "SI",
+      "cancelText": "NO"
+    },
+    {
+      "id": 1,
+      "name": "Programas",
+      "preset": "CONFIRM",
+      "title": "PROGRAMAS",
+      "message": "Detener el PLC e ir a Programas (microSD)?",
+      "acceptText": "SI",
+      "cancelText": "NO"
+    }
+  ]
+}

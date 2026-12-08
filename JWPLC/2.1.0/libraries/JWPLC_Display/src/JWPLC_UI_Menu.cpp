@@ -40,14 +40,26 @@ namespace
         bool fullDirty;
         bool headerDirty;
         uint16_t dirtyRows;
-        float cache[MAX_VISIBLE_ROWS];
+        // Último valor dibujado por fila: clave de 32 bits (bits del float, entero,
+        // IP empaquetada o hash del texto) y máscara de filas con clave válida.
+        uint32_t cacheKey[MAX_VISIBLE_ROWS];
+        uint16_t cacheValid;
         uint8_t changedNode;                          // índice + 1; 0 = sin cambios
+        // A21: edición de IP (4 octetos) y PIN (dígitos ASCII), con cursor.
+        uint8_t editBytes[8];
+        uint8_t editCursor;
     };
 
     MenuRuntime g_menus[JWPLC_UI_MENU_MAX_MENUS];
     uint8_t g_menuCount = 0;
     // Nodo del último menuChanged() que devolvió true (alpha.17, menuNode()).
     uint8_t g_lastMenuNode = 0;
+
+    // A21: bloqueo de nodos protegidos (PIN de administrador).
+    bool g_menuLocked = false;
+    bool g_unlockPending = false;
+    uint8_t g_unlockMenu = 0xFFU;
+    uint8_t g_unlockNode = 0xFFU;
 
     bool isMenuOnView(const MenuRuntime &m, uint8_t subView)
     {
@@ -188,6 +200,92 @@ namespace
         }
     }
 
+    // Nodos sin variable: sólo navegan o actúan.
+    bool isActionNode(const JWPLC_UIMenuNode &node)
+    {
+        return node.type == JWPLC_UI_MENU_SUBMENU ||
+               node.type == JWPLC_UI_MENU_GO_IDLE ||
+               node.type == JWPLC_UI_MENU_GO_VIEW ||
+               node.type == JWPLC_UI_MENU_ACTION;
+    }
+
+    bool isEditNode(const JWPLC_UIMenuNode &node)
+    {
+        return node.type == JWPLC_UI_MENU_EDIT_NUM ||
+               node.type == JWPLC_UI_MENU_EDIT_BOOL ||
+               node.type == JWPLC_UI_MENU_EDIT_ENUM ||
+               node.type == JWPLC_UI_MENU_EDIT_IP ||
+               node.type == JWPLC_UI_MENU_EDIT_PIN;
+    }
+
+    uint8_t pinDigits(const JWPLC_UIMenuNode &node)
+    {
+        const long d = lroundf(node.max);
+        return (uint8_t)((d < 4) ? 4 : (d > 6 ? 6 : d));
+    }
+
+    uint32_t textHash(const char *text)
+    {
+        uint32_t h = 2166136261u; // FNV-1a
+        if (text == nullptr)
+            return h;
+        for (const char *c = text; *c != '\0'; ++c)
+        {
+            h ^= (uint8_t)*c;
+            h *= 16777619u;
+        }
+        return h;
+    }
+
+    // Clave del valor que muestra la fila: si cambia, la fila se repinta.
+    uint32_t valueKey(const JWPLC_UIMenuNode &node)
+    {
+        if (isActionNode(node) || node.value == nullptr)
+            return 0;
+        switch (node.kind)
+        {
+        case JWPLC_UI_MENU_VALUE_FLOAT:
+        {
+            uint32_t bits = 0;
+            const float v = *static_cast<const float *>(node.value);
+            memcpy(&bits, &v, sizeof(bits));
+            return bits;
+        }
+        case JWPLC_UI_MENU_VALUE_INT32:
+            return (uint32_t)*static_cast<const int32_t *>(node.value);
+        case JWPLC_UI_MENU_VALUE_BOOL:
+            return *static_cast<const bool *>(node.value) ? 1u : 0u;
+        case JWPLC_UI_MENU_VALUE_TEXT:
+            return textHash(static_cast<const char *>(node.value));
+        case JWPLC_UI_MENU_VALUE_IP4:
+        {
+            const uint8_t *ip = static_cast<const uint8_t *>(node.value);
+            return ((uint32_t)ip[0] << 24) | ((uint32_t)ip[1] << 16) | ((uint32_t)ip[2] << 8) | ip[3];
+        }
+        default:
+            return 0;
+        }
+    }
+
+    void formatIp(const uint8_t *ip, int8_t cursor, char *out, size_t size)
+    {
+        size_t len = 0;
+        out[0] = '\0';
+        for (uint8_t i = 0; i < 4 && len + 1 < size; ++i)
+        {
+            const int n = snprintf(out + len, size - len, (i == (uint8_t)cursor && cursor >= 0) ? "%s[%u]" : "%s%u",
+                                   (i == 0) ? "" : ".", (unsigned)ip[i]);
+            if (n < 0)
+                break;
+            len += (size_t)n;
+            if (len >= size)
+            {
+                len = size - 1;
+                break;
+            }
+        }
+    }
+
     void formatNumber(const JWPLC_UIMenuNode &node, float value, int32_t intValue, char *out, size_t size)
     {
         const char *pfx = (node.valuePrefix != nullptr) ? node.valuePrefix : "";
@@ -224,9 +322,57 @@ namespace
             return;
         }
 
-        if (node.type == JWPLC_UI_MENU_GO_VIEW)
+        if (node.type == JWPLC_UI_MENU_GO_VIEW || node.type == JWPLC_UI_MENU_ACTION)
         {
             snprintf(out, size, ">");
+            return;
+        }
+
+        if (node.type == JWPLC_UI_MENU_VIEW_TEXT)
+        {
+            snprintf(out, size, "%s", (node.value != nullptr) ? static_cast<const char *>(node.value) : "");
+            return;
+        }
+
+        if (node.type == JWPLC_UI_MENU_EDIT_ENUM)
+        {
+            const int32_t idx = editingRow ? m.editInt
+                                           : ((node.value != nullptr) ? *static_cast<const int32_t *>(node.value) : -1);
+            const char *text = (node.options != nullptr && idx >= 0 && idx < (int32_t)node.optionCount)
+                                   ? node.options[idx]
+                                   : "?";
+            snprintf(out, size, "%s", (text != nullptr) ? text : "?");
+            return;
+        }
+
+        if (node.type == JWPLC_UI_MENU_EDIT_IP)
+        {
+            if (editingRow)
+                formatIp(m.editBytes, (int8_t)m.editCursor, out, size);
+            else if (node.value != nullptr)
+                formatIp(static_cast<const uint8_t *>(node.value), -1, out, size);
+            return;
+        }
+
+        if (node.type == JWPLC_UI_MENU_EDIT_PIN)
+        {
+            // Oculto: '*' por dígito; en edición sólo se ve el dígito del cursor.
+            const uint8_t digits = pinDigits(node);
+            size_t len = 0;
+            for (uint8_t i = 0; i < digits && len + 4 < size; ++i)
+            {
+                if (editingRow && i == m.editCursor)
+                {
+                    out[len++] = '[';
+                    out[len++] = (char)m.editBytes[i];
+                    out[len++] = ']';
+                }
+                else
+                {
+                    out[len++] = '*';
+                }
+            }
+            out[len] = '\0';
             return;
         }
 
@@ -266,8 +412,7 @@ namespace
     void markAll(MenuRuntime &m)
     {
         m.fullDirty = true;
-        for (uint8_t i = 0; i < MAX_VISIBLE_ROWS; ++i)
-            m.cache[i] = NAN;
+        m.cacheValid = 0;
     }
 
     void resetMenu(MenuRuntime &m)
@@ -314,8 +459,7 @@ namespace
             m.scroll[lv] = sc;
             m.dirtyRows = (uint16_t)((1u << rows) - 1u);
             m.headerDirty = true; // flechas de scroll
-            for (uint8_t i = 0; i < MAX_VISIBLE_ROWS; ++i)
-                m.cache[i] = NAN;
+            m.cacheValid = 0;
         }
     }
 
@@ -343,7 +487,17 @@ namespace
         if (node.value == nullptr)
             return;
         m.editing = true;
-        if (node.kind == JWPLC_UI_MENU_VALUE_INT32)
+        m.editCursor = 0;
+        if (node.type == JWPLC_UI_MENU_EDIT_IP)
+            memcpy(m.editBytes, node.value, 4);
+        else if (node.type == JWPLC_UI_MENU_EDIT_PIN)
+            memset(m.editBytes, '0', sizeof(m.editBytes)); // nunca muestra el PIN guardado
+        else if (node.type == JWPLC_UI_MENU_EDIT_ENUM)
+        {
+            const int32_t idx = *static_cast<const int32_t *>(node.value);
+            m.editInt = (idx >= 0 && idx < (int32_t)node.optionCount) ? idx : 0;
+        }
+        else if (node.kind == JWPLC_UI_MENU_VALUE_INT32)
             m.editInt = *static_cast<const int32_t *>(node.value);
         else if (node.kind == JWPLC_UI_MENU_VALUE_BOOL)
             m.editInt = *static_cast<const bool *>(node.value) ? 1 : 0;
@@ -355,7 +509,16 @@ namespace
     void commitEdit(MenuRuntime &m, uint8_t nodeIndex, uint8_t pos)
     {
         const JWPLC_UIMenuNode &node = m.def.nodes[nodeIndex];
-        if (node.kind == JWPLC_UI_MENU_VALUE_INT32)
+        if (node.type == JWPLC_UI_MENU_EDIT_IP)
+            memcpy(node.value, m.editBytes, 4);
+        else if (node.type == JWPLC_UI_MENU_EDIT_PIN)
+        {
+            const uint8_t digits = pinDigits(node);
+            char *pin = static_cast<char *>(node.value);
+            memcpy(pin, m.editBytes, digits);
+            pin[digits] = '\0';
+        }
+        else if (node.kind == JWPLC_UI_MENU_VALUE_INT32)
             *static_cast<int32_t *>(node.value) = m.editInt;
         else if (node.kind == JWPLC_UI_MENU_VALUE_BOOL)
             *static_cast<bool *>(node.value) = (m.editInt != 0);
@@ -448,7 +611,7 @@ namespace
         {
             JWPLC_Display.goIdle();
         }
-        else if (node.type == JWPLC_UI_MENU_GO_VIEW ||
+        else if (node.type == JWPLC_UI_MENU_GO_VIEW || node.type == JWPLC_UI_MENU_ACTION ||
                  (node.type == JWPLC_UI_MENU_VIEW && (node.targetView < 8U || node.confirmPopupId != 0xFFU)))
         {
             m.changedNode = (uint8_t)(nodeIdx + 1);
@@ -511,6 +674,53 @@ namespace
             left++;
         while (JWPLC_Buttons.pressed(BTN_RIGHT))
             right++;
+
+        if (node.type == JWPLC_UI_MENU_EDIT_ENUM)
+        {
+            const uint32_t last = (node.optionCount > 0) ? (uint32_t)(node.optionCount - 1) : 0;
+            uint32_t idx = (uint32_t)m.editInt;
+            bool changed = JWPLC_Buttons.applyAxis(&idx, 0, last, BTN_DOWN, BTN_UP, true, false);
+            for (uint8_t i = 0; i < left; ++i)
+            {
+                idx = (idx > 0) ? idx - 1 : last;
+                changed = true;
+            }
+            for (uint8_t i = 0; i < right; ++i)
+            {
+                idx = (idx < last) ? idx + 1 : 0;
+                changed = true;
+            }
+            if (changed)
+            {
+                m.editInt = (int32_t)idx;
+                markRow(m, pos);
+            }
+            return changed || left > 0 || right > 0;
+        }
+
+        if (node.type == JWPLC_UI_MENU_EDIT_IP || node.type == JWPLC_UI_MENU_EDIT_PIN)
+        {
+            const bool ip = (node.type == JWPLC_UI_MENU_EDIT_IP);
+            const uint8_t lastPos = ip ? 3 : (uint8_t)(pinDigits(node) - 1);
+            uint8_t cursor = m.editCursor;
+            for (uint8_t i = 0; i < left; ++i)
+                if (cursor > 0)
+                    cursor--;
+            for (uint8_t i = 0; i < right; ++i)
+                if (cursor < lastPos)
+                    cursor++;
+
+            uint32_t v = ip ? m.editBytes[cursor] : (uint32_t)(m.editBytes[cursor] - '0');
+            const bool ud = JWPLC_Buttons.applyAxis(&v, 0, ip ? 255 : 9, BTN_DOWN, BTN_UP, true, false);
+            if (ud)
+                m.editBytes[cursor] = ip ? (uint8_t)v : (uint8_t)('0' + v);
+
+            const bool changed = ud || cursor != m.editCursor;
+            m.editCursor = cursor;
+            if (changed)
+                markRow(m, pos);
+            return changed || left > 0 || right > 0;
+        }
 
         if (node.kind == JWPLC_UI_MENU_VALUE_BOOL)
         {
@@ -603,6 +813,16 @@ namespace
         const JWPLC_UIMenuNode &node = m.def.nodes[nodeIndex];
         const uint8_t menuIdx = (uint8_t)(&m - g_menus);
 
+        // A21: nodo protegido con el MENU bloqueado: no actúa, pide el PIN.
+        if (node.locked && g_menuLocked && (ok || node.type == JWPLC_UI_MENU_SUBMENU))
+        {
+            g_unlockMenu = m.def.id;
+            g_unlockNode = (uint8_t)nodeIndex;
+            g_unlockPending = true;
+            JWPLC_Buttons.clearPendingInput();
+            return true;
+        }
+
         if (node.type == JWPLC_UI_MENU_SUBMENU)
         {
             if (node.confirmPopupId != 0xFFU)
@@ -633,8 +853,7 @@ namespace
             JWPLC_Buttons.clearPendingInput();
             return true;
         }
-        else if (ok &&
-                 (node.type == JWPLC_UI_MENU_EDIT_NUM || node.type == JWPLC_UI_MENU_EDIT_BOOL))
+        else if (ok && isEditNode(node))
         {
             startEdit(m, node, pos);
             JWPLC_Buttons.clearPendingInput();
@@ -642,6 +861,7 @@ namespace
         }
         else if (ok && (node.type == JWPLC_UI_MENU_GO_IDLE ||
                         node.type == JWPLC_UI_MENU_GO_VIEW ||
+                        node.type == JWPLC_UI_MENU_ACTION ||
                         (node.type == JWPLC_UI_MENU_VIEW && (node.targetView < 8U || node.confirmPopupId != 0xFFU))))
         {
             if (node.confirmPopupId != 0xFFU)
@@ -678,15 +898,13 @@ namespace
             if (nodeIndex < 0)
                 break;
             const JWPLC_UIMenuNode &node = m.def.nodes[nodeIndex];
-            if (node.type == JWPLC_UI_MENU_SUBMENU ||
-                node.type == JWPLC_UI_MENU_GO_IDLE ||
-                node.type == JWPLC_UI_MENU_GO_VIEW)
+            if (isActionNode(node))
                 continue;
             if (m.editing && pos == m.selected[lv])
                 continue;
 
-            const float v = readValue(node);
-            if (!(v == m.cache[r]))
+            const bool valid = (m.cacheValid & (uint16_t)(1u << r)) != 0;
+            if (!valid || valueKey(node) != m.cacheKey[r])
                 m.dirtyRows |= (uint16_t)(1u << r);
         }
     }
@@ -790,7 +1008,7 @@ namespace
         if (nodeIndex < 0)
         {
             tft.fillRect(x, y, w, h, c.background);
-            m.cache[row] = NAN;
+            m.cacheValid &= (uint16_t)~(1u << row);
             return;
         }
 
@@ -870,7 +1088,8 @@ namespace
 
         char value[32];
         formatNode(m, node, editingRow, value, sizeof(value));
-        if (editingRow && node.kind != JWPLC_UI_MENU_VALUE_BOOL)
+        if (editingRow && node.kind != JWPLC_UI_MENU_VALUE_BOOL &&
+            node.type != JWPLC_UI_MENU_EDIT_IP && node.type != JWPLC_UI_MENU_EDIT_PIN)
         {
             char framed[34];
             snprintf(framed, sizeof(framed), "<%s>", value);
@@ -916,11 +1135,8 @@ namespace
                 drawText(tft, m, x + w - padX - valueW, y + padY, value, vfg, bg);
         }
 
-        m.cache[row] = (node.type == JWPLC_UI_MENU_SUBMENU ||
-                        node.type == JWPLC_UI_MENU_GO_IDLE ||
-                        node.type == JWPLC_UI_MENU_GO_VIEW)
-                           ? 0.0f
-                           : readValue(node);
+        m.cacheKey[row] = valueKey(node);
+        m.cacheValid |= (uint16_t)(1u << row);
     }
 
     void drawFull(JWPLC_TFTClass &tft, MenuRuntime &m)
@@ -1003,10 +1219,9 @@ namespace
             if (depth > JWPLC_UI_MENU_MAX_DEPTH)
                 return false;
 
-            if (node.type != JWPLC_UI_MENU_SUBMENU &&
-                node.type != JWPLC_UI_MENU_GO_IDLE &&
-                node.type != JWPLC_UI_MENU_GO_VIEW &&
-                node.value == nullptr)
+            if (!isActionNode(node) && node.value == nullptr)
+                return false;
+            if (node.type == JWPLC_UI_MENU_EDIT_ENUM && (node.options == nullptr || node.optionCount == 0))
                 return false;
             if (node.type == JWPLC_UI_MENU_GO_VIEW && node.targetView >= 8U)
                 return false;
@@ -1070,6 +1285,9 @@ static JWPLC_UIMenuNode makeNode(JWPLC_UIMenuNodeType type, JWPLC_UIMenuValueKin
     node.directToggle = false;
     node.targetView = 0xFFU;
     node.confirmPopupId = 0xFFU;
+    node.options = nullptr;
+    node.optionCount = 0;
+    node.locked = false;
     return node;
 }
 
@@ -1140,6 +1358,38 @@ JWPLC_UIMenuNode JWPLC_UIMenuEditBool(uint8_t parent, const char *label, bool *v
     node.falseText = falseText;
     node.trueText = trueText;
     return node;
+}
+
+JWPLC_UIMenuNode JWPLC_UIMenuViewText(uint8_t parent, const char *label, const char *text)
+{
+    return makeNode(JWPLC_UI_MENU_VIEW_TEXT, JWPLC_UI_MENU_VALUE_TEXT, parent, label, const_cast<char *>(text));
+}
+
+JWPLC_UIMenuNode JWPLC_UIMenuEditEnum(uint8_t parent, const char *label, int32_t *index, const char *const *options, uint8_t count)
+{
+    JWPLC_UIMenuNode node = makeNode(JWPLC_UI_MENU_EDIT_ENUM, JWPLC_UI_MENU_VALUE_INT32, parent, label, index);
+    node.options = options;
+    node.optionCount = count;
+    node.min = 0.0f;
+    node.max = (count > 0) ? (float)(count - 1) : 0.0f;
+    return node;
+}
+
+JWPLC_UIMenuNode JWPLC_UIMenuEditIp(uint8_t parent, const char *label, uint8_t *ip)
+{
+    return makeNode(JWPLC_UI_MENU_EDIT_IP, JWPLC_UI_MENU_VALUE_IP4, parent, label, ip);
+}
+
+JWPLC_UIMenuNode JWPLC_UIMenuEditPin(uint8_t parent, const char *label, char *pin, uint8_t digits)
+{
+    JWPLC_UIMenuNode node = makeNode(JWPLC_UI_MENU_EDIT_PIN, JWPLC_UI_MENU_VALUE_TEXT, parent, label, pin);
+    node.max = (float)((digits < 4) ? 4 : (digits > 6 ? 6 : digits));
+    return node;
+}
+
+JWPLC_UIMenuNode JWPLC_UIMenuAction(uint8_t parent, const char *label)
+{
+    return makeNode(JWPLC_UI_MENU_ACTION, JWPLC_UI_MENU_VALUE_NONE, parent, label, nullptr);
 }
 
 JWPLC_UIMenu JWPLC_UIMenuField(
@@ -1256,6 +1506,55 @@ namespace JWPLCUI
         }
         return false;
     }
+
+    void setMenuLocked(bool locked)
+    {
+        g_menuLocked = locked;
+        if (!locked)
+            g_unlockPending = false;
+    }
+
+    bool menuLocked()
+    {
+        return g_menuLocked;
+    }
+
+    bool menuUnlockRequested(uint8_t *menuId, uint8_t *nodeIndex)
+    {
+        if (!g_unlockPending)
+            return false;
+        g_unlockPending = false;
+        if (menuId != nullptr)
+            *menuId = g_unlockMenu;
+        if (nodeIndex != nullptr)
+            *nodeIndex = g_unlockNode;
+        return true;
+    }
+}
+
+void JWPLC_DisplayClass::setMenuLocked(bool locked)
+{
+    JWPLCUI::setMenuLocked(locked);
+}
+
+bool JWPLC_DisplayClass::menuLocked() const
+{
+    return JWPLCUI::menuLocked();
+}
+
+bool JWPLC_DisplayClass::menuUnlockRequested()
+{
+    return JWPLCUI::menuUnlockRequested(nullptr, nullptr);
+}
+
+uint8_t JWPLC_DisplayClass::menuUnlockMenu() const
+{
+    return g_unlockMenu;
+}
+
+uint8_t JWPLC_DisplayClass::menuUnlockNode() const
+{
+    return g_unlockNode;
 }
 
 bool JWPLC_DisplayClass::setMenus(const JWPLC_UIMenu *menus, size_t count)

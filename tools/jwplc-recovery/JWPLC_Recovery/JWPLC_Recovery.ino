@@ -6,11 +6,14 @@
   run=recovery. La lógica del protocolo está en rec_protocol.cpp (probada en la PC); aquí va lo de la placa.
 
   Se compila con la tabla jwplc_app_recovery_4mb y se graba en 0x2F0000. Nunca se actualiza a sí misma por red.
+  Si el programa pidió «Programas» (configuración de la placa, JWPLC_SysConfig.rebootToPrograms()), arranca con el
+  historial abierto y ESC vuelve al programa.
   Compilar con -DJWREC_DEV_AUTO_OK acepta las restauraciones sin la botonera: solo para el banco, nunca para publicar.
 */
 #include <Arduino.h>
 #include <Preferences.h>
 #include <JWPLC_Ethernet.h>
+#include <JWPLC_SysConfig.h>
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
@@ -110,6 +113,10 @@ struct Menu
     uint16_t askId = 0;
 };
 Menu menu;
+// A21 C3: el programa pidió «Programas». Se abre el historial cuando la microSD está lista; desde ahí ESC arranca el
+// programa (no vuelve a la pantalla principal de la recuperación).
+bool programsPending = false;
+bool fromPrograms = false;
 
 // La TFT del JWPLC Basic mide 320x170 (rotación 1). setup() lee el alto real y de ahí salen el pie y las filas.
 constexpr int16_t HEADER_H = 20;
@@ -479,6 +486,18 @@ void openView(uint8_t view)
     menu.rev++;
 }
 
+// ESC: arranca el programa de app0 (si hay uno).
+void leaveToProgram()
+{
+    if (platform.app0State() != APP0_EMPTY && !ui.leaving && platform.bootApp0())
+    {
+        Serial.println("[REC] ESC en la placa: arranca el programa");
+        ui.leaving = true;
+        ui.revision++;
+        platform.restartIn(RESTART_DELAY_MS);
+    }
+}
+
 void serviceMenu(bool ok, bool esc, bool up, bool down)
 {
     static uint32_t seenRevision = 0;
@@ -493,6 +512,17 @@ void serviceMenu(bool ok, bool esc, bool up, bool down)
         buildMenu(); // el historial cambió por la red (p. ej. HIST_BORRAR)
     seenRevision = ui.revision;
 
+    if (programsPending && menu.view == VIEW_MAIN && platform.history.ready())
+    {
+        programsPending = false;
+        fromPrograms = true;
+        menu.sel = 0;
+        menu.top = 0;
+        Serial.println("[REC] Programas: historial abierto");
+        openView(VIEW_LIST);
+        return;
+    }
+
     switch (menu.view)
     {
     case VIEW_MAIN:
@@ -502,16 +532,13 @@ void serviceMenu(bool ok, bool esc, bool up, bool down)
             menu.top = 0;
             openView(VIEW_LIST);
         }
-        else if (esc && platform.app0State() != APP0_EMPTY && !ui.leaving && platform.bootApp0())
-        {
-            Serial.println("[REC] ESC en la placa: arranca el programa");
-            ui.leaving = true;
-            ui.revision++;
-            platform.restartIn(RESTART_DELAY_MS);
-        }
+        else if (esc)
+            leaveToProgram();
         break;
     case VIEW_LIST:
-        if (esc)
+        if (esc && fromPrograms)
+            leaveToProgram();
+        else if (esc)
             openView(VIEW_MAIN);
         else if (up && menu.sel > 0)
         {
@@ -669,7 +696,9 @@ void drawList(bool force)
         line(LIST_Y + 10, COLOR_GREY, 2, "No hay versiones");
     for (uint8_t i = 0; i < menu.rows; i++)
         drawRow(LIST_Y + i * ROW_H, menu.row[i], i == menu.selRow);
-    line(footY, JWPLC_TFT_WHITE, 1, "Arriba/Abajo elegir  OK restaurar  ESC volver");
+    line(footY, JWPLC_TFT_WHITE, 1,
+         fromPrograms ? "Arriba/Abajo elegir  OK restaurar  ESC al programa"
+                      : "Arriba/Abajo elegir  OK restaurar  ESC volver");
 }
 
 void drawAsk(bool force)
@@ -839,6 +868,9 @@ void setup()
 #endif
     platform.begin();
     platform.history.begin();
+    programsPending = JWPLC_SysConfig.takeProgramsRequest();
+    if (programsPending)
+        Serial.println("[REC] pedido del programa: abrir Programas");
     loadNetConfig();
     startNet();
 

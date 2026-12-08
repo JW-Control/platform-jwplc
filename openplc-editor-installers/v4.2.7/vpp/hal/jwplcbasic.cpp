@@ -131,6 +131,59 @@ static inline void jwplcNetSaveTick()
 }
 #endif
 
+// A21 C1: configuración de sistema editada en la placa (NVS "jwcfg", librería JWPLC_SysConfig).
+// El firmware de OpenPLC llama a estos ganchos (símbolos débiles en Baremetal) justo antes de levantar el W5500 y el
+// Modbus RTU, con los valores que compiló el proyecto. Si en la placa se eligió su propia configuración, la reemplaza;
+// con «Usar la del proyecto» no se toca nada. La MAC del W5500 es la de Ethernet que Espressif grabó en cada ESP32
+// (esp_read_mac(ESP_MAC_ETH)), salvo que el proyecto fije una: antes todas las placas salían con DE:AD:BE:EF:00:01.
+// Sin __has_include, igual que JWPLC_ModbusRTU: así arduino-cli descubre la librería.
+#include <JWPLC_SysConfig.h>
+
+#ifndef JWPLC_ETH_MAC_FROM_EFUSE
+#define JWPLC_ETH_MAC_FROM_EFUSE 1
+#endif
+
+extern "C" void hardwareNetConfig(bool macFromProject, uint8_t mac[6], bool *dhcp, uint8_t ip[4], uint8_t dns[4],
+                                  uint8_t gateway[4], uint8_t subnet[4])
+{
+#if JWPLC_ETH_MAC_FROM_EFUSE
+    if (!macFromProject)
+    {
+        JWPLC_SysConfig.ethernetMac(mac);
+    }
+#else
+    (void)macFromProject;
+    (void)mac;
+#endif
+    JWPLC_SysConfig.begin();
+    if (!JWPLC_SysConfig.netFromBoard())
+    {
+        return;
+    }
+    const jwcfg::NetConfig &net = JWPLC_SysConfig.net();
+    *dhcp = net.dhcp;
+    if (!net.dhcp)
+    {
+        memcpy(ip, net.ip, 4);
+        memcpy(subnet, net.mask, 4);
+        memcpy(gateway, net.gw, 4);
+        memcpy(dns, net.dns, 4);
+    }
+}
+
+extern "C" void hardwareSerialConfig(uint32_t *baud, uint32_t *config, uint8_t *slaveId)
+{
+    JWPLC_SysConfig.begin();
+    if (!JWPLC_SysConfig.rtuFromBoard())
+    {
+        return;
+    }
+    const jwcfg::RtuConfig &rtu = JWPLC_SysConfig.rtu();
+    *baud = rtu.baud;
+    *config = JWPLC_SysConfigClass::serialConfig(rtu.format);
+    *slaveId = rtu.slaveId;
+}
+
 // A21 F3: el editor pide subir por red con el FC 0x4C de upstream (clave mágica, Baremetal/modbus_debug.cpp). El JWPLC
 // no tiene un bootloader de firmware residente: lo que hace las veces es JWPLC_Recovery en la partición factory. Aquí
 // solo se arma; hardwareService() reinicia en la recuperación cuando la respuesta ya salió por TCP.
