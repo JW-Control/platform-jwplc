@@ -138,23 +138,35 @@ public:
 
     // Inicializa el ST7789 usando el perfil fisico del board JWPLC actual.
     // Es idempotente.
+
+    /// Uso interno: el core ya arranca la pantalla (320 x 170).
     bool begin(uint32_t timeoutMs = 100);
+    /// true cuando la pantalla está lista para dibujar.
     bool isReady() const;
 
+    /// Modelo de panel detectado.
     JWPLC_TFTPanel panel() const;
+    /// Datos del panel (tamaño, rotación…).
     JWPLC_TFTPanelInfo panelInfo() const;
 
+    /// Ancho de la pantalla en píxeles (320).
     int16_t width() const;
+    /// Alto de la pantalla en píxeles (170).
     int16_t height() const;
+    /// Rotación de la pantalla.
     uint8_t rotation() const;
 
-    // Agrupa varias primitivas bajo un unico lock/transaccion SPI.
-    // JWPLC_Display usara esta ruta para los dirty passes.
+    /// Agrupa varias primitivas bajo un unico lock/transaccion SPI.
+    /// JWPLC_Display usara esta ruta para los dirty passes.
     bool beginBatch(uint32_t timeoutMs = 50);
+    /// Termina el grupo de dibujo empezado con beginBatch().
     void endBatch();
+    /// true dentro de beginBatch()…endBatch().
     bool batchActive() const;
 
+    /// Pinta toda la pantalla de un color (JWPLC_TFT_BLACK…).
     bool fillScreen(uint16_t color, uint32_t timeoutMs = 50);
+    /// Rectángulo relleno en x, y de w x h píxeles.
     bool fillRect(
         int16_t x,
         int16_t y,
@@ -162,6 +174,7 @@ public:
         int16_t h,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Borde de rectángulo en x, y de w x h píxeles.
     bool drawRect(
         int16_t x,
         int16_t y,
@@ -169,6 +182,7 @@ public:
         int16_t h,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Rectángulo relleno con esquinas redondeadas (radius).
     bool fillRoundRect(
         int16_t x,
         int16_t y,
@@ -177,6 +191,7 @@ public:
         int16_t radius,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Borde de rectángulo con esquinas redondeadas (radius).
     bool drawRoundRect(
         int16_t x,
         int16_t y,
@@ -185,12 +200,14 @@ public:
         int16_t radius,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Círculo relleno con centro en x, y.
     bool fillCircle(
         int16_t x,
         int16_t y,
         int16_t radius,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Borde de círculo con centro en x, y.
     bool drawCircle(
         int16_t x,
         int16_t y,
@@ -199,6 +216,8 @@ public:
         uint32_t timeoutMs = 50);
     // Elipse centrada en (x, y) con semiejes rx/ry. Alpha15: usada por el
     // codegen del HMI Designer para figuras estáticas.
+
+    /// Elipse rellena con centro en x, y y semiejes rx, ry.
     bool fillEllipse(
         int16_t x,
         int16_t y,
@@ -206,6 +225,7 @@ public:
         int16_t ry,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Borde de elipse con centro en x, y y semiejes rx, ry.
     bool drawEllipse(
         int16_t x,
         int16_t y,
@@ -213,6 +233,7 @@ public:
         int16_t ry,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Triángulo relleno con vértices (x0, y0), (x1, y1), (x2, y2).
     bool fillTriangle(
         int16_t x0,
         int16_t y0,
@@ -222,6 +243,7 @@ public:
         int16_t y2,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Borde de triángulo con vértices (x0, y0), (x1, y1), (x2, y2).
     bool drawTriangle(
         int16_t x0,
         int16_t y0,
@@ -231,18 +253,21 @@ public:
         int16_t y2,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Línea horizontal desde x, y de w píxeles.
     bool drawFastHLine(
         int16_t x,
         int16_t y,
         int16_t w,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Línea vertical desde x, y de h píxeles.
     bool drawFastVLine(
         int16_t x,
         int16_t y,
         int16_t h,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Línea de (x0, y0) a (x1, y1).
     bool drawLine(
         int16_t x0,
         int16_t y0,
@@ -250,16 +275,17 @@ public:
         int16_t y1,
         uint16_t color,
         uint32_t timeoutMs = 50);
+    /// Un píxel en x, y.
     bool drawPixel(
         int16_t x,
         int16_t y,
         uint16_t color,
         uint32_t timeoutMs = 50);
 
-    // Envía un bloque w x h de píxeles RGB565 (valores nativos, como los de
-    // drawPixel) en una sola ventana SPI. Es la forma rápida de pintar una
-    // imagen o un framebuffer parcial: una transferencia en vez de un
-    // drawPixel por píxel.
+    /// Envía un bloque w x h de píxeles RGB565 (valores nativos, como los de
+    /// drawPixel) en una sola ventana SPI. Es la forma rápida de pintar una
+    /// imagen o un framebuffer parcial: una transferencia en vez de un
+    /// drawPixel por píxel.
     bool pushImage(
         int16_t x,
         int16_t y,
@@ -269,16 +295,21 @@ public:
         uint32_t timeoutMs = 50);
 
     // --- 0.4.0: recorte -------------------------------------------------
-    // Limita el dibujo al rectángulo dado (coordenadas de pantalla). Sólo se
-    // acepta dentro de beginBatch() de la misma tarea, y endBatch() lo quita
-    // siempre: así JWPLC_Display u otra tarea nunca heredan un recorte ajeno.
+
+    /// Limita el dibujo al rectángulo dado (coordenadas de pantalla). Sólo se
+    /// acepta dentro de beginBatch() de la misma tarea, y endBatch() lo quita
+    /// siempre: así JWPLC_Display u otra tarea nunca heredan un recorte ajeno.
     bool setClipRect(int16_t x, int16_t y, int16_t w, int16_t h);
+    /// Quita el recorte de setClipRect().
     void resetClip();
+    /// true si hay un recorte activo.
     bool clipActive() const;
 
     // --- 0.4.0: líneas gruesas -----------------------------------------
     // Línea con grosor y bordes suavizados. `background` es el color sobre
     // el que se suaviza (la TFT no se lee de vuelta).
+
+    /// Línea gruesa (width) con bordes suavizados sobre el color background.
     bool drawWideLine(
         int16_t x0,
         int16_t y0,
@@ -289,8 +320,8 @@ public:
         uint16_t background = JWPLC_TFT_BLACK,
         uint32_t timeoutMs = 50);
 
-    // Polilínea de `points` vértices en `xy` = {x0, y0, x1, y1, ...}. Con
-    // width <= 1 usa líneas finas; si no, drawWideLine. Un solo lock SPI.
+    /// Polilínea de `points` vértices en `xy` = {x0, y0, x1, y1, ...}. Con
+    /// width <= 1 usa líneas finas; si no, drawWideLine. Un solo lock SPI.
     bool drawPolyline(
         const int16_t *xy,
         size_t points,
@@ -299,46 +330,64 @@ public:
         uint16_t background = JWPLC_TFT_BLACK,
         uint32_t timeoutMs = 50);
 
+    /// Posición del texto para print().
     void setCursor(int16_t x, int16_t y);
+    /// Posición x del cursor de texto.
     int16_t cursorX() const;
+    /// Posición y del cursor de texto.
     int16_t cursorY() const;
 
+    /// Tamaño del texto (1 = normal, 2 = doble…).
     void setTextSize(uint8_t size);
+    /// Tamaño del texto.
     uint8_t textSize() const;
 
+    /// Color del texto; con dos colores, también el fondo (para borrar lo anterior).
     void setTextColor(uint16_t foreground);
+    /// Color del texto; con dos colores, también el fondo (para borrar lo anterior).
     void setTextColor(uint16_t foreground, uint16_t background);
+    /// Color del texto.
     uint16_t textColor() const;
+    /// Color de fondo del texto.
     uint16_t textBackground() const;
 
+    /// true: el texto que no cabe pasa a la línea siguiente.
     void setTextWrap(bool wrapX, bool wrapY = false);
 
-    // Fuente activa para print() y drawString(). Con FreeFonts el origen de
-    // print()/setCursor() es la línea base; drawString() con datum TOP_* no.
-    // Restaurar JWPLC_FONT_GLCD al terminar (JWPLC_Display dibuja en GLCD).
+    /// Fuente activa para print() y drawString(). Con FreeFonts el origen de
+    /// print()/setCursor() es la línea base; drawString() con datum TOP_* no.
+    /// Restaurar JWPLC_FONT_GLCD al terminar (JWPLC_Display dibuja en GLCD).
     void setFont(const JWPLC_TFTFont &font);
+    /// Fuente activa.
     const JWPLC_TFTFont &font() const;
 
+    /// Punto de anclaje de drawString(): DATUM_TOP_LEFT, DATUM_MIDDLE_CENTER…
     void setTextDatum(JWPLC_TFTDatum datum);
+    /// Punto de anclaje de drawString().
     JWPLC_TFTDatum textDatum() const;
 
-    // Ancho mínimo que drawString() rellena con el color de fondo.
+    /// Ancho mínimo que drawString() rellena con el color de fondo.
     void setTextPadding(uint16_t width);
+    /// Ancho mínimo que drawString() rellena con el fondo.
     uint16_t textPadding() const;
 
-    // Dibuja texto anclado en (x, y) según el datum. Devuelve el ancho
-    // dibujado o -1 si no se pudo adquirir el bus.
+    /// Dibuja texto anclado en (x, y) según el datum. Devuelve el ancho
+    /// dibujado o -1 si no se pudo adquirir el bus.
     int16_t drawString(
         const char *text,
         int16_t x,
         int16_t y,
         uint32_t timeoutMs = 50);
 
+    /// Ancho en píxeles que ocupará text con la fuente activa.
     int16_t textWidth(const char *text) const;
+    /// Alto en píxeles de la fuente activa.
     int16_t fontHeight() const;
 
     // Helper compatible con la necesidad actual de JWPLC_Display.
     // En H3E.3 se validara su paridad pixel a pixel con el layout existente.
+
+    /// Uso interno: rectángulo que ocupa un texto.
     void getTextBounds(
         const char *text,
         int16_t x,
@@ -348,7 +397,9 @@ public:
         uint16_t *w,
         uint16_t *h) const;
 
+    /// Uso interno de print()/println().
     size_t write(uint8_t value) override;
+    /// Uso interno de print()/println().
     size_t write(const uint8_t *buffer, size_t size) override;
     using Print::write;
 

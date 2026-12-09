@@ -12,7 +12,8 @@ Uso:
     python3 probar_clangd.py BUILD/sketch/SKETCH.ino.cpp TEXTO.cpp \\
       '[["sig",12,15],["comp",14,16],["hover",12,4]]'
 
-Cada consulta es [tipo, línea, columna] (desde 0) sobre TEXTO.cpp. Con FILTRO=Q0 la
+Cada consulta es [tipo, línea, columna] (desde 0) sobre TEXTO.cpp; ["espera", S, 0] espera S
+segundos (la lista trae la documentación cuando clangd terminó de indexar el preámbulo). Con FILTRO=Q0 la
 lista de autocompletado muestra solo las sugerencias que empiezan así y su posición;
 con CRUDO=1 imprime además cada sugerencia tal como la manda clangd.
 """
@@ -80,11 +81,13 @@ for tipo, l, c in consultas:
         items = r["items"] if isinstance(r, dict) else (r or [])
         filtro = os.environ.get("FILTRO")
         print(f"== autocompletado {l}:{c} ({len(items)} sugerencias)")
-        for k, it in enumerate(items[:25]):
+        for k, it in enumerate(items if os.environ.get("FILTRO") else items[:25]):
             nombre = it["label"].strip()
             if filtro and not nombre.startswith(filtro):
                 continue
             print(json.dumps(it)[:300]) if os.environ.get("CRUDO") else None; print(f"    {k:2d} {nombre[:30]:30s} {(it.get('detail') or '')[:22]:22s} {texto_doc(it.get('documentation'))[:70]}")
+    elif tipo == "espera":
+        time.sleep(l)  # da tiempo a clangd para indexar el preámbulo (docs en la lista)
     elif tipo == "hover":
         r = esperar(enviar("textDocument/hover", pos)) or {}
         print(f"== hover {l}:{c}\n    ", texto_doc(r.get("contents", {}))[:400])

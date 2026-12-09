@@ -296,43 +296,67 @@ public:
     JW_SD(uint8_t csPin);
     JW_SD(uint8_t csPin, SPIClass *spi, uint32_t frequency);
 
+    /// Uso interno: pin CS, bus SPI y frecuencia de la tarjeta (el JWPLC Basic ya trae los correctos).
     void configure(uint8_t csPin);
+    /// Uso interno: pin CS, bus SPI y frecuencia de la tarjeta (el JWPLC Basic ya trae los correctos).
     void configure(uint8_t csPin, SPIClass *spi, uint32_t frequency);
 
+    /// Uso interno: pin que detecta si hay tarjeta.
     void setDetectPin(int8_t detectPin, bool activeLow = true, bool usePullup = false);
+    /// Uso interno: el core comparte el bus SPI con la pantalla, Ethernet y FRAM.
     void setBusLockCallbacks(
         LockCallback lockCallback,
         UnlockCallback unlockCallback,
         void *userData = nullptr,
         uint32_t timeoutMs = 100);
 
+    /// Tiempo máximo de espera del bus SPI por operación (ms).
     void setOperationTimeout(uint32_t timeoutMs);
+    /// Tiempo máximo de espera del bus SPI por operación (ms).
     uint32_t operationTimeout() const;
 
+    /// Monta la microSD. En el JWPLC Basic, JWPLC_SD la monta el core solo al insertarla.
     bool begin();
+    /// Monta la microSD. En el JWPLC Basic, JWPLC_SD la monta el core solo al insertarla.
     bool begin(uint8_t csPin);
+    /// Monta la microSD. En el JWPLC Basic, JWPLC_SD la monta el core solo al insertarla.
     bool begin(uint8_t csPin, SPIClass *spi, uint32_t frequency);
 
+    /// true si la microSD está montada y lista.
     bool isReady() const;
+    /// true si hay una microSD insertada.
     bool isCardPresent() const;
 
+    /// Último error.
     JW_SDError lastError() const;
+    /// Último error en texto.
     const char *lastErrorString() const;
 
+    /// Tipo de tarjeta (SD, SDHC…).
     uint8_t cardType();
+    /// Capacidad de la tarjeta en bytes.
     uint64_t cardSize();
 
+    /// true si existe el archivo o la carpeta path (p. ej. "/datos.csv").
     bool exists(const char *path);
+    /// Crea la carpeta path.
     bool mkdir(const char *path);
+    /// Borra la carpeta path (vacía).
     bool rmdir(const char *path);
+    /// Borra el archivo path.
     bool remove(const char *path);
+    /// Renombra o mueve un archivo.
     bool rename(const char *pathFrom, const char *pathTo);
 
 #if defined(ESP32)
+    /// Abre un archivo: FILE_READ, FILE_WRITE o FILE_APPEND. Cerrarlo con .close() al terminar.
     JWPLCFile open(const char *path, const char *mode = FILE_READ);
+    /// Avanzado: abre un File nativo de Arduino (sin el bloqueo del bus SPI).
     File openNative(const char *path, const char *mode = FILE_READ);
 #else
+    /// Abre un archivo: FILE_READ, FILE_WRITE o FILE_APPEND. Cerrarlo con .close() al terminar.
     JWPLCFile open(const char *path, uint8_t mode = FILE_READ);
+    /// Avanzado: abre un File nativo de Arduino (sin el bloqueo del bus SPI).
     File openNative(const char *path, uint8_t mode = FILE_READ);
 #endif
 
@@ -345,16 +369,23 @@ public:
     // mediante round-robin.
     static constexpr uint8_t MAX_DATALOGS = 4;
 
+    /// Uso interno: el core atiende los registros de datos (JWPLCDataLog).
     void serviceDataLogs();
 
+    /// Cantidad de registros de datos (JWPLCDataLog) activos.
     uint8_t activeDataLogs() const;
 
     // Herramientas avanzadas de bloqueo manual.
     // Normalmente no son necesarias si se usa JWPLCFile.
+
+    /// Avanzado: toma el bus SPI a mano (con JWPLCFile no hace falta).
     bool lock(uint32_t timeoutMs);
+    /// Avanzado: suelta el bus SPI tomado con lock().
     void unlock();
 
+    /// Habilita o deshabilita el uso de la microSD.
     void setEnabled(bool enabled);
+    /// true si la microSD está habilitada.
     bool isEnabled() const;
 
 private:

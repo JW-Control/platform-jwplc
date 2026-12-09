@@ -61,11 +61,7 @@ clangd deja de mostrar la ayuda de firma mientras faltan argumentos.
   escribir nada, la lista trae todo lo visible. Hay que escribir `Q` (o `Q0`) para que
   queden los pines. El Sim sí filtra porque usa su propio proveedor.
 - `HIGH/LOW` no se pueden limitar a «solo relé»: son constantes globales de Arduino.
-- Los métodos de las librerías (`JWPLC_Buzzer.beep`, …) muestran su comentario solo si es
-  `///` o `/** */`; hoy casi todos son `//`. Cambiarlos exige ajustar a la vez el catálogo
-  del Sim (`cli/lib/api-catalog.mjs`, que toma `//`).
-- Un filtrado como el del Sim en el IDE solo sería posible con una extensión VS Code
-  (.vsix) en `~/.arduinoIDE/plugins/`, instalada aparte.
+- Ambos puntos se resolvieron el 09/12 (§6): documentación `///` en las librerías y extensión .vsix.
 
 ## 5. Cómo repetir
 
@@ -76,3 +72,38 @@ CLANGD=<clangd-14.0.0> QDRIVER=<xtensa-esp32-elf-g++> python3 tools/alpha21/prob
 ```
 
 clangd 14.0.0: `github.com/clangd/clangd/releases/download/14.0.0/clangd-linux-14.0.0.zip`.
+
+Con `["espera", 15, 0]` antes de `comp` clangd termina de indexar el preámbulo.
+
+## 6. Segunda parte (09/12): documentación de métodos y extensión .vsix
+
+Pedido de Jeykco (09/12): «¿Es posible hacer la extensión .vsix? También documentar los métodos
+de las librerías».
+
+### 6.1 Documentación `///` en las librerías
+
+- 24 clases públicas documentadas en español con `///` (una línea por método, sobrecargas
+  incluidas): Buzzer, Buttons, Cloud, Display, Ethernet, Expansion, FRAM, HTTP, IO/RTC (vistas),
+  Icons, MDNS, ModbusRTU, ModbusTCP (servidor y cliente), MQTT, NTP, Red, RS485, Runtime, RTC, SD,
+  TFT, Web (y `JWPLC_WebVar`), WiFi. Métodos internos: «Uso interno…».
+- Solo cambian comentarios (verificado: el diff sin líneas `//` está vacío). No cambia el ABI de
+  las librerías precompiladas (TFT, Display, MatrixButtons): no hace falta regenerar `.a`.
+- clangd 14 junta un bloque `//` pegado con el `///` de abajo (duplicaba el texto en el hover):
+  donde quedó un `//` viejo encima, se separó con una línea en blanco.
+- [ejecutado] clangd 14.0.0: hover y ayuda de firma de `JWPLC_WiFi.connect`, `JWPLC_Buzzer.beep`
+  en español. GCC: `JWPLC_Web/01.Panel_Basico` y un sketch WiFi+Buzzer compilan.
+- Sim: `cli/lib/api-catalog.mjs` lee `///` (une líneas, quita `///<`, y el texto ya no corta la
+  declaración en `;` o `(`). Métodos con documentación en el catálogo: 149 → 659 de 659.
+  Rama `feature/alpha21` de jwplc-sim.
+
+### 6.2 Extensión `tools/jwplc-arduino-ide-ext/` (JWPLC Autocompletado 0.1.0)
+
+- Proveedor de autocompletado VS Code (Arduino IDE 2 carga extensiones de
+  `~/.arduinoIDE/plugins/`). Disparadores `(`, `,` y espacio, que clangd no usa: no duplica listas.
+- Lógica en `lib/autocompletado.js`, la misma regla que el Sim: `digitalWrite(` → Q0_x y alias,
+  luego HIGH/LOW; `digitalRead(` → I0_x; `pinMode(pin, ` → INPUT u OUTPUT según el pin;
+  `JWPLC_Buttons.pressed(` → BTN_*; `JWPLC_IO.input(` → 0…7. Sugerencias primero (`sortText` «!»).
+- Solo con FQBN `…:jwplcbasic`, leído de `dankeboy36.vscode-arduino-api` (incluida en el IDE ≥ 2.2).
+- `python3 empaquetar.py` arma el .vsix sin npm. Pruebas: `node --test test/extension.test.cjs`
+  (vscode simulado, 6/6).
+- [no verificado] en el Arduino IDE real: falta la prueba de Jeykco en su PC.

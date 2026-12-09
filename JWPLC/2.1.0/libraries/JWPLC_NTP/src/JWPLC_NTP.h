@@ -37,38 +37,62 @@ class JWPLC_NTPClass
 public:
     // Zona horaria en horas respecto de UTC (Perú -5, Chile -3/-4, México -6). Admite medias
     // horas (5.5 para India). Servidor: pool.ntp.org salvo que se indique otro.
+
+    /// Arranca la hora por internet. utcOffsetHours: Perú -5, Chile -3/-4, México -6 (admite 5.5). Servidor pool.ntp.org por defecto.
     void begin(float utcOffsetHours = 0, const char server[] = "pool.ntp.org");
+    /// Deja de consultar la hora.
     void end();
 
-    // Cada cuánto se vuelve a pedir la hora (1 min a 24 h; 1 h por defecto).
+    /// Cada cuánto se vuelve a pedir la hora (1 min a 24 h; 1 h por defecto).
     void setInterval(uint32_t ms);
+    /// Cambia la zona horaria (horas respecto de UTC, p. ej. -5).
     void setTimeZone(float utcOffsetHours);
-    // Pide la hora ahora (sin esperar: la tarea la consulta en el siguiente segundo).
+    /// Pide la hora ahora (sin esperar: la tarea la consulta en el siguiente segundo).
     void update();
 
+    /// true cuando ya hay hora de internet.
     bool isSynced();
+    /// Estado como número (ver statusString()).
     uint8_t status();
+    /// Estado en texto.
     const char *statusString();
 
     // Hora local (0 si todavía no hay hora).
+
+    /// Hora local (0..23; 0 si todavía no hay hora).
     uint8_t hour();
+    /// Minuto (0..59).
     uint8_t minute();
+    /// Segundo (0..59).
     uint8_t second();
+    /// Día del mes (1..31).
     uint8_t day();        // 1..31
+    /// Mes (1..12).
     uint8_t month();      // 1..12
+    /// Año (por ejemplo 2026).
     uint16_t year();
+    /// Día de la semana: 1 = domingo … 7 = sábado (como JW_RTC).
     uint8_t weekday();    // 1 = domingo ... 7 = sábado (como JW_RTC)
 
     // "14:05:09" y "28/11/2026".
+
+    /// Hora en texto: "14:05:09".
     String timeString();
+    /// Fecha en texto: "28/11/2026".
     String dateString();
 
     // Segundos desde 1970: epoch() en UTC, localEpoch() con la zona horaria aplicada.
+
+    /// Segundos desde 1970 en UTC.
     uint32_t epoch();
+    /// Segundos desde 1970 con la zona horaria aplicada.
     uint32_t localEpoch();
 
     // Consultas que respondieron desde begin(), y hace cuántos ms fue la última.
+
+    /// Consultas que respondieron desde begin().
     uint32_t syncCount();
+    /// Milisegundos desde la última respuesta del servidor.
     uint32_t msSinceSync();
 
 private:

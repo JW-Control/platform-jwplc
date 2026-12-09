@@ -50,22 +50,32 @@ const uint8_t RED_WIFI = 2;
 class JWPLC_RedClass
 {
 public:
+    /// Las conexiones nuevas (HTTP, MQTT, Cloud…) salen por el cable de red (por defecto).
     void useEthernet();
+    /// Las conexiones nuevas salen por WiFi (requiere #include <JWPLC_WiFi.h>).
     void useWiFi();
+    /// Elige sola: cable si está conectado; si no, WiFi.
     void useAuto();
+    /// Modo elegido: RED_MODE_ETHERNET, RED_MODE_WIFI o RED_MODE_AUTO.
     uint8_t mode();
 
-    // Red que se usaría para una conexión nueva ahora mismo (RED_NONE si ninguna está lista).
+    /// Red que se usaría para una conexión nueva ahora mismo (RED_NONE si ninguna está lista).
     uint8_t active();
+    /// Nombre de la red activa: "Ethernet", "WiFi" o "Sin red".
     const char *activeName();
+    /// true si hay alguna red lista para conectar.
     bool isReady();
+    /// IP del equipo en la red activa.
     IPAddress localIP();
 
-    // true si el sketch incluye JWPLC_WiFi.h.
+    /// true si el sketch incluye JWPLC_WiFi.h.
     bool wifiAvailable();
+    /// true si el cable de red tiene IP.
     bool ethernetReady();
+    /// true si el WiFi está conectado y tiene IP.
     bool wifiReady();
 
+    /// Imprime el estado de las redes, p. ej. JWPLC_Red.printStatus(Serial).
     void printStatus(Stream &out);
 
 private:

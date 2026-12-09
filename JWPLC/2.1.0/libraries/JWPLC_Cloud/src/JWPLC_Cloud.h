@@ -52,43 +52,66 @@ class JWPLC_CloudClass
 {
 public:
     // Arranca el envío con el token del equipo (texto). Se puede llamar después de declarar todo.
+
+    /// Arranca el envío a JW Cloud con el token del equipo. Se puede llamar después de declarar las variables.
     void begin(const char token[]);
+    /// Arranca el envío a JW Cloud con el token del equipo. Se puede llamar después de declarar las variables.
     void begin(const String &token);
+    /// Detiene el envío a JW Cloud.
     void end();
 
-    // Servidor: por defecto ota.jw-control.com, puerto 443, con TLS.
+    /// Servidor: por defecto ota.jw-control.com, puerto 443, con TLS.
     void setServer(const char host[], uint16_t port = 443, bool tls = true);
-    // Cada cuánto se toma y se manda una muestra (2 s a 10 min; 10 s por defecto).
+    /// Cada cuánto se toma y se manda una muestra (2 s a 10 min; 10 s por defecto).
     void setInterval(uint32_t ms);
-    // Nombre del programa que se ve en JW Cloud (por ejemplo "Bombeo v1.2").
+    /// Nombre del programa que se ve en JW Cloud (por ejemplo "Bombeo v1.2").
     void setProgram(const char name[]);
 
     // Variables. id: letras, números o "_" (máx. 15). Devuelven false si no cabe o el id no sirve.
     // Textos en UTF-8: nombre hasta 40 bytes, unidad hasta 12, texto de alarma hasta 60.
+
+    /// Declara una variable numérica. id: letras, números o "_" (máx. 15); nombre hasta 40 bytes, unidad hasta 12. false si no cabe o el id no sirve.
     bool addNumber(const char id[], const char name[], const char unit[] = "", uint8_t decimals = 1);
+    /// Declara una variable numérica. id: letras, números o "_" (máx. 15); nombre hasta 40 bytes, unidad hasta 12. false si no cabe o el id no sirve.
     bool addNumber(const char id[], const char name[], const char unit[], uint8_t decimals, float min, float max);
+    /// Declara una variable de sí/no (encendido/apagado). false si no cabe o el id no sirve.
     bool addBool(const char id[], const char name[]);
+    /// Declara una alarma con su texto (hasta 60 bytes). Se activa con alarm(id, true).
     bool addAlarm(const char id[], const char text[]);
 
     // Valor actual (no espera a la red).
+
+    /// Valor actual de la variable id (no espera a la red).
     void set(const char id[], float value);
+    /// Valor actual de la variable id (no espera a la red).
     void set(const char id[], double value);
+    /// Valor actual de la variable id (no espera a la red).
     void set(const char id[], int value);
+    /// Valor actual de la variable id (no espera a la red).
     void set(const char id[], unsigned int value);
+    /// Valor actual de la variable id (no espera a la red).
     void set(const char id[], long value);
+    /// Valor actual de la variable id (no espera a la red).
     void set(const char id[], unsigned long value);
+    /// Valor actual de la variable id (no espera a la red).
     void set(const char id[], bool value);
-    // Alarma activa o no. Solo cuenta el cambio: se puede llamar en cada vuelta del loop.
+    /// Alarma activa o no. Solo cuenta el cambio: se puede llamar en cada vuelta del loop.
     void alarm(const char id[], bool active);
 
+    /// Estado de la conexión como número (ver statusString()).
     uint8_t status();
+    /// Estado de la conexión en texto, para Serial o la pantalla.
     const char *statusString();
+    /// true si el último envío llegó a JW Cloud.
     bool isOnline();
     // Muestras guardadas que esperan red, y envíos que llegaron desde begin().
+
+    /// Muestras guardadas que esperan red.
     uint16_t pending();
+    /// Envíos que llegaron desde begin().
     uint32_t sentCount();
-    // Conexiones abiertas desde begin(). La conexión se reusa entre envíos: si crece casi como
-    // sentCount(), el servidor o la red la están cortando.
+    /// Conexiones abiertas desde begin(). La conexión se reusa entre envíos: si crece casi como
+    /// sentCount(), el servidor o la red la están cortando.
     uint32_t connectCount();
 
 private:

@@ -53,50 +53,85 @@ class JWPLC_MQTTClass
 {
 public:
     // Broker. Puerto 1883 sin TLS; 8883 con TLS (tls = true).
+
+    /// Broker MQTT: puerto 1883 sin TLS; 8883 con TLS (tls = true).
     void setServer(const char host[], uint16_t port = 1883, bool tls = false);
+    /// Usuario y clave del broker.
     void setCredentials(const char user[], const char password[]);
-    // Identificador del equipo en el broker (por defecto "jwplc-" + los 6 últimos dígitos de la MAC).
+    /// Identificador del equipo en el broker (por defecto "jwplc-" + los 6 últimos dígitos de la MAC).
     void setClientId(const char id[]);
     // Mensaje que el broker publica si el JWPLC se desconecta sin avisar (último deseo, LWT).
     // Con setWill, al conectar se publica onlineMessage en el mismo tema (retenido).
+
+    /// Mensaje que el broker publica si el JWPLC se desconecta sin avisar (LWT); al conectar publica onlineMessage (retenido).
     void setWill(const char topic[], const char offlineMessage[] = "offline", const char onlineMessage[] = "online");
-    // Segundos entre pings si no hay tráfico (5 a 300; 30 por defecto).
+    /// Segundos entre pings si no hay tráfico (5 a 300; 30 por defecto).
     void setKeepAlive(uint16_t seconds);
     // Solo MQTTS: CA propia en PEM (debe seguir existiendo) o sin verificar (solo pruebas).
+
+    /// Solo MQTTS: CA propia en PEM (debe seguir existiendo).
     void setCACert(const char pem[]);
+    /// Solo MQTTS: sin verificar el certificado (solo pruebas).
     void setInsecure();
 
     // Temas a escuchar (admite comodines + y #). Se puede llamar antes o después de begin().
+
+    /// Tema a escuchar (admite comodines + y #). Se puede llamar antes o después de begin().
     bool subscribe(const char topic[]);
+    /// Tema a escuchar (admite comodines + y #). Se puede llamar antes o después de begin().
     bool subscribe(const String &topic);
 
+    /// Conecta al broker y mantiene la conexión sola (no bloquea).
     void begin();
+    /// Se desconecta del broker.
     void end();
 
     // Publicar: solo deja el mensaje en cola (no espera a la red). retain = el broker lo guarda.
     // Números con decimales: 2 por defecto (publish(tema, valor, decimales)).
+
+    /// Deja el mensaje en cola para el tema (no espera a la red). retain = el broker lo guarda. Números con decimales: 2 por defecto.
     bool publish(const char topic[], const char message[], bool retain = false);
+    /// Deja el mensaje en cola para el tema (no espera a la red). retain = el broker lo guarda. Números con decimales: 2 por defecto.
     bool publish(const char topic[], const String &message, bool retain = false);
+    /// Deja el mensaje en cola para el tema (no espera a la red). retain = el broker lo guarda. Números con decimales: 2 por defecto.
     bool publish(const char topic[], float value, uint8_t decimals = 2, bool retain = false);
+    /// Deja el mensaje en cola para el tema (no espera a la red). retain = el broker lo guarda. Números con decimales: 2 por defecto.
     bool publish(const char topic[], double value, uint8_t decimals = 2, bool retain = false);
+    /// Deja el mensaje en cola para el tema (no espera a la red). retain = el broker lo guarda. Números con decimales: 2 por defecto.
     bool publish(const char topic[], int value, bool retain = false);
+    /// Deja el mensaje en cola para el tema (no espera a la red). retain = el broker lo guarda. Números con decimales: 2 por defecto.
     bool publish(const char topic[], long value, bool retain = false);
+    /// Deja el mensaje en cola para el tema (no espera a la red). retain = el broker lo guarda. Números con decimales: 2 por defecto.
     bool publish(const char topic[], unsigned int value, bool retain = false);
+    /// Deja el mensaje en cola para el tema (no espera a la red). retain = el broker lo guarda. Números con decimales: 2 por defecto.
     bool publish(const char topic[], unsigned long value, bool retain = false);
+    /// Deja el mensaje en cola para el tema (no espera a la red). retain = el broker lo guarda. Números con decimales: 2 por defecto.
     bool publish(const char topic[], bool value, bool retain = false); // "1" o "0"
 
     // Mensajes recibidos: received() pasa al siguiente (true si hay uno) y topic()/message() lo dan.
+
+    /// Pasa al siguiente mensaje recibido: true si hay uno; luego topic() y message() lo dan.
     bool received();
+    /// Tema del mensaje recibido (después de received()).
     String topic();
+    /// Texto del mensaje recibido.
     String message();
+    /// Mensaje recibido como número con decimales.
     float messageFloat();
+    /// Mensaje recibido como número entero.
     long messageInt();
 
+    /// Estado de la conexión como número (ver statusString()).
     uint8_t status();
+    /// Estado de la conexión en texto.
     const char *statusString();
+    /// true si está conectado al broker.
     bool isConnected();
+    /// Mensajes publicados desde begin().
     uint32_t sentCount();
+    /// Mensajes recibidos desde begin().
     uint32_t receivedCount();
+    /// Mensajes descartados (cola llena).
     uint32_t droppedCount();
 
 private:
