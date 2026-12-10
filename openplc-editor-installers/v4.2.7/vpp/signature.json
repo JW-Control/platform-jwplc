@@ -4,20 +4,24 @@
   "keyId": "jwcontrol-2026",
   "packageId": "com.jwcontrol.jwplc-basic",
   "version": "2.1.0-alpha.17",
-  "signedAt": "2026-12-10T15:46:41.613Z",
+  "signedAt": "2026-12-10T19:49:27.746Z",
   "files": {
     "README.md": "f98f113f4095893aca82fbb0a5d750d8a6c383af37e3cbe99691854c96ddb832",
     "assets/jwplcbasic.png": "64c7c2755436f2224c1aa7f4ed535c95339eba3df43dbc93f1f19bf5f1b6fb68",
     "examples/JWPLC_Basic_Blink_Q0_0/README.md": "363bf0ddb193c6d4978e18c3947bf53df755c42704fe383632e8929cad83c52f",
     "examples/JWPLC_Basic_IO_Test_I0_to_Q0/README.md": "c40d37f6963766cb280de09c43ab56f56b74ce5f533beaf06d35e937f37cb747",
     "hal/jwplcbasic-remoteio-slave.cpp": "d8823f51d8a0352017cca20f36057835bf92eacdf7b494733a82e77e63d88d7f",
-    "hal/jwplcbasic.cpp": "0ea18dde910abfa00cc0e3c89884b75df5058cbadc09a9f93fad46ee17454d9e",
-    "manifest.json": "bb713c03de537e10aa7326a7e0f10690226d317615faf10a2eb8cead1a9e77a4",
+    "hal/jwplcbasic.cpp": "ca626b51ce3385eb7fa81fbde62b3b97312aa7db371d7c0059f465613a61dc43",
+    "manifest.json": "09340a74386f050abf8df4ec3409bea078d2c060157e1be11f871c2122364ca7",
     "screens/backplane.json": "d08edca04da5ed0e66f2de6d0287dbbc45999418cd1d9526432e9172f96edadd",
     "screens/jwplc-basic-remote-io.json": "f2ed17ef99859cf655f4c5d6be369dd4a49760b5c5e649fa688d04f9550090e1",
+    "screens/modbus-rtu-escribir-bobinas.json": "74c6d3170d15cfddca0335ee4ccc7fb3ae85712bf414e249eac8d07510fa73c4",
+    "screens/modbus-rtu-escribir-registros.json": "b931864cd5a6936eb77414cdc8720c3b7c679ab8b31f4e12e6f5455d86b56203",
+    "screens/modbus-rtu-leer-bits.json": "665fd81e6ab80d6a12534a0c7e0ec0044feb73cc5aaad355fe432990713e5f17",
+    "screens/modbus-rtu-leer-registros.json": "11e4524e392ace943467f97b1473757ed5f0180717beef66c6a76f097f8ef30d",
     "screens/network.json": "0c8fa0b096e22510b2f8cf1ccb264c27dc63ae800350b8924fb7d041fabbee6d",
     "screens/remote-io-slave.json": "420a5959bbbf1085aba2ec49dbd8c92174c07acbfb4437802723e73383ae3605",
-    "screens/serial.json": "e5f8fe2198658dd462a74172c7f997514a681992e6587c9d1a05de586a051dc0"
+    "screens/serial.json": "70336cc93674fb1d0ab0d9637f3087f852d73e820e3cc7634f98ed9bd5053b3d"
   },
-  "signature": "ZDgydYWdWppdIAoWySt9aS1EqcgytAAgYtxVh10RTtnKoJIeRQyOj93GZqxr0mE0iXF87PZHjNc9EFMNP7wBCQ=="
+  "signature": "z99NbsCeseM5JbY2Gy1w1IM8YPFyvaTkt9sGj27BOzchJVaumUMPNzRLmbEcWuQETKps6wPSVDYcrHZFMYNhDg=="
 }

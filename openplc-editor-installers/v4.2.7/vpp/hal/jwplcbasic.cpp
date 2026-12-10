@@ -641,6 +641,7 @@ static constexpr uint32_t jwplcBackplaneSerialConfig(const char *text)
     return jwplcTextEquals(text, "8N1")   ? (uint32_t)SERIAL_8N1
            : jwplcTextEquals(text, "8E1") ? (uint32_t)SERIAL_8E1
            : jwplcTextEquals(text, "8O1") ? (uint32_t)SERIAL_8O1
+           : jwplcTextEquals(text, "8N2") ? (uint32_t)SERIAL_8N2
                                           : 0UL;
 }
 
@@ -659,7 +660,7 @@ static constexpr uint32_t JWPLC_MODBUS_CONFIG = (uint32_t)SERIAL_8N1;
 static_assert(JWPLC_MODBUS_BAUD != 0UL,
               "JWPLC Backplane: baudrate RS-485 no soportado (9600/19200/38400/57600/115200)");
 static_assert(JWPLC_MODBUS_CONFIG != 0UL,
-              "JWPLC Backplane: formato serie RS-485 no soportado (8N1/8E1/8O1)");
+              "JWPLC Backplane: formato serie RS-485 no soportado (8N1/8E1/8O1/8N2)");
 
 // El RS-485 del Backplane (Serial2) es exclusivo del Master RTU. Un servidor
 // Modbus RTU del proyecto (Servers) en Serial2 reabriria el mismo UART con su
@@ -669,7 +670,7 @@ static_assert(JWPLC_MODBUS_CONFIG != 0UL,
 // validan. MBSERIAL y MBSERIAL_IFACE_IS_SERIAL2 llegan de defines.h (openplc.h).
 // El debugger va por USB (Serial0).
 #if defined(VPP_MODULE_CONFIG_ENTRIES_COUNT) && (VPP_MODULE_CONFIG_ENTRIES_COUNT > 0) && defined(MBSERIAL) &&     defined(MBSERIAL_IFACE_IS_SERIAL2)
-#error "JWPLC Backplane: el servidor Modbus RTU (Servers) no puede usar RS-485 (Serial2) con modulos Remote I/O; usar USB (Serial)"
+#error "JWPLC Backplane: el servidor Modbus RTU (Servers) no puede usar RS-485 (Serial2) con modulos en el Backplane; usar USB (Serial)"
 #endif
 
 struct JWPLCIecBitAddress
@@ -730,6 +731,25 @@ static const JWPLCVppModuleConfigEntry jwplcVppModuleConfigEntries[] = {
 
 #undef JWPLC_VPP_MODULE_CONFIG_ENTRY
 #endif
+
+// A21 S1: id del módulo de cada slot (slot 1 primero). El editor escribe 0 en los slots vacíos.
+#if defined(VPP_MODULE_CONFIGURATION_SLOTS_COUNT) && (VPP_MODULE_CONFIGURATION_SLOTS_COUNT > 0)
+static const char *const jwplcSlotModuleIds[] = VPP_MODULE_CONFIGURATION_SLOTS;
+#endif
+
+// Id del módulo del slot (1..N), o NULL si está vacío o el editor no informa los ids.
+static const char *jwplcSlotModuleId(uint8_t slot)
+{
+#if defined(VPP_MODULE_CONFIGURATION_SLOTS_COUNT) && (VPP_MODULE_CONFIGURATION_SLOTS_COUNT > 0)
+    if (slot >= 1 && slot <= sizeof(jwplcSlotModuleIds) / sizeof(jwplcSlotModuleIds[0]))
+    {
+        return jwplcSlotModuleIds[slot - 1];
+    }
+#else
+    (void)slot;
+#endif
+    return NULL;
+}
 
 // Estado por modulo Remote I/O. El Master atiende los slots en round-robin:
 // un ciclo completo FC15 -> FC01 -> FC02 por slot en linea, o solo un
@@ -1258,6 +1278,13 @@ static bool jwplcLoadRemoteSlots()
             continue;
         }
 
+        // A21 S1: los bytes de otro tipo de módulo (p. ej. modbus-rtu-*) no son un Remote I/O.
+        const char *moduleId = jwplcSlotModuleId(entry.slot);
+        if (moduleId != NULL && strcmp(moduleId, "jwplc-basic-remote-io") != 0)
+        {
+            continue;
+        }
+
         const uint8_t slaveId = entry.bytes[0];
         if (slaveId == 0 || slaveId > 247 || jwplcSlaveIdInUse(slaveId))
         {
@@ -1283,6 +1310,628 @@ static bool jwplcLoadRemoteSlots()
 #endif
 
     return jwplcRemoteSlotCount > 0;
+}
+
+// ---------------------------------------------------------------------------
+// A21 S1-S2: equipos Modbus RTU de otra marca en el Backplane (módulos modbus-rtu-*).
+//
+// Un slot = un bloque: una función sobre un rango de registros o bits de un
+// equipo, repetida cada `periodMs`. Bytes de configuración (pantallas
+// screens/modbus-rtu-*.json): 0 Slave ID, 1 función, 2-3 dirección inicial
+// (big endian), 4 cantidad, 5-6 período en ms (big endian), 7 opción:
+//   lectura:   0 mantener / 1 poner en 0 al perder comunicación;
+//   escritura: 0 al cambiar y cada período / 1 cada período.
+//
+// Comparten el bus con el Remote I/O: jwplcServiceRemoteRtu() intercala como
+// máximo una transacción genérica vencida al empezar cada slot Remote I/O.
+// FC06/FC05 escriben un punto por pedido: el ciclo del bloque recorre sus
+// puntos en transacciones seguidas sobre una foto de %QW/%QX tomada al empezar.
+// COM_OK (%IX) vale 1 mientras el equipo responde y cae tras
+// JWPLC_REMOTE_OFFLINE_FAILURES fallos seguidos; fuera de línea se reintenta
+// como mucho una vez por JWPLC_REMOTE_OFFLINE_PROBE_INTERVAL_MS.
+// ---------------------------------------------------------------------------
+enum JWPLCGenericKind : uint8_t
+{
+    JWPLC_GENERIC_READ_REGISTERS = 0,
+    JWPLC_GENERIC_WRITE_REGISTERS,
+    JWPLC_GENERIC_READ_BITS,
+    JWPLC_GENERIC_WRITE_COILS
+};
+
+static constexpr uint8_t JWPLC_GENERIC_MAX_BLOCKS = JWPLC_REMOTE_MAX_SLOTS;
+static constexpr uint8_t JWPLC_GENERIC_MAX_POINTS = 8;
+static constexpr uint8_t JWPLC_GENERIC_CONFIG_BYTES = 8;
+static constexpr uint16_t JWPLC_GENERIC_MIN_PERIOD_MS = 50;
+
+struct JWPLCGenericBlock
+{
+    uint8_t slot;
+    uint8_t kind;
+    uint8_t slaveId;
+    uint8_t function;
+    uint16_t startAddress;
+    uint8_t count;
+    uint8_t option;
+    uint16_t periodMs;
+
+    // REGn -> índice en int_input/int_output; BITn -> %IX/%QX. -1 / !valid = sin dirección.
+    int16_t wordIndex[JWPLC_GENERIC_MAX_POINTS];
+    JWPLCIecBitAddress bitMap[JWPLC_GENERIC_MAX_POINTS];
+    JWPLCIecBitAddress comOk;
+
+    // Lectura: destino de la transacción en vuelo; se aplica solo si tuvo éxito.
+    // Escritura: foto de %QW/%QX del ciclo en curso.
+    uint16_t registers[JWPLC_GENERIC_MAX_POINTS];
+    uint8_t bits;
+
+    // Escritura: último valor confirmado por el equipo (para «al cambiar»).
+    uint16_t sentRegisters[JWPLC_GENERIC_MAX_POINTS];
+    uint8_t sentBits;
+    bool sentValid;
+
+    // Ciclo en curso y punto siguiente (FC06/FC05).
+    bool cycleActive;
+    uint8_t cursor;
+
+    bool online;
+    bool started;
+    uint8_t consecutiveFailures;
+    uint32_t lastStartMs;
+    uint8_t lastError;
+    uint32_t okCount;
+    uint32_t failCount;
+};
+
+static JWPLCGenericBlock jwplcGenericBlocks[JWPLC_GENERIC_MAX_BLOCKS] = {};
+static uint8_t jwplcGenericCount = 0;
+static uint8_t jwplcGenericNext = 0;
+static uint8_t jwplcGenericCurrent = 0;
+static bool jwplcGenericBusy = false;
+
+static inline bool jwplcGenericIsWrite(uint8_t kind)
+{
+    return kind == JWPLC_GENERIC_WRITE_REGISTERS || kind == JWPLC_GENERIC_WRITE_COILS;
+}
+
+static inline bool jwplcGenericIsBits(uint8_t kind)
+{
+    return kind == JWPLC_GENERIC_READ_BITS || kind == JWPLC_GENERIC_WRITE_COILS;
+}
+
+// FC06/FC05: un punto por pedido.
+static inline bool jwplcGenericSinglePoint(const JWPLCGenericBlock &block)
+{
+    return block.function == 6 || block.function == 5;
+}
+
+static bool jwplcGenericKindFromModule(const char *moduleId, uint8_t &kind)
+{
+    if (moduleId == NULL)
+    {
+        return false;
+    }
+    if (strcmp(moduleId, "modbus-rtu-leer-registros") == 0)
+    {
+        kind = JWPLC_GENERIC_READ_REGISTERS;
+        return true;
+    }
+    if (strcmp(moduleId, "modbus-rtu-escribir-registros") == 0)
+    {
+        kind = JWPLC_GENERIC_WRITE_REGISTERS;
+        return true;
+    }
+    if (strcmp(moduleId, "modbus-rtu-leer-bits") == 0)
+    {
+        kind = JWPLC_GENERIC_READ_BITS;
+        return true;
+    }
+    if (strcmp(moduleId, "modbus-rtu-escribir-bobinas") == 0)
+    {
+        kind = JWPLC_GENERIC_WRITE_COILS;
+        return true;
+    }
+    return false;
+}
+
+static bool jwplcGenericFunctionValid(uint8_t kind, uint8_t function)
+{
+    switch (kind)
+    {
+    case JWPLC_GENERIC_READ_REGISTERS:
+        return function == 3 || function == 4;
+    case JWPLC_GENERIC_WRITE_REGISTERS:
+        return function == 16 || function == 6;
+    case JWPLC_GENERIC_READ_BITS:
+        return function == 2 || function == 1;
+    case JWPLC_GENERIC_WRITE_COILS:
+        return function == 15 || function == 5;
+    default:
+        return false;
+    }
+}
+
+static bool jwplcParseIecWordAddress(const char *address, char direction, uint16_t &index)
+{
+    if (address == NULL || address[0] != '%' || address[1] != direction || address[2] != 'W')
+    {
+        return false;
+    }
+
+    char *end = NULL;
+    const unsigned long parsed = strtoul(address + 3, &end, 10);
+    if (end == address + 3 || end == NULL || *end != '\0' || parsed > 0x7FFFUL)
+    {
+        return false;
+    }
+
+    index = (uint16_t)parsed;
+    return true;
+}
+
+// Índice n de un canal "<prefix>n" (REG0..REG7, BIT0..BIT7), o -1.
+static int8_t jwplcParseGenericChannelIndex(const char *channelName, const char *prefix)
+{
+    const size_t prefixLength = strlen(prefix);
+    if (channelName == NULL || strncmp(channelName, prefix, prefixLength) != 0)
+    {
+        return -1;
+    }
+
+    const char *digits = channelName + prefixLength;
+    char *end = NULL;
+    const unsigned long index = strtoul(digits, &end, 10);
+    if (end == digits || end == NULL || *end != '\0' || index >= JWPLC_GENERIC_MAX_POINTS)
+    {
+        return -1;
+    }
+    return (int8_t)index;
+}
+
+// Cantidad de %IW (false) o %QW (true) que declaró el editor.
+static int jwplcGenericWordLimit(bool output)
+{
+    if (output)
+    {
+#if defined(MAX_ANALOG_OUTPUT)
+        return MAX_ANALOG_OUTPUT;
+#else
+        return 0;
+#endif
+    }
+#if defined(MAX_ANALOG_INPUT)
+    return MAX_ANALOG_INPUT;
+#else
+    return 0;
+#endif
+}
+
+// Bytes de %IX (false) o %QX (true) que declaró el editor.
+static int jwplcGenericBitByteLimit(bool output)
+{
+    if (output)
+    {
+#if defined(MAX_DIGITAL_OUTPUT)
+        return MAX_DIGITAL_OUTPUT / 8;
+#else
+        return 0;
+#endif
+    }
+#if defined(MAX_DIGITAL_INPUT)
+    return MAX_DIGITAL_INPUT / 8;
+#else
+    return 0;
+#endif
+}
+
+// Resuelve los canales del bloque desde el mapa de E/S del editor: REGn -> %IW/%QW,
+// BITn -> %IX/%QX y COM_OK -> %IX. Solo vale si cada uno de los `count` puntos
+// tiene dirección y hay COM_OK.
+static bool jwplcBuildGenericMapping(JWPLCGenericBlock &block)
+{
+    for (uint8_t i = 0; i < JWPLC_GENERIC_MAX_POINTS; ++i)
+    {
+        block.wordIndex[i] = -1;
+    }
+    memset(block.bitMap, 0, sizeof(block.bitMap));
+    memset(&block.comOk, 0, sizeof(block.comOk));
+
+#if defined(VPP_IO_MAPPING_ENTRIES_COUNT) && (VPP_IO_MAPPING_ENTRIES_COUNT > 0)
+    const bool output = jwplcGenericIsWrite(block.kind);
+    const bool bits = jwplcGenericIsBits(block.kind);
+    const char direction = output ? 'Q' : 'I';
+    uint8_t mapped = 0;
+
+    for (size_t i = 0; i < sizeof(jwplcVppIoEntries) / sizeof(jwplcVppIoEntries[0]); ++i)
+    {
+        const JWPLCVppIoEntry &entry = jwplcVppIoEntries[i];
+        if (entry.slot != block.slot)
+        {
+            continue;
+        }
+
+        uint16_t byteIndex = 0;
+        uint8_t bitIndex = 0;
+
+        if (entry.channelName != NULL && strcmp(entry.channelName, "COM_OK") == 0)
+        {
+            if (jwplcParseIecBitAddress(entry.iecAddress, 'I', byteIndex, bitIndex) &&
+                byteIndex < jwplcGenericBitByteLimit(false))
+            {
+                block.comOk.valid = true;
+                block.comOk.byteIndex = byteIndex;
+                block.comOk.bitIndex = bitIndex;
+            }
+            continue;
+        }
+
+        const int8_t point = jwplcParseGenericChannelIndex(entry.channelName, bits ? "BIT" : "REG");
+        if (point < 0 || point >= block.count)
+        {
+            continue;
+        }
+
+        if (bits)
+        {
+            if (!jwplcParseIecBitAddress(entry.iecAddress, direction, byteIndex, bitIndex) ||
+                byteIndex >= jwplcGenericBitByteLimit(output))
+            {
+                continue;
+            }
+            if (!block.bitMap[point].valid)
+            {
+                ++mapped;
+            }
+            block.bitMap[point].valid = true;
+            block.bitMap[point].byteIndex = byteIndex;
+            block.bitMap[point].bitIndex = bitIndex;
+        }
+        else
+        {
+            uint16_t wordIndex = 0;
+            if (!jwplcParseIecWordAddress(entry.iecAddress, direction, wordIndex) ||
+                (int)wordIndex >= jwplcGenericWordLimit(output))
+            {
+                continue;
+            }
+            if (block.wordIndex[point] < 0)
+            {
+                ++mapped;
+            }
+            block.wordIndex[point] = (int16_t)wordIndex;
+        }
+    }
+
+    return mapped == block.count && block.comOk.valid;
+#else
+    return false;
+#endif
+}
+
+static void jwplcGenericSetComOk(const JWPLCGenericBlock &block, bool value)
+{
+    const JWPLCIecBitAddress &bit = block.comOk;
+    if (bit.valid && bool_input[bit.byteIndex][bit.bitIndex] != NULL)
+    {
+        *bool_input[bit.byteIndex][bit.bitIndex] = value;
+    }
+}
+
+static void jwplcGenericApplyRegisters(const JWPLCGenericBlock &block, bool zero)
+{
+#if defined(MAX_ANALOG_INPUT) && (MAX_ANALOG_INPUT > 0)
+    for (uint8_t i = 0; i < block.count; ++i)
+    {
+        const int16_t index = block.wordIndex[i];
+        if (index < 0 || index >= MAX_ANALOG_INPUT || int_input[index] == NULL)
+        {
+            continue;
+        }
+        *int_input[index] = zero ? 0 : block.registers[i];
+    }
+#else
+    (void)block;
+    (void)zero;
+#endif
+}
+
+static void jwplcGenericApplyBits(const JWPLCGenericBlock &block, uint8_t bits)
+{
+    for (uint8_t i = 0; i < block.count; ++i)
+    {
+        const JWPLCIecBitAddress &mapping = block.bitMap[i];
+        if (!mapping.valid || bool_input[mapping.byteIndex][mapping.bitIndex] == NULL)
+        {
+            continue;
+        }
+        *bool_input[mapping.byteIndex][mapping.bitIndex] = (bits & (uint8_t)(1U << i)) != 0;
+    }
+}
+
+static uint16_t jwplcGenericOutputWord(int16_t index)
+{
+#if defined(MAX_ANALOG_OUTPUT) && (MAX_ANALOG_OUTPUT > 0)
+    if (index >= 0 && index < MAX_ANALOG_OUTPUT && int_output[index] != NULL)
+    {
+        return *int_output[index];
+    }
+#else
+    (void)index;
+#endif
+    return 0;
+}
+
+static uint8_t jwplcGenericOutputBits(const JWPLCGenericBlock &block)
+{
+    uint8_t packed = 0;
+    for (uint8_t i = 0; i < block.count; ++i)
+    {
+        const JWPLCIecBitAddress &mapping = block.bitMap[i];
+        if (mapping.valid && bool_output[mapping.byteIndex][mapping.bitIndex] != NULL &&
+            *bool_output[mapping.byteIndex][mapping.bitIndex])
+        {
+            packed |= (uint8_t)(1U << i);
+        }
+    }
+    return packed;
+}
+
+// Foto de %QW/%QX al empezar un ciclo de escritura.
+static void jwplcGenericSnapshotOutputs(JWPLCGenericBlock &block)
+{
+    if (block.kind == JWPLC_GENERIC_WRITE_REGISTERS)
+    {
+        for (uint8_t i = 0; i < block.count; ++i)
+        {
+            block.registers[i] = jwplcGenericOutputWord(block.wordIndex[i]);
+        }
+    }
+    else if (block.kind == JWPLC_GENERIC_WRITE_COILS)
+    {
+        block.bits = jwplcGenericOutputBits(block);
+    }
+}
+
+// El programa cambió alguna salida del bloque desde la última escritura confirmada.
+static bool jwplcGenericOutputsChanged(const JWPLCGenericBlock &block)
+{
+    if (block.kind == JWPLC_GENERIC_WRITE_REGISTERS)
+    {
+        for (uint8_t i = 0; i < block.count; ++i)
+        {
+            if (jwplcGenericOutputWord(block.wordIndex[i]) != block.sentRegisters[i])
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (block.kind == JWPLC_GENERIC_WRITE_COILS)
+    {
+        return jwplcGenericOutputBits(block) != block.sentBits;
+    }
+    return false;
+}
+
+// Carga los bloques válidos, en orden de slot. Se descarta un bloque con
+// función o rango inválidos, sin dirección para sus canales, o cuyo Slave ID
+// ya usa un Remote I/O (D9: el editor no lo detecta; su COM_OK queda en 0).
+// Llamar después de jwplcLoadRemoteSlots().
+static bool jwplcLoadGenericBlocks()
+{
+    jwplcGenericCount = 0;
+
+#if defined(VPP_MODULE_CONFIG_ENTRIES_COUNT) && (VPP_MODULE_CONFIG_ENTRIES_COUNT > 0)
+    for (size_t i = 0;
+         i < sizeof(jwplcVppModuleConfigEntries) / sizeof(jwplcVppModuleConfigEntries[0]) &&
+         jwplcGenericCount < JWPLC_GENERIC_MAX_BLOCKS;
+         ++i)
+    {
+        const JWPLCVppModuleConfigEntry &entry = jwplcVppModuleConfigEntries[i];
+        uint8_t kind = 0;
+        if (!jwplcGenericKindFromModule(jwplcSlotModuleId(entry.slot), kind) ||
+            entry.byteCount < JWPLC_GENERIC_CONFIG_BYTES)
+        {
+            continue;
+        }
+
+        const uint8_t *bytes = entry.bytes;
+        JWPLCGenericBlock &block = jwplcGenericBlocks[jwplcGenericCount];
+        memset(&block, 0, sizeof(block));
+        block.slot = entry.slot;
+        block.kind = kind;
+        block.slaveId = bytes[0];
+        block.function = bytes[1];
+        block.startAddress = (uint16_t)(((uint16_t)bytes[2] << 8) | bytes[3]);
+        block.count = bytes[4];
+        block.periodMs = (uint16_t)(((uint16_t)bytes[5] << 8) | bytes[6]);
+        block.option = bytes[7];
+
+        if (block.slaveId == 0 || block.slaveId > 247 || jwplcSlaveIdInUse(block.slaveId) ||
+            !jwplcGenericFunctionValid(kind, block.function) ||
+            block.count == 0 || block.count > JWPLC_GENERIC_MAX_POINTS ||
+            (uint32_t)block.startAddress + block.count > 65536UL ||
+            block.periodMs < JWPLC_GENERIC_MIN_PERIOD_MS)
+        {
+            continue;
+        }
+
+        if (!jwplcBuildGenericMapping(block))
+        {
+            continue;
+        }
+
+        jwplcGenericSetComOk(block, false);
+        ++jwplcGenericCount;
+    }
+#endif
+
+    return jwplcGenericCount > 0;
+}
+
+static bool jwplcGenericDue(const JWPLCGenericBlock &block, uint32_t nowMs)
+{
+    if (!block.started || block.cycleActive)
+    {
+        return true;
+    }
+
+    uint32_t periodMs = block.periodMs;
+    if (!block.online && periodMs < JWPLC_REMOTE_OFFLINE_PROBE_INTERVAL_MS)
+    {
+        periodMs = JWPLC_REMOTE_OFFLINE_PROBE_INTERVAL_MS;
+    }
+    if ((uint32_t)(nowMs - block.lastStartMs) >= periodMs)
+    {
+        return true;
+    }
+
+    // «Al cambiar»: solo con el equipo en línea, así un equipo caído no se reintenta en cada scan.
+    return jwplcGenericIsWrite(block.kind) && block.option == 0 && block.online &&
+           block.sentValid && jwplcGenericOutputsChanged(block);
+}
+
+static bool jwplcGenericRequest(JWPLCGenericBlock &block)
+{
+    const uint8_t point = block.cursor;
+
+    switch (block.kind)
+    {
+    case JWPLC_GENERIC_READ_REGISTERS:
+        return (block.function == 4)
+                   ? JWPLC_ModbusRTU.readInputRegisters(block.slaveId, block.startAddress, block.count,
+                                                        block.registers, JWPLC_MODBUS_TIMEOUT_MS)
+                   : JWPLC_ModbusRTU.readHoldingRegisters(block.slaveId, block.startAddress, block.count,
+                                                          block.registers, JWPLC_MODBUS_TIMEOUT_MS);
+
+    case JWPLC_GENERIC_WRITE_REGISTERS:
+        return (block.function == 6)
+                   ? JWPLC_ModbusRTU.writeSingleRegister(block.slaveId, (uint16_t)(block.startAddress + point),
+                                                         block.registers[point], JWPLC_MODBUS_TIMEOUT_MS)
+                   : JWPLC_ModbusRTU.writeMultipleRegisters(block.slaveId, block.startAddress, block.count,
+                                                            block.registers, JWPLC_MODBUS_TIMEOUT_MS);
+
+    case JWPLC_GENERIC_READ_BITS:
+        block.bits = 0;
+        return (block.function == 1)
+                   ? JWPLC_ModbusRTU.readCoils(block.slaveId, block.startAddress, block.count, &block.bits,
+                                               JWPLC_MODBUS_TIMEOUT_MS)
+                   : JWPLC_ModbusRTU.readDiscreteInputs(block.slaveId, block.startAddress, block.count,
+                                                        &block.bits, JWPLC_MODBUS_TIMEOUT_MS);
+
+    case JWPLC_GENERIC_WRITE_COILS:
+        return (block.function == 5)
+                   ? JWPLC_ModbusRTU.writeSingleCoil(block.slaveId, (uint16_t)(block.startAddress + point),
+                                                     (block.bits & (uint8_t)(1U << point)) != 0,
+                                                     JWPLC_MODBUS_TIMEOUT_MS)
+                   : JWPLC_ModbusRTU.writeMultipleCoils(block.slaveId, block.startAddress, block.count,
+                                                        &block.bits, JWPLC_MODBUS_TIMEOUT_MS);
+
+    default:
+        return false;
+    }
+}
+
+// Inicia la transacción del siguiente bloque vencido (round-robin). Devuelve
+// true si el motor la aceptó; el resultado lo procesa jwplcGenericFinish().
+static bool jwplcGenericStartNext()
+{
+    const uint32_t nowMs = millis();
+
+    for (uint8_t step = 0; step < jwplcGenericCount; ++step)
+    {
+        const uint8_t index = (uint8_t)((jwplcGenericNext + step) % jwplcGenericCount);
+        JWPLCGenericBlock &block = jwplcGenericBlocks[index];
+        if (!jwplcGenericDue(block, nowMs))
+        {
+            continue;
+        }
+
+        if (!block.cycleActive)
+        {
+            jwplcGenericSnapshotOutputs(block);
+            block.cursor = 0;
+            block.cycleActive = true;
+            block.started = true;
+            block.lastStartMs = nowMs;
+        }
+
+        // Motor ocupado: el ciclo sigue pendiente y se reintenta en el próximo servicio.
+        if (!jwplcGenericRequest(block))
+        {
+            return false;
+        }
+
+        jwplcGenericCurrent = index;
+        jwplcGenericNext = (uint8_t)((index + 1) % jwplcGenericCount);
+        jwplcGenericBusy = true;
+        return true;
+    }
+
+    return false;
+}
+
+static void jwplcGenericFinish()
+{
+    JWPLCGenericBlock &block = jwplcGenericBlocks[jwplcGenericCurrent];
+    const bool succeeded = JWPLC_ModbusRTU.masterSucceeded();
+    block.lastError = (uint8_t)JWPLC_ModbusRTU.masterResult();
+    JWPLC_ModbusRTU.clearMasterResult();
+    jwplcGenericBusy = false;
+
+    if (succeeded)
+    {
+        ++block.okCount;
+        block.consecutiveFailures = 0;
+        block.online = true;
+        jwplcGenericSetComOk(block, true);
+
+        switch (block.kind)
+        {
+        case JWPLC_GENERIC_READ_REGISTERS:
+            jwplcGenericApplyRegisters(block, false);
+            break;
+        case JWPLC_GENERIC_READ_BITS:
+            jwplcGenericApplyBits(block, block.bits);
+            break;
+        default:
+            // Escritura: FC06/FC05 siguen con el punto siguiente del mismo ciclo.
+            if (jwplcGenericSinglePoint(block) && block.cursor + 1 < block.count)
+            {
+                ++block.cursor;
+                return;
+            }
+            memcpy(block.sentRegisters, block.registers, sizeof(block.sentRegisters));
+            block.sentBits = block.bits;
+            block.sentValid = true;
+            break;
+        }
+
+        block.cycleActive = false;
+        return;
+    }
+
+    // Un fallo corta el ciclo: el siguiente arranca con una foto nueva.
+    block.cycleActive = false;
+    ++block.failCount;
+    if (block.consecutiveFailures < 0xFF)
+    {
+        ++block.consecutiveFailures;
+    }
+
+    if (block.online && block.consecutiveFailures >= JWPLC_REMOTE_OFFLINE_FAILURES)
+    {
+        block.online = false;
+        block.sentValid = false;
+        jwplcGenericSetComOk(block, false);
+        if (block.option == 1 && block.kind == JWPLC_GENERIC_READ_REGISTERS)
+        {
+            jwplcGenericApplyRegisters(block, true);
+        }
+        else if (block.option == 1 && block.kind == JWPLC_GENERIC_READ_BITS)
+        {
+            jwplcGenericApplyBits(block, 0);
+        }
+    }
 }
 
 static void jwplcApplyRemoteInputs(JWPLCRemoteSlot &remote, uint8_t bits)
@@ -1416,12 +2065,25 @@ static JWPLCRemoteRtuPhase jwplcRemotePhase = JWPLC_REMOTE_WRITE_START;
 static uint32_t jwplcLastOfflineProbeMs = 0;
 static bool jwplcOfflineProbeStarted = false;
 
+// A21 S1: el Remote I/O está al comienzo de un slot (o en reposo); ahí cabe una
+// transacción genérica. jwplcGenericTurnUsed evita encadenar varias seguidas
+// mientras haya slots Remote I/O esperando el bus.
+static bool jwplcRemoteAtSlotStart = true;
+static bool jwplcGenericTurnUsed = false;
+
+static void jwplcRemoteTransactionStarted()
+{
+    jwplcRemoteAtSlotStart = false;
+    jwplcGenericTurnUsed = false;
+}
+
 // Pasa al siguiente slot en round-robin. Los slots en linea reciben su ciclo
 // completo; un slot fuera de linea solo recibe un sondeo FC02 y como maximo
 // uno por JWPLC_REMOTE_OFFLINE_PROBE_INTERVAL_MS en todo el bus, para que los
 // modulos desconectados no retrasen las escrituras a los modulos sanos.
 static void jwplcAdvanceRemoteSlot()
 {
+    jwplcRemoteAtSlotStart = true;
     const uint32_t nowMs = millis();
     const bool probeDue =
         !jwplcOfflineProbeStarted ||
@@ -1460,6 +2122,23 @@ static void jwplcServiceRemoteRtu()
     JWPLC_ModbusRTU.task();
     jwplcTimingOnService();
 
+    // A21 S1: bloque genérico en vuelo, o turno para iniciar uno.
+    if (jwplcGenericBusy)
+    {
+        if (JWPLC_ModbusRTU.masterDone())
+        {
+            jwplcGenericFinish();
+        }
+        return;
+    }
+    if (jwplcGenericCount > 0 && jwplcRemoteAtSlotStart &&
+        (!jwplcGenericTurnUsed || jwplcRemotePhase == JWPLC_REMOTE_IDLE) &&
+        jwplcGenericStartNext())
+    {
+        jwplcGenericTurnUsed = true;
+        return;
+    }
+
     JWPLCRemoteSlot &remote = jwplcRemoteSlots[jwplcRemoteCurrent];
     // El probe de timing solo sigue al primer slot para conservar sus metricas.
     const bool timingSlot = (jwplcRemoteCurrent == 0);
@@ -1476,6 +2155,7 @@ static void jwplcServiceRemoteRtu()
                 JWPLC_MODBUS_TIMEOUT_MS))
         {
             if (timingSlot) jwplcTimingOnFc15Accepted();
+            jwplcRemoteTransactionStarted();
             jwplcRemotePhase = JWPLC_REMOTE_WRITE_WAIT;
         }
         break;
@@ -1551,6 +2231,7 @@ static void jwplcServiceRemoteRtu()
                 JWPLC_MODBUS_TIMEOUT_MS))
         {
             if (timingSlot) jwplcTimingOnFc02Accepted();
+            jwplcRemoteTransactionStarted();
             jwplcRemotePhase = JWPLC_REMOTE_READ_WAIT;
         }
         break;
@@ -1674,9 +2355,12 @@ void hardwareInit()
 
     // Alpha12: solo se habilita el Master RTU si el VPP genero al menos un
     // slot Remote I/O valido (Slave ID unico y 8 DI + 8 DO resolubles).
+    // A21 S1: o al menos un bloque Modbus RTU generico valido.
     // El Backplane sigue siendo la fuente de verdad; sin slots remotos
     // Serial2 queda libre y el JWPLC se comporta como un controlador local.
-    if (jwplcLoadRemoteSlots() &&
+    const bool hasRemoteSlots = jwplcLoadRemoteSlots();
+    const bool hasGenericBlocks = jwplcLoadGenericBlocks();
+    if ((hasRemoteSlots || hasGenericBlocks) &&
         JWPLC_ModbusRTU.begin(
             JWPLC_MODBUS_MASTER_LOCAL_ID,
             JWPLC_MODBUS_BAUD,
@@ -1694,7 +2378,9 @@ void hardwareInit()
         JWPLC_ModbusRTU.setFrameGapMs(JWPLC_MODBUS_FRAME_GAP_MS);
 
         jwplcRemoteCurrent = 0;
-        jwplcRemotePhase = JWPLC_REMOTE_WRITE_START;
+        // Sin Remote I/O el ciclo queda en reposo: nunca un FC15 al Slave ID 0 (broadcast).
+        jwplcRemotePhase = hasRemoteSlots ? JWPLC_REMOTE_WRITE_START : JWPLC_REMOTE_IDLE;
+        jwplcRemoteAtSlotStart = true;
         jwplcRemoteEnabled = true;
 
 #if JWPLC_ALPHA7_RTU_TIMING_DIAGNOSTICS

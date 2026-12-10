@@ -1,0 +1,115 @@
+{
+  "sections": [
+    {
+      "id": "modbus-rtu",
+      "title": "Modbus RTU",
+      "layout": "form",
+      "totalBytes": 8,
+      "fields": [
+        {
+          "id": "deviceId",
+          "label": "Slave ID del equipo",
+          "type": "number",
+          "default": 1,
+          "min": 1,
+          "max": 247,
+          "step": 1,
+          "help": "Dirección Modbus RTU del equipo. Puede repetirse en otros bloques del mismo equipo; no puede ser la de un módulo JWPLC Basic Remote I/O.",
+          "encoding": {
+            "byteOffset": 0,
+            "size": 1
+          }
+        },
+        {
+          "id": "function",
+          "label": "Función",
+          "type": "select",
+          "options": [
+            {
+              "label": "FC16 · Escribir varios registros",
+              "value": "16"
+            },
+            {
+              "label": "FC06 · Escribir un registro por pedido",
+              "value": "6"
+            }
+          ],
+          "default": "16",
+          "help": "Función Modbus del pedido. Revisa el manual del equipo.",
+          "encoding": {
+            "byteOffset": 1,
+            "size": 1
+          }
+        },
+        {
+          "id": "startAddress",
+          "label": "Dirección inicial",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 65535,
+          "step": 1,
+          "help": "Dirección del protocolo, desde 0. Si el manual dice 40001 (o 30001), aquí va 0; 40010 → 9.",
+          "encoding": {
+            "byteOffset": 2,
+            "size": 2,
+            "endian": "big"
+          }
+        },
+        {
+          "id": "count",
+          "label": "Cantidad de registros",
+          "type": "select",
+          "options": [
+            "1",
+            "2",
+            "4",
+            "8"
+          ],
+          "default": "1",
+          "help": "Cuántos registros seguidos lee o escribe este bloque. Cada uno es un canal del mapa de E/S.",
+          "encoding": {
+            "byteOffset": 4,
+            "size": 1
+          }
+        },
+        {
+          "id": "periodMs",
+          "label": "Período (ms)",
+          "type": "number",
+          "default": 1000,
+          "min": 50,
+          "max": 60000,
+          "step": 50,
+          "help": "Cada cuánto se atiende el bloque. El bus es uno solo: a 9600 baudios cada pedido tarda decenas de ms.",
+          "encoding": {
+            "byteOffset": 5,
+            "size": 2,
+            "endian": "big"
+          }
+        },
+        {
+          "id": "writeMode",
+          "label": "Cuándo escribir",
+          "type": "select",
+          "options": [
+            {
+              "label": "Al cambiar y cada período",
+              "value": "0"
+            },
+            {
+              "label": "Cada período",
+              "value": "1"
+            }
+          ],
+          "default": "0",
+          "help": "«Al cambiar» escribe apenas el programa cambia el valor y lo repite cada período.",
+          "encoding": {
+            "byteOffset": 7,
+            "size": 1
+          }
+        }
+      ]
+    }
+  ]
+}

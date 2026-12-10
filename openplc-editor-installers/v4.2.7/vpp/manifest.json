@@ -418,6 +418,594 @@
                                 }
                             ]
                         }
+                    },
+                    {
+                        "id": "modbus-rtu-leer-registros",
+                        "name": "Modbus RTU · Leer registros",
+                        "description": "Lee registros de un equipo Modbus RTU (sensor, medidor, variador) por el RS-485 del Backplane con FC03 o FC04 y los deja en %IW. COM_OK indica si el equipo responde.",
+                        "configScreen": "screens/modbus-rtu-leer-registros.json",
+                        "exclusiveSerialPort": "Serial2",
+                        "specs": {
+                            "Transport": "Modbus RTU - RS-485 Backplane (Serial2)",
+                            "Function": "FC03 / FC04 → %IW",
+                            "Channels": "1, 2, 4 u 8 + COM_OK",
+                            "Purpose": "Equipo Modbus RTU de otra marca"
+                        },
+                        "io": {
+                            "digitalInputs": 1,
+                            "digitalOutputs": 0,
+                            "analogInputs": 8,
+                            "analogOutputs": 0
+                        },
+                        "addressMapping": {
+                            "formatFieldId": "count",
+                            "formatDefault": "1",
+                            "channelsByFormat": {
+                                "1": [
+                                    {
+                                        "name": "REG0",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "2": [
+                                    {
+                                        "name": "REG0",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG1",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "4": [
+                                    {
+                                        "name": "REG0",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG1",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG2",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG3",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "8": [
+                                    {
+                                        "name": "REG0",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG1",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG2",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG3",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG4",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG5",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG6",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "REG7",
+                                        "type": "analogInput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%IW"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "id": "modbus-rtu-escribir-registros",
+                        "name": "Modbus RTU · Escribir registros",
+                        "description": "Escribe en registros de un equipo Modbus RTU los valores de %QW, con FC16 (varios) o FC06 (uno por pedido). COM_OK indica si el equipo responde.",
+                        "configScreen": "screens/modbus-rtu-escribir-registros.json",
+                        "exclusiveSerialPort": "Serial2",
+                        "specs": {
+                            "Transport": "Modbus RTU - RS-485 Backplane (Serial2)",
+                            "Function": "%QW → FC16 / FC06",
+                            "Channels": "1, 2, 4 u 8 + COM_OK",
+                            "Purpose": "Equipo Modbus RTU de otra marca"
+                        },
+                        "io": {
+                            "digitalInputs": 1,
+                            "digitalOutputs": 0,
+                            "analogInputs": 0,
+                            "analogOutputs": 8
+                        },
+                        "addressMapping": {
+                            "formatFieldId": "count",
+                            "formatDefault": "1",
+                            "channelsByFormat": {
+                                "1": [
+                                    {
+                                        "name": "REG0",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "2": [
+                                    {
+                                        "name": "REG0",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG1",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "4": [
+                                    {
+                                        "name": "REG0",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG1",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG2",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG3",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "8": [
+                                    {
+                                        "name": "REG0",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG1",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG2",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG3",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG4",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG5",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG6",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "REG7",
+                                        "type": "analogOutput",
+                                        "dataType": "INT",
+                                        "addressPrefix": "%QW"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "id": "modbus-rtu-leer-bits",
+                        "name": "Modbus RTU · Leer bits",
+                        "description": "Lee bits de un equipo Modbus RTU con FC01 (coils) o FC02 (discrete inputs) y los deja en %IX. COM_OK indica si el equipo responde.",
+                        "configScreen": "screens/modbus-rtu-leer-bits.json",
+                        "exclusiveSerialPort": "Serial2",
+                        "specs": {
+                            "Transport": "Modbus RTU - RS-485 Backplane (Serial2)",
+                            "Function": "FC01 / FC02 → %IX",
+                            "Channels": "1, 2, 4 u 8 + COM_OK",
+                            "Purpose": "Equipo Modbus RTU de otra marca"
+                        },
+                        "io": {
+                            "digitalInputs": 9,
+                            "digitalOutputs": 0,
+                            "analogInputs": 0,
+                            "analogOutputs": 0
+                        },
+                        "addressMapping": {
+                            "formatFieldId": "count",
+                            "formatDefault": "1",
+                            "channelsByFormat": {
+                                "1": [
+                                    {
+                                        "name": "BIT0",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "2": [
+                                    {
+                                        "name": "BIT0",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT1",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "4": [
+                                    {
+                                        "name": "BIT0",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT1",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT2",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT3",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "8": [
+                                    {
+                                        "name": "BIT0",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT1",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT2",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT3",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT4",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT5",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT6",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "BIT7",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "id": "modbus-rtu-escribir-bobinas",
+                        "name": "Modbus RTU · Escribir bobinas",
+                        "description": "Escribe en las bobinas (coils) de un equipo Modbus RTU los valores de %QX, con FC15 (varias) o FC05 (una por pedido). COM_OK indica si el equipo responde.",
+                        "configScreen": "screens/modbus-rtu-escribir-bobinas.json",
+                        "exclusiveSerialPort": "Serial2",
+                        "specs": {
+                            "Transport": "Modbus RTU - RS-485 Backplane (Serial2)",
+                            "Function": "%QX → FC15 / FC05",
+                            "Channels": "1, 2, 4 u 8 + COM_OK",
+                            "Purpose": "Equipo Modbus RTU de otra marca"
+                        },
+                        "io": {
+                            "digitalInputs": 1,
+                            "digitalOutputs": 8,
+                            "analogInputs": 0,
+                            "analogOutputs": 0
+                        },
+                        "addressMapping": {
+                            "formatFieldId": "count",
+                            "formatDefault": "1",
+                            "channelsByFormat": {
+                                "1": [
+                                    {
+                                        "name": "BIT0",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "2": [
+                                    {
+                                        "name": "BIT0",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT1",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "4": [
+                                    {
+                                        "name": "BIT0",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT1",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT2",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT3",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ],
+                                "8": [
+                                    {
+                                        "name": "BIT0",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT1",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT2",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT3",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT4",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT5",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT6",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "BIT7",
+                                        "type": "digitalOutput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%QX"
+                                    },
+                                    {
+                                        "name": "COM_OK",
+                                        "type": "digitalInput",
+                                        "dataType": "BOOL",
+                                        "addressPrefix": "%IX"
+                                    }
+                                ]
+                            }
+                        }
                     }
                 ]
             }

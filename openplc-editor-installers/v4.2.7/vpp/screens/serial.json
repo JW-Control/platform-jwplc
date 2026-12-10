@@ -43,7 +43,7 @@
             "115200"
           ],
           "default": "115200",
-          "help": "Velocidad del bus RS-485 (Serial2) entre el JWPLC Basic y sus modulos Remote I/O. Todos los modulos del bus deben usar el mismo valor."
+          "help": "Velocidad del bus RS-485 (Serial2) entre el JWPLC Basic y sus módulos Remote I/O y equipos Modbus RTU. Todos los equipos del bus deben usar el mismo valor."
         },
         {
           "id": "serial_format",
@@ -61,13 +61,17 @@
             {
               "label": "8O1 (8 datos, paridad impar, 1 stop)",
               "value": "8O1"
+            },
+            {
+              "label": "8N2 (8 datos, sin paridad, 2 stop)",
+              "value": "8N2"
             }
           ],
           "default": "8N1",
-          "help": "Formato de trama del bus RS-485 del Backplane. Debe coincidir con el configurado en cada modulo Remote I/O."
+          "help": "Formato de trama del bus RS-485 del Backplane. Debe coincidir con el de cada equipo del bus (módulos Remote I/O y equipos Modbus RTU). 8N2 es frecuente en equipos sin paridad."
         }
       ],
-      "description": "Bus RS-485 donde el JWPLC Basic es el maestro de sus módulos Remote I/O. Todos los módulos deben tener la misma velocidad y formato. Con módulos en el Backplane, el servidor Modbus no puede usar este puerto: usa USB o Ethernet.",
+      "description": "Bus RS-485 donde el JWPLC Basic es el maestro de sus módulos Remote I/O y de los equipos Modbus RTU del Backplane. Todos deben tener la misma velocidad y formato. Con módulos en el Backplane, el servidor Modbus no puede usar este puerto: usa USB o Ethernet.",
       "collapsible": true,
       "collapsed": false
     }
