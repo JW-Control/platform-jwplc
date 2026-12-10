@@ -8,7 +8,7 @@ openplc-editor-installers/v4.2.7/vpp/examples/JWPLC_Basic_IO_Test_I0_to_Q0/READM
 openplc-editor-installers/v4.2.7/vpp/screens/backplane.json text eol=crlf
 openplc-editor-installers/v4.2.7/vpp/screens/jwplc-basic-remote-io.json text eol=crlf
 openplc-editor-installers/v4.2.7/vpp/screens/serial.json text eol=crlf
-openplc-editor-installers/v4.2.7/vpp/screens/network.json text eol=crlf
+openplc-editor-installers/v4.2.7/vpp/screens/network.json text eol=lf
 
 # Alpha18 generated/signed text payload: LF.
 openplc-editor-installers/v4.2.7/vpp/hal/jwplcbasic.cpp text eol=lf
@@ -20,6 +20,10 @@ openplc-editor-installers/v4.2.7/vpp/assets/jwplcbasic.png -text
 openplc-editor-installers/v4.2.7/vpp/hal/jwplcbasic-remoteio-slave.cpp text eol=lf
 openplc-editor-installers/v4.2.7/vpp/screens/remote-io-slave.json text eol=lf
 openplc-editor-installers/v4.2.7/vpp/screens/hmi.json text eol=lf
+openplc-editor-installers/v4.2.7/vpp/screens/modbus-rtu-leer-registros.json text eol=lf
+openplc-editor-installers/v4.2.7/vpp/screens/modbus-rtu-escribir-registros.json text eol=lf
+openplc-editor-installers/v4.2.7/vpp/screens/modbus-rtu-leer-bits.json text eol=lf
+openplc-editor-installers/v4.2.7/vpp/screens/modbus-rtu-escribir-bobinas.json text eol=lf
 
 # HMI Designer: generador de doble clic de la app de escritorio (cmd.exe espera CRLF).
 tools/jwplc-hmi-designer/Generar-e-Instalar-App-Escritorio.cmd text eol=crlf
