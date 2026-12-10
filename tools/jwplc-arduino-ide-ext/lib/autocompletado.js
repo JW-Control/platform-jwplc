@@ -123,9 +123,53 @@ function sugerencias(antes, textos) {
   return out.map((x, i) => ({ ...x, orden: i }));
 }
 
+const escapar = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** true si el sketch todavía no incluye el header del objeto (y el core no lo incluye solo). */
+function faltaInclude(g, textos) {
+  if (!g || g.auto || !g.header) return false;
+  const re = new RegExp(`#\\s*include\\s*[<"]${escapar(g.header)}[>"]`);
+  return !textos.some((t) => re.test(sinComentarios(t)));
+}
+
+/**
+ * API del package (objetos JWPLC_* y sus métodos) desde el catálogo, sin esperar a clangd.
+ * lineaAntes: la línea hasta el cursor. Devuelve { tipo, objeto?, items } o null.
+ */
+function sugerenciasApi(lineaAntes, catalogo, textos) {
+  if (!catalogo) return null;
+  if (/\/\/[^\n]*$/.test(lineaAntes) || (lineaAntes.split('"').length - 1) % 2 === 1) return null;
+  const mem = lineaAntes.match(/\b([A-Za-z_]\w*)\s*\.\s*(\w*)$/);
+  if (mem) {
+    const g = catalogo.globals.find((x) => x.name === mem[1]);
+    if (!g) return null;
+    const include = faltaInclude(g, textos) ? g.header : null;
+    return {
+      tipo: "miembro",
+      objeto: g.name,
+      items: g.members.map((m, i) => ({
+        name: m.name, kind: "metodo", detail: m.signatures.join("\n"), doc: m.doc, orden: i, include,
+        sinArgumentos: m.signatures.length === 1 && m.params.length === 0,
+      })),
+    };
+  }
+  const pal = lineaAntes.match(/(?:^|[^\w.>:])(JW\w*)$/);
+  if (pal) {
+    return {
+      tipo: "global",
+      items: catalogo.globals.map((g, i) => ({
+        name: g.name, kind: "objeto", detail: g.cls, orden: i,
+        doc: faltaInclude(g, textos) ? `Objeto global del package. Al elegirlo se agrega #include <${g.header}>.` : "Objeto global del package: no se declara otro.",
+        include: faltaInclude(g, textos) ? g.header : null,
+      })),
+    };
+  }
+  return null;
+}
+
 /** true si el FQBN es del JWPLC Basic (paquete publicado jwplc: o local jwplc_local:). */
 function esJwplcBasic(fqbn) {
   return typeof fqbn === "string" && /:jwplcbasic(:|$)/.test(fqbn);
 }
 
-module.exports = { sugerencias, llamadaAbierta, aliasDelSketch, esJwplcBasic, INPUTS, OUTPUTS, BUTTONS };
+module.exports = { sugerencias, sugerenciasApi, faltaInclude, llamadaAbierta, aliasDelSketch, esJwplcBasic, INPUTS, OUTPUTS, BUTTONS };

@@ -9,7 +9,8 @@
 const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
-const { sugerencias, esJwplcBasic } = require("./lib/autocompletado.js");
+const { sugerencias, sugerenciasApi, esJwplcBasic } = require("./lib/autocompletado.js");
+const { buildApiCatalog } = require("./lib/catalogo.js");
 
 const ARDUINO_API = "dankeboy36.vscode-arduino-api";
 let contexto = null; // ArduinoContext de vscode-arduino-api (viene con Arduino IDE ≥ 2.2)
@@ -20,6 +21,73 @@ function placaActiva() {
   if (!contexto) return true;
   const fqbn = contexto.fqbn ?? contexto.boardDetails?.fqbn;
   return fqbn ? esJwplcBasic(fqbn) : true;
+}
+
+// --- Catálogo de la API (objetos JWPLC_* y métodos) leído del package de la placa elegida ---
+let catalogo = null;
+let catalogoDe = "";
+
+function propiedad(props, clave) {
+  if (!props) return undefined;
+  if (Array.isArray(props)) {
+    const l = props.find((x) => typeof x === "string" && x.startsWith(clave + "="));
+    return l ? l.slice(clave.length + 1) : undefined;
+  }
+  return props[clave];
+}
+
+/** Carpeta JWPLC/2.1.0 del package de la placa elegida (publicado o jwplc_local). */
+function carpetaPackage() {
+  const p = propiedad(contexto?.boardDetails?.buildProperties, "runtime.platform.path");
+  if (p && fs.existsSync(path.join(p, "libraries"))) return p;
+  const fqbn = contexto?.fqbn || "";
+  const vendors = fqbn ? [fqbn.split(":")[0]] : ["jwplc_local", "jwplc"];
+  const datos = [contexto?.dataDirPath, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Arduino15"),
+    process.env.HOME && path.join(process.env.HOME, ".arduino15")].filter(Boolean);
+  for (const d of datos) {
+    for (const v of vendors) {
+      const base = path.join(d, "packages", v, "hardware", "esp32");
+      try {
+        const versiones = fs.readdirSync(base).sort().reverse();
+        for (const ver of versiones) if (fs.existsSync(path.join(base, ver, "libraries"))) return path.join(base, ver);
+      } catch (_) {
+        // no instalado
+      }
+    }
+  }
+  return null;
+}
+
+function catalogoActual() {
+  const dir = carpetaPackage();
+  if (!dir) return null;
+  if (dir !== catalogoDe) {
+    catalogoDe = dir;
+    try {
+      catalogo = buildApiCatalog(dir);
+    } catch (_) {
+      catalogo = null;
+    }
+  }
+  return catalogo;
+}
+
+// clangd ya da la API cuando terminó de leer los headers (puede tardar un minuto al abrir un
+// sketch). Para no repetir la lista, se le pregunta primero; si ya trae esos nombres, se calla.
+let consultando = false;
+async function clangdYaLosTiene(doc, pos, nombres, disparador) {
+  consultando = true;
+  try {
+    const espera = new Promise((r) => setTimeout(() => r(null), 1500));
+    const r = await Promise.race([vscode.commands.executeCommand("vscode.executeCompletionItemProvider", doc.uri, pos, disparador), espera]);
+    const items = (r && (r.items || r)) || [];
+    const vistos = new Set(items.map((i) => String(typeof i.label === "string" ? i.label : i.label?.label || "").trim().replace(/\(.*$/, "")));
+    return nombres.some((n) => vistos.has(n));
+  } catch (_) {
+    return false;
+  } finally {
+    consultando = false;
+  }
 }
 
 /** Texto de los archivos del sketch (para los alias #define MARCHA I0_0). */
@@ -42,34 +110,56 @@ function textosDelSketch(doc) {
 }
 
 const TIPO = {
+  metodo: vscode.CompletionItemKind.Method,
+  objeto: vscode.CompletionItemKind.Module,
   pin: vscode.CompletionItemKind.Constant,
   alias: vscode.CompletionItemKind.Variable,
   valor: vscode.CompletionItemKind.Constant,
   tecla: vscode.CompletionItemKind.EnumMember,
 };
 
+function itemDe(s, rango, parentesisDespues) {
+  const item = new vscode.CompletionItem(s.name, TIPO[s.kind] ?? vscode.CompletionItemKind.Value);
+  item.detail = s.detail;
+  if (s.doc) item.documentation = new vscode.MarkdownString(s.doc);
+  // Primero lo del JWPLC: «!» ordena antes que las sugerencias de clangd.
+  item.sortText = `!${String(s.orden).padStart(3, "0")}`;
+  item.filterText = s.name;
+  item.insertText = s.name;
+  if (s.kind === "metodo" && !parentesisDespues) {
+    item.insertText = s.sinArgumentos ? `${s.name}()` : new vscode.SnippetString(`${s.name}($0)`);
+    if (!s.sinArgumentos) item.command = { command: "editor.action.triggerParameterHints", title: "" };
+  }
+  if (s.include) item.additionalTextEdits = [vscode.TextEdit.insert(new vscode.Position(0, 0), `#include <${s.include}>\n`)];
+  if (rango) item.range = rango;
+  item.preselect = s.orden === 0 && s.kind !== "metodo" && s.kind !== "objeto";
+  return item;
+}
+
 const proveedor = {
-  provideCompletionItems(doc, pos) {
-    if (!placaActiva()) return undefined;
+  async provideCompletionItems(doc, pos, _token, ctx) {
+    if (consultando || !placaActiva()) return undefined;
     const palabra = doc.getWordRangeAtPosition(pos, /[A-Za-z_0-9]+/);
     const inicio = palabra ? palabra.start : pos;
+    const rango = palabra ? new vscode.Range(palabra.start, pos) : undefined;
     const desde = new vscode.Position(Math.max(0, pos.line - 40), 0);
     const antes = doc.getText(new vscode.Range(desde, inicio));
-    const lista = sugerencias(antes, textosDelSketch(doc));
-    if (!lista) return undefined;
-    const rango = palabra ? new vscode.Range(palabra.start, pos) : undefined;
-    return lista.map((s) => {
-      const item = new vscode.CompletionItem(s.name, TIPO[s.kind] ?? vscode.CompletionItemKind.Value);
-      item.detail = s.detail;
-      if (s.doc) item.documentation = new vscode.MarkdownString(s.doc);
-      // Primero lo del JWPLC: «!» ordena antes que las sugerencias de clangd.
-      item.sortText = `!${String(s.orden).padStart(3, "0")}`;
-      item.filterText = s.name;
-      item.insertText = s.name;
-      if (rango) item.range = rango;
-      item.preselect = s.orden === 0;
-      return item;
-    });
+    const textos = textosDelSketch(doc);
+
+    // 1) Valor del argumento: digitalWrite( → Q0_x, etc. (clangd no lo hace).
+    if (!ctx || ctx.triggerCharacter !== ".") {
+      const lista = sugerencias(antes, textos);
+      if (lista) return lista.map((s) => itemDe(s, rango));
+    }
+
+    // 2) Objetos JWPLC_* y sus métodos, aunque clangd no esté listo o falte el #include.
+    const linea = doc.lineAt(pos.line).text;
+    const api = sugerenciasApi(linea.slice(0, pos.character), catalogoActual(), textos);
+    if (!api) return undefined;
+    const nombres = api.items.map((x) => x.name);
+    if (await clangdYaLosTiene(doc, pos, nombres, ctx && ctx.triggerCharacter)) return undefined;
+    const parentesisDespues = /^\s*\(/.test(linea.slice(palabra ? palabra.end.character : pos.character));
+    return api.items.map((s) => itemDe(s, rango, parentesisDespues));
   },
 };
 
@@ -86,8 +176,17 @@ async function activate(ctx) {
     { language: "arduino", scheme: "file" },
     { pattern: "**/*.ino" },
   ];
-  // Disparadores «(» «,» y espacio: clangd no los usa, así no se duplican listas.
-  ctx.subscriptions.push(vscode.languages.registerCompletionItemProvider(selector, proveedor, "(", ",", " "));
+  // Disparador «.» también: si clangd ya responde, la extensión se calla (clangdYaLosTiene).
+  ctx.subscriptions.push(vscode.languages.registerCompletionItemProvider(selector, proveedor, "(", ",", " ", "."));
+  // Al cambiar de placa se vuelve a leer el catálogo del package que corresponda.
+  try {
+    if (contexto && typeof contexto.onDidChange === "function") {
+      const d = contexto.onDidChange("fqbn", () => (catalogoDe = ""));
+      if (d) ctx.subscriptions.push(d);
+    }
+  } catch (_) {
+    // versión de la API sin onDidChange
+  }
 }
 
 function deactivate() {}

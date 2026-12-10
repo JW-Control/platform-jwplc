@@ -10,10 +10,10 @@ import json, os, sys, zipfile
 from xml.sax.saxutils import escape
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-ARCHIVOS = ["package.json", "extension.js", "lib/autocompletado.js", "README.md"]
+ARCHIVOS = ["package.json", "extension.js", "lib/autocompletado.js", "lib/catalogo.js", "README.md"]
 
 pkg = json.load(open(os.path.join(AQUI, "package.json"), encoding="utf-8"))
-salida = sys.argv[1] if len(sys.argv) > 1 else os.path.join(AQUI, "jwplc-autocompletado.vsix")
+salida = sys.argv[1] if len(sys.argv) > 1 else os.path.join(AQUI, f"{pkg['name']}-{pkg['version']}.vsix")
 e = lambda s: escape(str(s), {'"': "&quot;"})
 
 manifiesto = f"""<?xml version="1.0" encoding="utf-8"?>

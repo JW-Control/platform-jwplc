@@ -107,3 +107,18 @@ de las librerías».
 - `python3 empaquetar.py` arma el .vsix sin npm. Pruebas: `node --test test/extension.test.cjs`
   (vscode simulado, 6/6).
 - [no verificado] en el Arduino IDE real: falta la prueba de Jeykco en su PC.
+
+### 6.3 Prueba de Jeykco y versión 0.2.0 (09/12 noche)
+
+- [ejecutado por Jeykco] con `JWPLC Basic (Local)` (`boards.local.txt` con `jwplcbasic.name=JWPLC Basic (Local)`,
+  ignorado por git): `digitalRead/digitalWrite` bien, pero tarda en empezar. `JWPLC_ModbusRTU` sin nada.
+- Causa: clangd tarda en leer el preámbulo del core (ESP-IDF completo) al abrir un sketch; mientras tanto solo
+  sugiere palabras del archivo. `JWPLC_ModbusRTU` no necesita `#include` (lo trae `JWPLC_GlobalPeripherals.h`).
+  [ejecutado] clangd 14 sí da sus métodos una vez listo el preámbulo.
+- 0.2.0: la extensión lee el catálogo de la API del package de la placa elegida (`lib/catalogo.js`, parser del
+  Sim) y ofrece objetos `JWPLC_*` y sus métodos al instante; agrega el `#include` si la librería no viene sola
+  (WiFi, Web, MQTT…). Antes pregunta a clangd (`vscode.executeCompletionItemProvider`): si ya trae esos nombres,
+  no repite la lista. Pruebas 8/8.
+- Instalación: el .vsix no puede viajar en el package (el gestor de placas no instala extensiones del IDE). Va en
+  el Setup del HMI Designer, igual que `jwplc-hmi-launcher` (`Build-Vsix.ps1`, `installer.nsh`).
+  [no verificado] Setup en Windows: lo arma el workflow `hmi-designer-windows.yml`.
