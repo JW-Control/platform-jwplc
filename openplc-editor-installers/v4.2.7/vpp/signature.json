@@ -4,14 +4,14 @@
   "keyId": "jwcontrol-2026",
   "packageId": "com.jwcontrol.jwplc-basic",
   "version": "2.1.0-alpha.17",
-  "signedAt": "2026-12-08T17:49:11.818Z",
+  "signedAt": "2026-12-10T15:46:41.613Z",
   "files": {
     "README.md": "f98f113f4095893aca82fbb0a5d750d8a6c383af37e3cbe99691854c96ddb832",
     "assets/jwplcbasic.png": "64c7c2755436f2224c1aa7f4ed535c95339eba3df43dbc93f1f19bf5f1b6fb68",
     "examples/JWPLC_Basic_Blink_Q0_0/README.md": "363bf0ddb193c6d4978e18c3947bf53df755c42704fe383632e8929cad83c52f",
     "examples/JWPLC_Basic_IO_Test_I0_to_Q0/README.md": "c40d37f6963766cb280de09c43ab56f56b74ce5f533beaf06d35e937f37cb747",
     "hal/jwplcbasic-remoteio-slave.cpp": "d8823f51d8a0352017cca20f36057835bf92eacdf7b494733a82e77e63d88d7f",
-    "hal/jwplcbasic.cpp": "f8b1da7fb018fb527f825030d0aa3178c2d921c3b4943477daca5568c9fcf96c",
+    "hal/jwplcbasic.cpp": "0ea18dde910abfa00cc0e3c89884b75df5058cbadc09a9f93fad46ee17454d9e",
     "manifest.json": "bb713c03de537e10aa7326a7e0f10690226d317615faf10a2eb8cead1a9e77a4",
     "screens/backplane.json": "d08edca04da5ed0e66f2de6d0287dbbc45999418cd1d9526432e9172f96edadd",
     "screens/jwplc-basic-remote-io.json": "f2ed17ef99859cf655f4c5d6be369dd4a49760b5c5e649fa688d04f9550090e1",
@@ -19,5 +19,5 @@
     "screens/remote-io-slave.json": "420a5959bbbf1085aba2ec49dbd8c92174c07acbfb4437802723e73383ae3605",
     "screens/serial.json": "e5f8fe2198658dd462a74172c7f997514a681992e6587c9d1a05de586a051dc0"
   },
-  "signature": "T9Molh1GaDcM674cjDYI9/dpBnzU1z0bRFQfUAy99MvenoABmhOcNfynCeshAEskS96CNRfY7C902FE5VYRpCA=="
+  "signature": "ZDgydYWdWppdIAoWySt9aS1EqcgytAAgYtxVh10RTtnKoJIeRQyOj93GZqxr0mE0iXF87PZHjNc9EFMNP7wBCQ=="
 }

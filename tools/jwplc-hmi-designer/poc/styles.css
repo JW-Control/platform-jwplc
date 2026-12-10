@@ -1474,6 +1474,13 @@ body.bottom-collapsed .bottom-tabs { border-bottom: 0; }
   box-shadow: inset 0 0 8px rgba(255, 154, 67, 0.12);
 }
 
+/* «Ajustar lienzo» activo: el lienzo se reajusta solo al cambiar el tamaño del visor. */
+#fitCanvasBtn.vert-btn.fit-locked {
+  color: var(--orange);
+  border-color: var(--orange);
+  background: var(--orange-soft);
+}
+
 .vert-divider {
   height: 1px;
   background: #213443;

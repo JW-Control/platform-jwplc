@@ -133,7 +133,8 @@ namespace
 
     JWPLC_UIMenu page(uint8_t id, const char *title, const JWPLC_UIMenuNode *nodes, uint8_t count)
     {
-        JWPLC_UIMenuColors colors(0xFFFF, 0x0000, 0x07FF, 0x0000, 0x07FF, 0x0000, 0xFD20, 0xFFFF, 0x0000, 0x39E7);
+        // Seleccionada = sólo borde turquesa sobre la tarjeta oscura: texto en blanco (en negro no se lee).
+        JWPLC_UIMenuColors colors(0xFFFF, 0x0000, 0x07FF, 0xFFFF, 0x07FF, 0x0000, 0xFD20, 0xFFFF, 0x0000, 0x39E7);
         JWPLC_UIMenu m = JWPLC_UIMenuField(id, 4, 22, 312, 126, title, nodes, count, 0, 1, false, colors);
         return JWPLC_UIMenuCardStyle(m, 3, 4, 4, 8, true, true);
     }

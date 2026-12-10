@@ -489,6 +489,14 @@
 
   let panX = 0;
   let panY = 0;
+  // «Ajustar lienzo» queda activo: si el visor cambia de tamaño se vuelve a ajustar,
+  // hasta que el usuario hace zoom o mueve el lienzo a mano.
+  let fitLocked = false;
+  let fitInProgress = false;
+  function setFitLocked(on) {
+    fitLocked = !!on;
+    document.getElementById('fitCanvasBtn')?.classList.toggle('fit-locked', fitLocked);
+  }
   let isPanning = false;
   let lastPanPointer = null;
 
@@ -550,6 +558,7 @@
   }
 
   function applyZoom(nextZoom) {
+    if (!fitInProgress) setFitLocked(false);
     const val = Math.max(0.25, Math.min(16, Math.round(nextZoom * 100) / 100));
     zoom = val;
     let opt = zoomSelect.querySelector(`option[value="${val}"]:not([data-fit-option="1"])`);
@@ -571,11 +580,21 @@
 
   function fitCanvas() {
     if (!canvasViewport) return;
+    // Aunque el visor esté oculto (pestaña sin mostrar), queda activo y se ajusta al aparecer.
+    setFitLocked(true);
     const vpRect = canvasViewport.getBoundingClientRect();
     const vpW = vpRect.width;
     const vpH = vpRect.height;
     if (vpW <= 50 || vpH <= 50) return;
+    fitInProgress = true;
+    try {
+      fitCanvasTo(vpW, vpH);
+    } finally {
+      fitInProgress = false;
+    }
+  }
 
+  function fitCanvasTo(vpW, vpH) {
     const topMargin = 72;
     const bottomMargin = 28;
     const leftMargin = 36;
@@ -7050,9 +7069,14 @@
     }
   });
 
-  zoomSelect.addEventListener('change', () => {
+  zoomSelect.addEventListener('change', (event) => {
     zoom = Number(zoomSelect.value);
     render();
+    if (fitInProgress) return;
+    // Solo el usuario apaga «Ajustar lienzo»; un cambio por código (diseño adaptable de
+    // desktop-responsive.js) se corrige volviendo a ajustar.
+    if (event.isTrusted) setFitLocked(false);
+    else if (fitLocked) requestAnimationFrame(() => { if (fitLocked) fitCanvas(); });
   });
   gridToggle.addEventListener('change', render);
   gridSizeSelect?.addEventListener('change', render);
@@ -9189,6 +9213,26 @@
     if (topbarEl) tbObserver.observe(topbarEl);
     if (toolbarEl) tbObserver.observe(toolbarEl);
     if (linkBtnEl) tbObserver.observe(linkBtnEl);
+
+    // Barra lateral, paneles o pestaña de OpenPLC que cambian el ancho del visor sin cambiar la ventana.
+    let fitFrame = 0;
+    let lastVpW = 0;
+    let lastVpH = 0;
+    const fitObserver = new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1]?.contentRect;
+      if (!box) return;
+      const w = Math.round(box.width);
+      const h = Math.round(box.height);
+      if (w === lastVpW && h === lastVpH) return;
+      lastVpW = w;
+      lastVpH = h;
+      if (!fitLocked || fitFrame) return;
+      fitFrame = requestAnimationFrame(() => {
+        fitFrame = 0;
+        if (fitLocked) fitCanvas();
+      });
+    });
+    if (canvasViewport) fitObserver.observe(canvasViewport);
   }
   if (typeof MutationObserver === 'function') {
     const toolbarEl = document.querySelector('.toolbar');
@@ -9298,6 +9342,7 @@
     fitSelection,
     applyZoom,
     setPan: (x, y) => {
+      setFitLocked(false);
       panX = x;
       panY = y;
       updateStageTransform();
