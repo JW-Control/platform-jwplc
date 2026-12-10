@@ -51,64 +51,93 @@ public:
   JW_FRAM(int8_t cs, SPIClass *theSPI = &SPI, uint32_t freq = 1000000);
   JW_FRAM(int8_t clk, int8_t miso, int8_t mosi, int8_t cs);
 
+  /// Arranca la FRAM. En el JWPLC Basic, JWPLC_FRAM ya viene iniciada por el core.
   bool begin(uint32_t forcedSizeBytes = 0);
 
+  /// Tamaño de la FRAM en bytes (8192 en el JWPLC Basic).
   uint32_t size() const;
+  /// Bytes de dirección que usa el chip (2 o 3).
   uint8_t addressSize() const;
+  /// true si el rango addr..addr+len-1 cabe en la FRAM.
   bool isAddressValid(uint32_t addr, size_t len = 1) const;
 
   // API de bajo nivel (write enable manual)
+
+  /// Bajo nivel: habilita o bloquea la escritura (las funciones de alto nivel lo hacen solas).
   bool writeEnable(bool enable);
+  /// Bajo nivel: escribe un byte en addr (requiere writeEnable(true)).
   bool write8(uint32_t addr, uint8_t value);
+  /// Lee un byte de addr.
   uint8_t read8(uint32_t addr);
+  /// Bajo nivel: escribe count bytes desde values en addr (requiere writeEnable(true)).
   bool write(uint32_t addr, const uint8_t *values, size_t count);
+  /// Lee count bytes de addr en values.
   bool read(uint32_t addr, uint8_t *values, size_t count);
 
+  /// Lee el fabricante y el modelo del chip.
   bool getDeviceID(uint8_t *manufacturerID, uint16_t *productID);
+  /// Bajo nivel: registro de estado del chip.
   uint8_t getStatusRegister();
+  /// Bajo nivel: escribe el registro de estado (protección por bloques).
   bool setStatusRegister(uint8_t value);
+  /// Bajo nivel: bytes de dirección del chip (2 o 3).
   void setAddressSize(uint8_t nAddressSize);
 
   // API de alto nivel (write enable automático)
+
+  /// Lee una variable (número, struct…) guardada en addr. Ej.: JWPLC_FRAM.get(0, contador).
   template <typename T>
   bool get(uint32_t addr, T &value);
 
+  /// Guarda una variable (número, struct…) en addr. Ej.: JWPLC_FRAM.put(0, contador).
   template <typename T>
   bool put(uint32_t addr, const T &value);
 
+  /// Como put(), pero solo escribe si el valor guardado es distinto.
   template <typename T>
   bool update(uint32_t addr, const T &value);
 
+  /// Guarda un String en addr (hasta 127 caracteres).
   bool writeString(uint32_t addr, const String &value);
+  /// Lee un String guardado con writeString().
   bool readString(uint32_t addr, String &value, uint8_t maxLen = MAX_TEXT_LENGTH);
 
+  /// Guarda un texto en addr (hasta maxLen caracteres).
   bool writeCString(uint32_t addr, const char *str, uint8_t maxLen = MAX_TEXT_LENGTH);
+  /// Lee un texto guardado con writeCString() en buffer.
   bool readCString(uint32_t addr, char *buffer, size_t bufferSize,
                    uint8_t maxLen = MAX_TEXT_LENGTH);
 
+  /// Guarda un struct con cabecera, versión y suma de control (se valida al leer con readBlock()).
   template <typename T>
   bool writeBlock(uint32_t addr, const T &value, uint8_t version = 1);
 
-  // Como writeBlock(), pero solo escribe si el bloque guardado es distinto
-  // (cabecera válida, misma versión y mismos datos). Devuelve true si quedó
-  // guardado, se haya escrito o no. Sirve para guardar «cuando cambie» sin
-  // copia ni memcmp en el sketch:
-  //   JWPLC_FRAM.updateBlock(DIR_DATOS, datos);
+  /// Como writeBlock(), pero solo escribe si el bloque guardado es distinto
+  /// (cabecera válida, misma versión y mismos datos). Devuelve true si quedó
+  /// guardado, se haya escrito o no. Sirve para guardar «cuando cambie» sin
+  /// copia ni memcmp en el sketch:
+  ///   JWPLC_FRAM.updateBlock(DIR_DATOS, datos);
   template <typename T>
   bool updateBlock(uint32_t addr, const T &value, uint8_t version = 1);
 
+  /// Lee un struct guardado con writeBlock(); false si la cabecera, la versión o la suma no coinciden.
   template <typename T>
   bool readBlock(uint32_t addr, T &value, uint8_t expectedVersion = 1);
 
+  /// Uso interno: el core comparte el bus SPI con la pantalla, Ethernet y SD.
   void setBusLockCallbacks(JW_FRAM_BusLockCallback lockCallback,
                            JW_FRAM_BusUnlockCallback unlockCallback,
                            void *userData = nullptr,
                            uint32_t timeoutMs = 50);
 
+  /// Uso interno: quita el bloqueo del bus SPI.
   void clearBusLockCallbacks();
 
+  /// Mensajes de diagnóstico por el puerto indicado, p. ej. JWPLC_FRAM.enableDebug(Serial).
   void enableDebug(Stream &port);
+  /// Apaga los mensajes de diagnóstico.
   void disableDebug();
+  /// true si los mensajes de diagnóstico están activos.
   bool debugEnabled() const;
 
 private:

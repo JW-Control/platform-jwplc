@@ -88,94 +88,143 @@ public:
 
     explicit JW_RTC(uint8_t address = DEFAULT_ADDRESS);
 
+    /// Arranca el reloj DS3231. En el JWPLC Basic, JWPLC_RTC ya viene iniciado por el core.
     bool begin();
+    /// Arranca el reloj en otros pines I2C (otras placas).
     bool beginWithPins(uint8_t sdaPin, uint8_t sclPin, uint32_t frequencyHz = 400000UL);
+    /// Velocidad del bus I2C (Hz).
     bool setClock(uint32_t frequencyHz);
 
+    /// true si el reloj responde.
     bool isPresent();
 
+    /// Lee fecha y hora en dt. false si falla.
     bool read(DateTime& dt);
+    /// Fecha y hora actuales (campo valid = false si falló).
     DateTime now();
 
+    /// Pone la fecha y hora de dt en el reloj.
     bool write(const DateTime& dt);
 
+    /// Lee la hora como segundos desde 1970.
     bool readUnix(uint32_t& unixTime);
+    /// Pone la hora desde segundos desde 1970.
     bool writeUnix(uint32_t unixTime);
 
+    /// true si la hora del reloj es válida (no se detuvo).
     bool isTimeValid();
+    /// true si el reloj se detuvo (pila agotada o primer arranque).
     bool lostPower();
+    /// Borra el aviso de reloj detenido (después de ponerlo en hora).
     bool clearOscillatorStopFlag();
 
+    /// Temperatura interna del reloj en °C.
     bool readTemperatureC(float& tempC);
+    /// Temperatura interna en centésimas de °C.
     bool readTemperatureCentiC(int16_t& tempCenti);
 
+    /// Avanzado: ajuste fino del oscilador.
     bool getAgingOffset(int8_t& offset);
+    /// Avanzado: ajuste fino del oscilador (-128..127).
     bool setAgingOffset(int8_t offset);
 
+    /// Avanzado: fuerza una medición de temperatura.
     bool forceTemperatureConversion();
 
+    /// Salida de onda cuadrada SQW (Off, Hz1, Hz1024…).
     bool setSquareWave(SquareWaveMode mode, bool batteryBacked = false);
+    /// Activa o apaga la salida de 32 kHz.
     bool set32kHzOutput(bool enable);
+    /// Lee si la salida de 32 kHz está activa.
     bool get32kHzOutput(bool& enable);
 
+    /// Bajo nivel: registro de control.
     bool readControl(uint8_t& value);
+    /// Bajo nivel: escribe el registro de control.
     bool writeControl(uint8_t value);
+    /// Bajo nivel: cambia bits (mask) del registro de control.
     bool updateControl(uint8_t mask, uint8_t value);
 
+    /// Bajo nivel: registro de estado.
     bool readStatus(uint8_t& value);
+    /// Bajo nivel: escribe el registro de estado.
     bool writeStatus(uint8_t value);
+    /// Bajo nivel: cambia bits (mask) del registro de estado.
     bool updateStatus(uint8_t mask, uint8_t value);
 
+    /// Configura la alarma 1 (con segundos).
     bool setAlarm1(const Alarm1Config& cfg);
+    /// Configura la alarma 2 (al minuto).
     bool setAlarm2(const Alarm2Config& cfg);
+    /// Habilita la señal de interrupción de las alarmas 1 y 2.
     bool enableAlarmInterrupts(bool alarm1Enable, bool alarm2Enable);
 
+    /// Lee si la alarma 1 se disparó.
     bool getAlarm1Flag(bool& fired);
+    /// Lee si la alarma 2 se disparó.
     bool getAlarm2Flag(bool& fired);
+    /// Borra el aviso de la alarma 1.
     bool clearAlarm1Flag();
+    /// Borra el aviso de la alarma 2.
     bool clearAlarm2Flag();
+    /// Borra los avisos de ambas alarmas.
     bool clearAlarmFlags();
 
+    /// Lee len bytes de la memoria del reloj (236 bytes con pila).
     bool nvramRead(uint8_t addr, uint8_t* data, size_t len);
+    /// Escribe len bytes en la memoria del reloj (236 bytes con pila).
     bool nvramWrite(uint8_t addr, const uint8_t* data, size_t len);
 
+    /// Lee un byte de la memoria del reloj.
     bool nvramReadByte(uint8_t addr, uint8_t& value);
+    /// Escribe un byte en la memoria del reloj.
     bool nvramWriteByte(uint8_t addr, uint8_t value);
 
+    /// Lee una variable guardada en la memoria del reloj.
     template <typename T>
     bool nvramReadObject(uint8_t addr, T& value)
     {
         return nvramRead(addr, reinterpret_cast<uint8_t*>(&value), sizeof(T));
     }
 
+    /// Guarda una variable en la memoria del reloj.
     template <typename T>
     bool nvramWriteObject(uint8_t addr, const T& value)
     {
         return nvramWrite(addr, reinterpret_cast<const uint8_t*>(&value), sizeof(T));
     }
 
+    /// Último error.
     Error lastError() const;
+    /// Borra el último error.
     void clearError();
 
+    /// Texto de un error.
     static const __FlashStringHelper* errorToString(Error error);
 
-    // Texto del último error, sin escribir «JW_RTC::» en el sketch:
-    //   Serial.println(rtc.lastErrorString());
+    /// Texto del último error, sin escribir «JW_RTC::» en el sketch:
+    ///   Serial.println(rtc.lastErrorString());
     const __FlashStringHelper* lastErrorString() const { return errorToString(_lastError); }
 
-    // Pone el RTC en la fecha y hora en que se compiló el sketch. __DATE__ y
-    // __TIME__ se expanden en el archivo que llama (el sketch), no en la
-    // librería, así que es la hora de esa compilación:
-    //   if (!rtc.isTimeValid()) rtc.setFromBuildTime();
+    /// Pone el RTC en la fecha y hora en que se compiló el sketch. __DATE__ y
+    /// __TIME__ se expanden en el archivo que llama (el sketch), no en la
+    /// librería, así que es la hora de esa compilación:
+    ///   if (!rtc.isTimeValid()) rtc.setFromBuildTime();
     bool setFromBuildTime(const char* buildDate = __DATE__, const char* buildTime = __TIME__);
 
+    /// true si el año es bisiesto.
     static bool isLeapYear(uint16_t year);
+    /// Días del mes (28..31).
     static uint8_t daysInMonth(uint16_t year, uint8_t month);
+    /// true si la fecha y hora de dt existen.
     static bool isValidDateTime(const DateTime& dt);
 
+    /// Convierte segundos desde 1970 a fecha y hora.
     static bool fromUnix(uint32_t unixTime, DateTime& dt);
+    /// Convierte fecha y hora a segundos desde 1970.
     static uint32_t toUnix(const DateTime& dt);
 
+    /// Fecha y hora de compilación en dt.
     static bool fromBuildTime(const char* buildDate, const char* buildTime, DateTime& dt);
 
 private:

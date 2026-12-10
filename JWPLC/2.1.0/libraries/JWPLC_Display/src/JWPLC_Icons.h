@@ -115,7 +115,8 @@ class JWPLC_IconsClass
 {
 public:
     // --- Motores ---
-    // Motor trifásico [24, 32, 48, 64 px]
+
+    /// Motor trifásico [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *motor(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_MOTORES_MOTOR_24;
@@ -123,7 +124,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_MOTORES_MOTOR_48;
         return &JWPLC_ICON_MOTORES_MOTOR_64;
     }
-    // Motorreductor [24, 32, 48, 64 px]
+    /// Motorreductor [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *motorreductor(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_MOTORES_MOTORREDUCTOR_24;
@@ -131,7 +132,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_MOTORES_MOTORREDUCTOR_48;
         return &JWPLC_ICON_MOTORES_MOTORREDUCTOR_64;
     }
-    // Motor dos sentidos [24, 32, 48, 64 px]
+    /// Motor dos sentidos [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *motorDosSentidos(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_MOTORES_MOTOR_DOS_SENTIDOS_24;
@@ -141,7 +142,8 @@ public:
     }
 
     // --- Bombas y ventiladores ---
-    // Bomba [24, 32, 48, 64 px]
+
+    /// Bomba [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *bomba(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_BOMBAS_BOMBA_24;
@@ -149,7 +151,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_BOMBAS_BOMBA_48;
         return &JWPLC_ICON_BOMBAS_BOMBA_64;
     }
-    // Ventilador [24, 32, 48, 64 px]
+    /// Ventilador [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *ventilador(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_BOMBAS_VENTILADOR_24;
@@ -157,7 +159,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_BOMBAS_VENTILADOR_48;
         return &JWPLC_ICON_BOMBAS_VENTILADOR_64;
     }
-    // Compresor [24, 32, 48 px]
+    /// Compresor [24, 32, 48 px]
     static inline const JWPLC_UIIcon *compresor(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_BOMBAS_COMPRESOR_24;
@@ -166,7 +168,8 @@ public:
     }
 
     // --- Pilotos y señales ---
-    // Piloto luminoso [24, 32, 48, 64 px]
+
+    /// Piloto luminoso [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *piloto(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_PILOTOS_PILOTO_24;
@@ -174,7 +177,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_PILOTOS_PILOTO_48;
         return &JWPLC_ICON_PILOTOS_PILOTO_64;
     }
-    // Torre de señalización [24, 32, 48, 64, 96 px]
+    /// Torre de señalización [24, 32, 48, 64, 96 px]
     static inline const JWPLC_UIIcon *baliza(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_PILOTOS_BALIZA_24;
@@ -185,7 +188,8 @@ public:
     }
 
     // --- Válvulas ---
-    // Válvula [24, 32, 48, 64 px]
+
+    /// Válvula [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *valvula(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_VALVULAS_VALVULA_24;
@@ -193,7 +197,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_VALVULAS_VALVULA_48;
         return &JWPLC_ICON_VALVULAS_VALVULA_64;
     }
-    // Válvula motorizada [24, 32, 48, 64 px]
+    /// Válvula motorizada [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *valvulaMotorizada(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_VALVULAS_VALVULA_MOTORIZADA_24;
@@ -201,7 +205,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_VALVULAS_VALVULA_MOTORIZADA_48;
         return &JWPLC_ICON_VALVULAS_VALVULA_MOTORIZADA_64;
     }
-    // Electroválvula [24, 32, 48 px]
+    /// Electroválvula [24, 32, 48 px]
     static inline const JWPLC_UIIcon *valvulaSolenoide(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_VALVULAS_VALVULA_SOLENOIDE_24;
@@ -210,7 +214,8 @@ public:
     }
 
     // --- Tanques y equipos ---
-    // Pistón neumático [24, 32, 48, 64 px]
+
+    /// Pistón neumático [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *piston(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_EQUIPOS_PISTON_24;
@@ -218,7 +223,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_EQUIPOS_PISTON_48;
         return &JWPLC_ICON_EQUIPOS_PISTON_64;
     }
-    // Pistón vertical [24, 32, 48, 64 px]
+    /// Pistón vertical [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *pistonVertical(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_EQUIPOS_PISTON_VERTICAL_24;
@@ -226,7 +231,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_EQUIPOS_PISTON_VERTICAL_48;
         return &JWPLC_ICON_EQUIPOS_PISTON_VERTICAL_64;
     }
-    // Tanque (nivel) [24, 32, 48, 64 px]
+    /// Tanque (nivel) [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *tanque(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_EQUIPOS_TANQUE_24;
@@ -234,7 +239,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_EQUIPOS_TANQUE_48;
         return &JWPLC_ICON_EQUIPOS_TANQUE_64;
     }
-    // Silo / tolva [24, 32, 48, 64 px]
+    /// Silo / tolva [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *silo(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_EQUIPOS_SILO_24;
@@ -242,14 +247,14 @@ public:
         if (size <= 56) return &JWPLC_ICON_EQUIPOS_SILO_48;
         return &JWPLC_ICON_EQUIPOS_SILO_64;
     }
-    // Resistencia / calefactor [24, 32, 48 px]
+    /// Resistencia / calefactor [24, 32, 48 px]
     static inline const JWPLC_UIIcon *resistencia(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_EQUIPOS_RESISTENCIA_24;
         if (size <= 40) return &JWPLC_ICON_EQUIPOS_RESISTENCIA_32;
         return &JWPLC_ICON_EQUIPOS_RESISTENCIA_48;
     }
-    // Agitador / mezclador [24, 32, 48, 64 px]
+    /// Agitador / mezclador [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *agitador(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_EQUIPOS_AGITADOR_24;
@@ -257,7 +262,7 @@ public:
         if (size <= 56) return &JWPLC_ICON_EQUIPOS_AGITADOR_48;
         return &JWPLC_ICON_EQUIPOS_AGITADOR_64;
     }
-    // Cinta transportadora [24, 32, 48, 64 px]
+    /// Cinta transportadora [24, 32, 48, 64 px]
     static inline const JWPLC_UIIcon *transportador(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_EQUIPOS_TRANSPORTADOR_24;
@@ -267,21 +272,22 @@ public:
     }
 
     // --- Sensores ---
-    // Sensor de proximidad [24, 32, 48 px]
+
+    /// Sensor de proximidad [24, 32, 48 px]
     static inline const JWPLC_UIIcon *proximidad(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_SENSORES_PROXIMIDAD_24;
         if (size <= 40) return &JWPLC_ICON_SENSORES_PROXIMIDAD_32;
         return &JWPLC_ICON_SENSORES_PROXIMIDAD_48;
     }
-    // Temperatura [24, 32, 48 px]
+    /// Temperatura [24, 32, 48 px]
     static inline const JWPLC_UIIcon *termometro(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_SENSORES_TERMOMETRO_24;
         if (size <= 40) return &JWPLC_ICON_SENSORES_TERMOMETRO_32;
         return &JWPLC_ICON_SENSORES_TERMOMETRO_48;
     }
-    // Presión [24, 32, 48 px]
+    /// Presión [24, 32, 48 px]
     static inline const JWPLC_UIIcon *manometro(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_SENSORES_MANOMETRO_24;
@@ -290,21 +296,22 @@ public:
     }
 
     // --- Alarmas ---
-    // Alarma [24, 32, 48 px]
+
+    /// Alarma [24, 32, 48 px]
     static inline const JWPLC_UIIcon *alarma(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_ALARMAS_ALARMA_24;
         if (size <= 40) return &JWPLC_ICON_ALARMAS_ALARMA_32;
         return &JWPLC_ICON_ALARMAS_ALARMA_48;
     }
-    // Campana / bocina [24, 32, 48 px]
+    /// Campana / bocina [24, 32, 48 px]
     static inline const JWPLC_UIIcon *campana(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_ALARMAS_CAMPANA_24;
         if (size <= 40) return &JWPLC_ICON_ALARMAS_CAMPANA_32;
         return &JWPLC_ICON_ALARMAS_CAMPANA_48;
     }
-    // Baliza giratoria [24, 32, 48 px]
+    /// Baliza giratoria [24, 32, 48 px]
     static inline const JWPLC_UIIcon *sirena(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_ALARMAS_SIRENA_24;
@@ -313,28 +320,29 @@ public:
     }
 
     // --- Botones y selectores ---
-    // Pulsador [24, 32, 48 px]
+
+    /// Pulsador [24, 32, 48 px]
     static inline const JWPLC_UIIcon *pulsador(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_BOTONES_PULSADOR_24;
         if (size <= 40) return &JWPLC_ICON_BOTONES_PULSADOR_32;
         return &JWPLC_ICON_BOTONES_PULSADOR_48;
     }
-    // Paro de emergencia [24, 32, 48 px]
+    /// Paro de emergencia [24, 32, 48 px]
     static inline const JWPLC_UIIcon *paroEmergencia(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_BOTONES_PARO_EMERGENCIA_24;
         if (size <= 40) return &JWPLC_ICON_BOTONES_PARO_EMERGENCIA_32;
         return &JWPLC_ICON_BOTONES_PARO_EMERGENCIA_48;
     }
-    // Selector 0-1 [24, 32, 48 px]
+    /// Selector 0-1 [24, 32, 48 px]
     static inline const JWPLC_UIIcon *selector(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_BOTONES_SELECTOR_24;
         if (size <= 40) return &JWPLC_ICON_BOTONES_SELECTOR_32;
         return &JWPLC_ICON_BOTONES_SELECTOR_48;
     }
-    // Contacto / interruptor [24, 32, 48 px]
+    /// Contacto / interruptor [24, 32, 48 px]
     static inline const JWPLC_UIIcon *contacto(uint8_t size = 24)
     {
         if (size <= 28) return &JWPLC_ICON_BOTONES_CONTACTO_24;
@@ -342,9 +350,9 @@ public:
         return &JWPLC_ICON_BOTONES_CONTACTO_48;
     }
 
-    // Búsqueda por identificador del catálogo ("motores/motor", "motor", etc.).
-    // Ojo: enlaza TODOS los iconos en todos sus tamaños (~280 KB de flash). Para un
-    // icono conocido usar su método, p. ej. JWPLC_Icons.motor(48).
+    /// Búsqueda por identificador del catálogo ("motores/motor", "motor", etc.).
+    /// Ojo: enlaza TODOS los iconos en todos sus tamaños (~280 KB de flash). Para un
+    /// icono conocido usar su método, p. ej. JWPLC_Icons.motor(48).
     static const JWPLC_UIIcon *get(const char *iconId, uint8_t size = 24);
 };
 

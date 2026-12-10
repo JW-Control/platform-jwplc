@@ -181,66 +181,107 @@ public:
     // Contrato actual: configurar una vez. Una llamada repetida con los mismos
     // parámetros es idempotente; intentar cambiarlos con servidor habilitado
     // devuelve BUSY. EthernetServer todavía no ofrece stop() del listener.
+
+    /// Arranca el servidor Modbus TCP (por defecto Unit ID 1, puerto 502). Se atiende solo: loop() no necesita task().
     bool beginServer(uint8_t unitId = JWPLC_MODBUS_TCP_DEFAULT_UNIT_ID,
                      uint16_t port = JWPLC_MODBUS_TCP_DEFAULT_PORT);
 
     // Debe llamarse con alta frecuencia desde loop() mientras el servicio esté
     // habilitado. Cada pasada limita el trabajo de RX para no monopolizar SPI.
+
+    /// Uso interno: el package atiende el servidor solo.
     void task();
+    /// Uso interno: igual que task().
     void poll();
 
+    /// true si se llamó beginServer().
     bool serverEnabled() const;
+    /// true cuando el servidor escucha (red lista).
     bool serverReady() const;
+    /// true si hay un cliente conectado (SCADA, HMI, PC…).
     bool clientConnected() const;
+    /// Unit ID del servidor.
     uint8_t unitId() const;
+    /// Puerto TCP del servidor (502 por defecto).
     uint16_t port() const;
+    /// Estado del servidor.
     JWPLCModbusTCPServerState serverState() const;
 
+    /// Tiempo máximo para recibir una trama completa (ms).
     void setFrameTimeoutMs(uint32_t timeoutMs);
+    /// Tiempo máximo para recibir una trama completa (ms).
     uint32_t frameTimeoutMs() const;
 
     // Cierre de conexiones inactivas (0 = nunca). Ver
     // JWPLC_MODBUS_TCP_CLIENT_IDLE_TIMEOUT_MS.
+
+    /// Cierra la conexión de un cliente inactivo tras este tiempo (ms; 0 = nunca).
     void setClientIdleTimeoutMs(uint32_t timeoutMs);
+    /// Tiempo de inactividad antes de cerrar la conexión (ms).
     uint32_t clientIdleTimeoutMs() const;
 
     // Unit ID. Por defecto el Server responde a su Unit ID y también a 0 y
     // 255, los valores que usan muchos clientes Modbus TCP para un equipo
     // conectado directamente (Modbus Messaging on TCP/IP, §4.4.2).
     // setStrictUnitId(true) responde solo al Unit ID configurado.
+
+    /// true: responde solo a su Unit ID. Por defecto también responde a 0 y 255.
     void setStrictUnitId(bool strict);
+    /// true si responde solo a su Unit ID.
     bool strictUnitId() const;
 
     // Mapas Server. Coils y Discrete Inputs usan bits empaquetados LSB-first:
     // bit 0 del byte 0 = dirección 0, bit 1 = dirección 1, etc.
+
+    /// Servidor: mapa de bobinas (coils) en bits empaquetados; bit 0 del byte 0 = dirección 0.
     void setCoils(uint8_t *bits, uint16_t count);
+    /// Servidor: cantidad de bobinas del mapa.
     uint16_t coilCount() const;
+    /// Servidor: lee la bobina address del mapa en value. false si no existe.
     bool getCoil(uint16_t address, bool &value) const;
+    /// Servidor: escribe la bobina address del mapa. false si no existe.
     bool setCoil(uint16_t address, bool value);
 
+    /// Servidor: mapa de entradas discretas en bits empaquetados; bit 0 del byte 0 = dirección 0.
     void setDiscreteInputs(const uint8_t *bits, uint16_t count);
+    /// Servidor: cantidad de entradas discretas del mapa.
     uint16_t discreteInputCount() const;
+    /// Servidor: lee la entrada discreta address del mapa en value.
     bool getDiscreteInput(uint16_t address, bool &value) const;
 
+    /// Servidor: mapa de registros holding (el cliente los lee y escribe).
     void setHoldingRegisters(uint16_t *registers, uint16_t count);
+    /// Servidor: cantidad de registros holding del mapa.
     uint16_t holdingRegisterCount() const;
+    /// Servidor: lee el registro holding address en value (p. ej. lo que escribió el cliente).
     bool getHoldingRegister(uint16_t address, uint16_t &value) const;
+    /// Servidor: escribe el registro holding address. false si no existe.
     bool setHoldingRegister(uint16_t address, uint16_t value);
 
+    /// Servidor: mapa de registros de entrada (el cliente solo los lee).
     void setInputRegisters(const uint16_t *registers, uint16_t count);
+    /// Servidor: cantidad de registros de entrada del mapa.
     uint16_t inputRegisterCount() const;
+    /// Servidor: lee el registro de entrada address en value.
     bool getInputRegister(uint16_t address, uint16_t &value) const;
 
+    /// Último error.
     JWPLCModbusTCPError lastError() const;
+    /// Último error en texto.
     const char *lastErrorString() const;
+    /// Contadores de tramas, errores y tiempos.
     const JWPLCModbusTCPStats &stats() const;
+    /// Pone en cero los contadores de stats().
     void resetStats();
 
 #if JWPLC_MODBUS_TCP_ENABLE_PROFILE_HOOKS
+    /// Diagnóstico interno de tiempos.
     JWPLCModbusTCPSchedulerProfile jwplcSchedulerProfile() const;
+    /// Diagnóstico interno: reinicia los tiempos.
     void jwplcSchedulerProfileReset();
 #endif
 
+    /// Imprime el estado, p. ej. printStatus(Serial).
     void printStatus(Print &out) const;
 
 private:

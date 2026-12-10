@@ -20,6 +20,21 @@
 #ifndef Arduino_h
 #define Arduino_h
 
+// Vista del editor (JWPLC Basic). Arduino IDE 2 analiza el sketch con clangd, que
+// siempre es clang (__clang__), mientras que la placa se compila con GCC. Con
+// JWPLC_VISTA_EDITOR, este archivo y esp32-hal-gpio.h le muestran a clangd funciones
+// y constantes documentadas en lugar de las macros de verificación, para que el
+// autocompletado sugiera Q0_x/I0_x y la ayuda salga en español. GCC no entra en
+// ninguna de estas ramas: el binario no cambia. El Sim (JWSIM) usa sus propias macros.
+#if defined(__clang__) && defined(__cplusplus) && defined(JWPLC_BASIC) && !defined(JWSIM)
+#define JWPLC_VISTA_EDITOR 1
+// clang no conoce el Xtensa del ESP32 y analiza como x86: sin esto los headers de
+// ESP-IDF toman la rama RISC-V, falta riscv/rv_utils.h y clangd pierde los avisos.
+#if !defined(__XTENSA__)
+#define __XTENSA__ 1
+#endif
+#endif
+
 #if defined(JWPLC_LIBRARY_DISCOVERY_PHASE) && JWPLC_LIBRARY_DISCOVERY_PHASE
 // Fase de deteccion de librerias de arduino-cli: solo importan #include y #if.
 // Se cargan solo las macros de configuracion (sdkconfig, version, capacidades del SoC, pines).
@@ -199,6 +214,67 @@ constexpr bool jwplc_isEnablePinValue(uint16_t pin)
   return pin == (uint16_t)EN_IO;
 }
 
+#if defined(JWPLC_VISTA_EDITOR)
+// Vista para clangd (ver JWPLC_VISTA_EDITOR al inicio). Con las macros de abajo,
+// clangd mostraba «__builtin_constant_p(...) -> int» como ayuda de digitalWrite(
+// y no sugería los pines; con funciones documentadas muestra la firma en español.
+//
+// Las restricciones se ven en el editor con una segunda declaración marcada
+// «unavailable» que solo se elige cuando el pin es constante y rompe la regla
+// (enable_if): clangd subraya la línea con el mismo texto que da GCC al compilar.
+// Con un pin variable (I0_X[i]) la regla no se evalúa, igual que en GCC. La ayuda
+// de firma solo muestra la función documentada. (diagnose_if no sirve: clangd 14,
+// el del Arduino IDE, descarta ese aviso en archivos con #line como el .ino.cpp.)
+#define JWPLC_VISTA_PROHIBIDO(cond, motivo) \
+  __attribute__((enable_if(cond, ""))) __attribute__((unavailable(motivo)))
+
+/**
+ * Configura un pin. En el JWPLC Basic las entradas I0_0…I0_7 y las salidas
+ * Q0_0…Q0_7 ya vienen configuradas por el core: pinMode() solo hace falta para
+ * otros GPIO (por ejemplo el buzzer).
+ */
+inline void pinMode(uint16_t pin, uint8_t modo)
+{
+  jwplc_pinMode(pin, modo);
+}
+void pinMode(uint16_t pin, uint8_t modo)
+    JWPLC_VISTA_PROHIBIDO(__builtin_constant_p(pin) && jwplc_isEnablePinValue(pin),
+                          "JWPLC Basic: GPIO27 es EN_IO (habilita los reles) y lo maneja el core");
+void pinMode(uint16_t pin, uint8_t modo)
+    JWPLC_VISTA_PROHIBIDO(__builtin_constant_p(pin) && __builtin_constant_p(modo) &&
+                              jwplc_isInputPinValue(pin) && modo == OUTPUT,
+                          "JWPLC Basic: I0_x es una entrada; pinMode(I0_x, OUTPUT) no se permite");
+void pinMode(uint16_t pin, uint8_t modo)
+    JWPLC_VISTA_PROHIBIDO(__builtin_constant_p(pin) && __builtin_constant_p(modo) &&
+                              jwplc_isOutputPinValue(pin) && modo != OUTPUT,
+                          "JWPLC Basic: Q0_x es una salida; pinMode(Q0_x, INPUT) no se permite");
+
+/**
+ * Escribe una salida a relé: Q0_0…Q0_7 (o su alias), HIGH (relé cerrado) o LOW
+ * (relé abierto). Ejemplo: digitalWrite(Q0_0, HIGH);
+ */
+inline void digitalWrite(uint16_t pin, uint8_t valor)
+{
+  jwplc_digitalWrite(pin, valor);
+}
+void digitalWrite(uint16_t pin, uint8_t valor)
+    JWPLC_VISTA_PROHIBIDO(__builtin_constant_p(pin) && jwplc_isEnablePinValue(pin),
+                          "JWPLC Basic: GPIO27 es EN_IO (habilita los reles) y lo maneja el core");
+void digitalWrite(uint16_t pin, uint8_t valor)
+    JWPLC_VISTA_PROHIBIDO(__builtin_constant_p(pin) && jwplc_isInputPinValue(pin),
+                          "JWPLC Basic: I0_x es una entrada; digitalWrite() solo acepta salidas Q0_x");
+
+/**
+ * Lee una entrada: I0_0…I0_7 (o su alias). Devuelve HIGH si el borne tiene señal
+ * y LOW si no. Ejemplo: if (digitalRead(I0_0) == HIGH) { … }
+ */
+inline int digitalRead(uint16_t pin)
+{
+  return jwplc_digitalRead(pin);
+}
+
+#else // GCC: verificación al compilar con macros
+
 #define JWPLC_PIN_IS_CONST(pin) __builtin_constant_p((uint16_t)(pin))
 
 #undef pinMode
@@ -227,6 +303,8 @@ constexpr bool jwplc_isEnablePinValue(uint16_t pin)
 
 #undef digitalRead
 #define digitalRead(pin) jwplc_digitalRead((uint16_t)(pin))
+
+#endif // JWPLC_VISTA_EDITOR
 
 #undef digitalReadBlock
 #define digitalReadBlock(pins) \

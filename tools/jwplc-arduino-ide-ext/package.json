@@ -1,0 +1,28 @@
+{
+  "name": "jwplc-autocompletado",
+  "displayName": "JWPLC Autocompletado",
+  "description": "Autocompletado del JWPLC Basic en Arduino IDE 2: digitalWrite( sugiere Q0_0…Q0_7 y luego HIGH/LOW, digitalRead( las entradas I0_x, JWPLC_Buttons las teclas BTN_*.",
+  "version": "0.2.0",
+  "publisher": "jwcontrol",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JW-Control/platform-jwplc"
+  },
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguage:cpp",
+    "onLanguage:c"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "test": "node --test test/extension.test.cjs",
+    "package": "python3 empaquetar.py"
+  }
+}

@@ -30,55 +30,84 @@ class JWPLC_WiFiClass
 public:
     // Conecta a la red (DHCP salvo que se llame antes a setStaticIP()). Devuelve false si el
     // nombre está vacío o es demasiado largo (máx. 32) o la clave tiene más de 63 caracteres.
+
+    /// Conecta a la red WiFi (DHCP salvo setStaticIP antes). false si el nombre está vacío o pasa de 32, o la clave de 63.
     bool connect(const char *network, const char *password = "");
+    /// Conecta a la red WiFi (DHCP salvo setStaticIP antes). false si el nombre está vacío o pasa de 32, o la clave de 63.
     bool connect(const String &network, const String &password);
+    /// Se desconecta de la red WiFi y deja de reintentar.
     void disconnect();
 
-    // Dirección: DHCP (por defecto) o fija. Se aplica en la próxima conexión.
+    /// Dirección: DHCP (por defecto) o fija. Se aplica en la próxima conexión.
     void useDHCP();
+    /// Dirección fija: ip, puerta de enlace, máscara y DNS. Se aplica en la próxima conexión.
     void setStaticIP(IPAddress ip, IPAddress gateway, IPAddress subnet, IPAddress dns);
-    // Nombre del equipo en la red (por defecto "jwplc-" + 4 hex de la MAC).
+    /// Nombre del equipo en la red (por defecto "jwplc-" + 4 hex de la MAC).
     void setHostname(const char *name);
 
+    /// true si está conectado y con IP.
     bool isReady();
+    /// Estado: WIFI_STATE_OFF, _CONNECTING, _READY, _WRONG_PASSWORD, _NO_NETWORK o _LOST.
     uint8_t state();
+    /// Estado en texto, para mostrarlo en pantalla o en Serial.
     const char *statusString();
+    /// Nombre de la red pedida en connect().
     const char *network();
 
+    /// IP del PLC en la red WiFi.
     IPAddress localIP();
+    /// Puerta de enlace de la red WiFi.
     IPAddress gatewayIP();
+    /// Máscara de subred de la red WiFi.
     IPAddress subnetMask();
+    /// Servidor DNS de la red WiFi.
     IPAddress dnsServerIP();
+    /// MAC del WiFi en texto, p. ej. "24:0A:C4:12:34:56".
     String macAddress();
 
     // Señal: RSSI en dBm (0 sin conexión) y porcentaje aproximado 0-100.
+
+    /// Señal en dBm (0 sin conexión).
     int32_t rssi();
+    /// Señal aproximada de 0 a 100 %.
     uint8_t signalPercent();
 
-    // Cuántas veces se volvió a conectar desde el primer connect().
+    /// Cuántas veces se volvió a conectar desde el primer connect().
     uint32_t reconnects();
 
+    /// Imprime el estado completo del WiFi: printStatus(Serial).
     void printStatus(Stream &out);
 
     // Punto de acceso propio (red del PLC, p. ej. portal de descarga o configuración desde el
     // celular). Puede estar a la vez que connect(). IP del PLC en su red: 192.168.4.1.
     // Devuelve false si el nombre está vacío o pasa de 32 caracteres, o si la clave no está vacía
     // y no tiene entre 8 y 63 caracteres (WPA2). Clave vacía = red abierta.
+
+    /// Crea la red propia del PLC (IP 192.168.4.1). Clave vacía = abierta; si no, de 8 a 63 caracteres.
     bool startAccessPoint(const char *network, const char *password = "");
+    /// Crea la red propia del PLC (IP 192.168.4.1). Clave vacía = abierta; si no, de 8 a 63 caracteres.
     bool startAccessPoint(const String &network, const String &password);
+    /// Apaga la red propia del PLC.
     void stopAccessPoint();
+    /// true si la red propia del PLC está activa.
     bool accessPointReady();
+    /// Nombre de la red propia del PLC.
     const char *accessPointNetwork();
+    /// IP del PLC en su red propia (192.168.4.1).
     IPAddress accessPointIP();
+    /// Cuántos equipos están conectados a la red propia del PLC.
     uint8_t accessPointClients();
 
-    // Texto para el QR «unirse a la red» del punto de acceso, en el mismo formato que el preset
-    // WIFI del HMI Designer: WIFI:T:WPA;S:<red>;P:<clave>;; (o T:nopass). Vacío sin punto de acceso.
-    // Para un QR VARIABLE del Designer: JWPLC_WiFi.qrText().toCharArray(qrTexto, sizeof(qrTexto));
+    /// Texto para el QR «unirse a la red» del punto de acceso, en el mismo formato que el preset
+    /// WIFI del HMI Designer: WIFI:T:WPA;S:<red>;P:<clave>;; (o T:nopass). Vacío sin punto de acceso.
+    /// Para un QR VARIABLE del Designer: JWPLC_WiFi.qrText().toCharArray(qrTexto, sizeof(qrTexto));
     String qrText();
 
     // Interno (tarea y eventos).
+
+    /// Uso interno de la librería: no llamar desde el sketch.
     void serviceInternal();
+    /// Uso interno de la librería: no llamar desde el sketch.
     void onEventInternal(int32_t event, uint8_t reason);
 
 private:

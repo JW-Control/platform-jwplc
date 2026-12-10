@@ -24,14 +24,18 @@ struct JWPLC_MDNSState;
 class JWPLC_MDNSClass
 {
 public:
+    /// Publica el nombre del equipo en la red local: begin("planta1") responde como planta1.local.
     bool begin(const char name[]);
+    /// Publica el nombre del equipo en la red local: begin("planta1") responde como planta1.local.
     bool begin(const String &name);
+    /// Deja de responder al nombre .local.
     void end();
 
-    // "planta1.local" (vacío si no hay nombre).
+    /// "planta1.local" (vacío si no hay nombre).
     String hostname();
+    /// true mientras responde al nombre .local.
     bool isRunning();
-    // Consultas respondidas desde begin() (sirve para comprobar que alguien lo busca).
+    /// Consultas respondidas desde begin() (sirve para comprobar que alguien lo busca).
     uint32_t answerCount();
 
 private:

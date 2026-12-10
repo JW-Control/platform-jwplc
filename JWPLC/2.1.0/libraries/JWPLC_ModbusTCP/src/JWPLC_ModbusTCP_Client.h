@@ -71,75 +71,110 @@ public:
 
     // Configura el endpoint remoto. La conexión se abre de forma lazy al
     // iniciar la primera request y luego se conserva para requests sucesivas.
+
+    /// Configura el servidor remoto: IP, Unit ID (1) y puerto (502). La conexión se abre con la primera petición.
     bool begin(IPAddress serverIP,
                uint8_t unitId = JWPLC_MODBUS_TCP_CLIENT_DEFAULT_UNIT_ID,
                uint16_t port = JWPLC_MODBUS_TCP_CLIENT_DEFAULT_PORT);
+    /// Cierra la conexión y olvida el servidor.
     void end();
 
     // Motor cooperativo. Debe llamarse con alta frecuencia mientras busy().
+
+    /// Atiende el cliente: llamarlo en cada vuelta de loop(), sin delay().
     void task();
+    /// Igual que task() (compatibilidad).
     void poll();
 
     // Lecturas de bits. Igual que JWPLC_ModbusRTU, el destino usa bytes
     // empaquetados LSB-first y los bits sobrantes del último byte se limpian.
+
+    /// Cliente (FC01): pide leer quantity bobinas desde startAddress; no espera. Termina cuando done() da true.
     bool requestReadCoils(uint16_t startAddress,
                           uint16_t quantity,
                           uint8_t *destinationPacked,
                           uint32_t timeoutMs = 1000);
 
+    /// Cliente (FC02): pide leer entradas discretas; no espera.
     bool requestReadDiscreteInputs(uint16_t startAddress,
                                    uint16_t quantity,
                                    uint8_t *destinationPacked,
                                    uint32_t timeoutMs = 1000);
 
     // Lecturas de registros. FC03/FC04 comparten forma de respuesta.
+
+    /// Cliente (FC03): pide leer quantity registros holding desde startAddress en destination; no espera.
     bool requestReadHoldingRegisters(uint16_t startAddress,
                                      uint16_t quantity,
                                      uint16_t *destination,
                                      uint32_t timeoutMs = 1000);
 
+    /// Cliente (FC04): pide leer registros de entrada; no espera.
     bool requestReadInputRegisters(uint16_t startAddress,
                                    uint16_t quantity,
                                    uint16_t *destination,
                                    uint32_t timeoutMs = 1000);
 
     // Writes single. FC05/FC06 comparten respuesta echo address + value.
+
+    /// Cliente (FC05): pide escribir una bobina; no espera.
     bool requestWriteSingleCoil(uint16_t address,
                                 bool value,
                                 uint32_t timeoutMs = 1000);
 
+    /// Cliente (FC06): pide escribir un registro holding; no espera.
     bool requestWriteSingleRegister(uint16_t address,
                                     uint16_t value,
                                     uint32_t timeoutMs = 1000);
 
     // Writes múltiples. Los bits de FC15 se reciben empaquetados LSB-first.
+
+    /// Cliente (FC15): pide escribir varias bobinas (bits empaquetados); no espera.
     bool requestWriteMultipleCoils(uint16_t startAddress,
                                    uint16_t quantity,
                                    const uint8_t *sourcePacked,
                                    uint32_t timeoutMs = 1000);
 
+    /// Cliente (FC16): pide escribir varios registros holding; no espera.
     bool requestWriteMultipleRegisters(uint16_t startAddress,
                                        uint16_t quantity,
                                        const uint16_t *source,
                                        uint32_t timeoutMs = 1000);
 
+    /// true si se llamó begin().
     bool configured() const;
+    /// true si la conexión TCP con el servidor está abierta.
     bool sessionConnected() const;
+    /// true mientras hay una petición en curso.
     bool busy() const;
+    /// true una vez cuando termina la petición (bien o mal).
     bool done() const;
+    /// true si la última petición salió bien.
     bool succeeded() const;
+    /// Estado del cliente.
     JWPLCModbusTCPClientState state() const;
+    /// Resultado de la última petición.
     JWPLCModbusTCPClientError result() const;
+    /// Código de excepción Modbus de la última respuesta (0 = ninguna).
     uint8_t exceptionCode() const;
+    /// ID de la última transacción.
     uint16_t transactionId() const;
+    /// IP del servidor configurado.
     IPAddress serverIP() const;
+    /// Puerto del servidor configurado.
     uint16_t serverPort() const;
+    /// Unit ID del servidor configurado.
     uint8_t unitId() const;
+    /// Borra el resultado de la última petición.
     void clearResult();
 
+    /// Contadores de tramas, errores y tiempos.
     const JWPLCModbusTCPClientStats &stats() const;
+    /// Pone en cero los contadores de stats().
     void resetStats();
+    /// Resultado de la última petición en texto.
     const char *resultString() const;
+    /// Imprime el estado, p. ej. printStatus(Serial).
     void printStatus(Print &out) const;
 
 private:

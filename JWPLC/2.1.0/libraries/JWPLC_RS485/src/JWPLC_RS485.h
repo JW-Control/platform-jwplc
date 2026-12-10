@@ -43,62 +43,102 @@ class JWPLC_RS485Class : public Stream
 public:
     JWPLC_RS485Class();
 
+    /// Abre el RS-485 (A/B). Sin argumentos 115200 8N1; begin(baudios) o begin(baudios, SERIAL_8N1).
     bool begin();
+    /// Abre el RS-485 (A/B). Sin argumentos 115200 8N1; begin(baudios) o begin(baudios, SERIAL_8N1).
     bool begin(uint32_t baud);
+    /// Abre el RS-485 (A/B). Sin argumentos 115200 8N1; begin(baudios) o begin(baudios, SERIAL_8N1).
     bool begin(uint32_t baud, uint32_t config);
+    /// Cierra el RS-485.
     void end();
 
+    /// true si el RS-485 está abierto.
     bool isEnabled() const;
+    /// true cuando el RS-485 está listo.
     bool isReady() const;
 
+    /// Velocidad configurada (baudios).
     uint32_t baudRate() const;
+    /// Velocidad real del puerto (baudios).
     uint32_t effectiveBaudRate() const;
+    /// Formato de trama (SERIAL_8N1…).
     uint32_t config() const;
+    /// true si el transceptor cambia de dirección solo (hardware AutoDirection).
     bool autoDirection() const;
+    /// Diagnóstico: true si el UART usa el reloj APB.
     bool apbClockForced() const;
+    /// Diagnóstico: reloj del UART en texto.
     const char *clockSourceString() const;
+    /// Tamaño del búfer de envío (bytes).
     size_t txBufferSize() const;
+    /// true si writeQueued() puede encolar sin esperar.
     bool queuedWriteSupported() const;
 
+    /// millis() del último byte enviado o recibido.
     uint32_t lastActivityMs() const;
+    /// millis() del último byte recibido.
     uint32_t lastRxActivityMs() const;
+    /// millis() del último byte enviado.
     uint32_t lastTxActivityMs() const;
+    /// true si hubo tráfico en los últimos windowMs ms.
     bool hasRecentActivity(uint32_t windowMs) const;
 
+    /// Pin RX del UART del RS-485.
     int8_t rxPin() const;
+    /// Pin TX del UART del RS-485.
     int8_t txPin() const;
 
+    /// Bytes recibidos esperando lectura.
     int available();
+    /// Próximo byte recibido sin sacarlo (-1 si no hay).
     int peek();
+    /// Lee un byte recibido (-1 si no hay).
     int read();
 
     // Ruta RX por bloques. Lee hasta maxSize bytes actualmente disponibles
     // y agrupa la telemetria de actividad en una sola actualizacion.
+
+    /// Lee hasta maxSize bytes de lo recibido en buffer; devuelve cuántos leyó.
     size_t readAvailable(uint8_t *buffer, size_t maxSize);
 
+    /// Envía un byte o un bloque por RS-485 (espera a que salga).
     size_t write(uint8_t data) override;
+    /// Envía un byte o un bloque por RS-485 (espera a que salga).
     size_t write(const uint8_t *buffer, size_t size) override;
 
     // Ruta aditiva para hardware AutoDirection. Encola y retorna sin flush.
     // Si el hardware no la soporta, cae de forma segura al write bloqueante.
+
+    /// Encola bytes para enviar sin esperar (si el hardware no puede, envía como write()).
     size_t writeQueued(uint8_t data);
+    /// Encola bytes para enviar sin esperar (si el hardware no puede, envía como write()).
     size_t writeQueued(const uint8_t *buffer, size_t size);
 
     using Print::write;
 
+    /// Espera a que salga todo lo enviado.
     void flush();
 
+    /// Avanzado: el puerto como Stream.
     Stream &stream();
+    /// Avanzado: el HardwareSerial interno.
     HardwareSerial &serial();
 
+    /// Último error.
     JWPLCRS485Error lastError() const;
+    /// Último error en texto.
     const char *lastErrorString() const;
+    /// Estado en texto.
     const char *statusString() const;
+    /// Configuración en texto (p. ej. "9600 8N1").
     const char *configString() const;
 
+    /// Imprime el estado, p. ej. JWPLC_RS485.printStatus(Serial).
     void printStatus(Print &out);
 
     // Instancia generica usada como transporte (p. ej. por JWPLC_ModbusRTU).
+
+    /// Avanzado: transporte JW_RS485 interno (lo usa JWPLC_ModbusRTU).
     JW_RS485 &port();
 
 private:

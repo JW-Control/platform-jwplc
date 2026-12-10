@@ -40,6 +40,8 @@ public:
   // =========================
 
   // Modo matriz R x C.
+
+  /// Inicia una botonera en matriz filas x columnas. En el JWPLC Basic, JWPLC_Buttons ya viene iniciada por el core.
   bool begin(const uint8_t *rowPins, uint8_t nRows,
              const uint8_t *colPins, uint8_t nCols,
              const BtnMapItem *map, uint8_t mapLen,
@@ -54,6 +56,8 @@ public:
   // - No se usa mapa.
   // - No se configura ningún pin como OUTPUT.
   // - Cada botón se configura con pinMode(buttonPins[i], inputMode).
+
+  /// Inicia botones directos 1 x N (cada pin con pinMode(pin, inputMode)).
   bool beginDirect(const uint8_t *buttonPins,
                    uint8_t buttonCount,
                    bool invertLogic = false,
@@ -61,16 +65,24 @@ public:
                    uint8_t inputMode = INPUT);
 
   // Ajustes finos (opcionales)
+
+  /// Tiempos de asentamiento y entre filas del barrido de la matriz (µs).
   void setScanDelays(uint16_t settleUs, uint16_t betweenRowsUs);
+  /// Activa o quita la repetición al mantener pulsada la tecla id (BTN_UP, BTN_DOWN…).
   void setRepeatEnabled(uint8_t id, bool enabled);
+  /// Espera en ms antes de la primera repetición al mantener una tecla.
   void setRepeatInitialDelay(uint32_t ms);
 
   // Umbrales por número de repeats, steps y delays.
+
+  /// Perfil de repetición: umbrales, pasos (1/10/100…) y periodos según cuánto se mantiene la tecla.
   void setRepeatProfile(uint16_t thr1, uint16_t thr2, uint16_t thr3,
                         int16_t s1, int16_t s2, int16_t s3, int16_t s4,
                         uint32_t d1, uint32_t d2, uint32_t d3, uint32_t d4);
 
   // Llamar en loop, ideal cada 3-10 ms si no se usa task.
+
+  /// Barre las teclas. Con JWPLC_Buttons el core lo hace solo: no hace falta en loop().
   void update();
 
   // =========================
@@ -78,48 +90,72 @@ public:
   // =========================
   // - En otros micros estas funciones devuelven false / no hacen nada.
   // - Si el task está activo, no necesitas llamar update() en loop.
+
+  /// Barre las teclas en una tarea propia. JWPLC_Buttons ya la tiene activa.
   bool startTask(uint8_t core = 1,
                  uint32_t stackBytes = 4096,
                  uint8_t priority = 1,
                  uint16_t periodMs = 5);
+  /// Detiene la tarea de barrido.
   void stopTask();
+  /// true si la tarea de barrido de la botonera está activa.
   bool taskRunning() const;
+  /// Periodo de barrido de la tarea en ms.
   void setTaskPeriodMs(uint16_t periodMs);
+  /// Periodo de barrido de la botonera en ms.
   uint16_t taskPeriodMs() const;
 
   // =========================
   // Eventos
   // =========================
   // Eventos generados en el último update().
+
+  /// Cantidad de eventos (pulsar, soltar, repetir) del último barrido.
   uint8_t eventCount() const;
+  /// Copia en out el evento número index del último barrido; false si no existe.
   bool getEvent(uint8_t index, BtnEvent &out) const;
 
   // Helpers de estado.
   // pressed()/released() son latcheados y consumibles:
   // si ocurre un PRESS/RELEASE, queda pendiente hasta que lo leas.
+
+  /// true mientras la tecla id está pulsada: BTN_LEFT, BTN_UP, BTN_RIGHT, BTN_ESC, BTN_OK o BTN_DOWN.
   bool isDown(uint8_t id) const;
+  /// true una vez por cada pulsación de la tecla id (BTN_OK…): queda pendiente hasta que se lee.
   bool pressed(uint8_t id) const;
+  /// true una vez cuando se suelta la tecla id: queda pendiente hasta que se lee.
   bool released(uint8_t id) const;
 
-  // Tecla virtual (p. ej. la botonera de JWPLC_Web): mientras está en
-  // true cuenta como pulsada, sin antirrebote, con eventos y repetición normales.
+  /// Tecla virtual (p. ej. la botonera de JWPLC_Web): mientras está en
+  /// true cuenta como pulsada, sin antirrebote, con eventos y repetición normales.
   void setVirtualDown(uint8_t id, bool down);
+  /// true si la tecla id está pulsada de forma virtual (setVirtualDown).
   bool virtualDown(uint8_t id) const;
 
   // Limpieza de estados/eventos pendientes.
+
+  /// Descarta las pulsaciones pendientes de leer con pressed().
   void clearPendingPresses() const;
+  /// Descarta las sueltas pendientes de leer con released().
   void clearPendingReleases() const;
+  /// Descarta las repeticiones pendientes.
   void clearPendingRepeats() const;
+  /// Vacía la lista de eventos del último barrido.
   void clearEventQueue() const;
+  /// Descarta todo lo pendiente: pulsaciones, sueltas, repeticiones y eventos.
   void clearPendingInput() const;
 
   // Helper genérico de eje.
+
+  /// Sube o baja val entre minv y maxv con las teclas decId/incId (con repetición). true si cambió.
   bool applyAxis(uint32_t *val, uint32_t minv, uint32_t maxv,
                  uint8_t decId, uint8_t incId,
                  bool circularWrapOnPress = true,
                  bool snapToStepOnRepeat = true) const;
 
   // Overload cómodo por referencia.
+
+  /// Sube o baja val entre minv y maxv con las teclas decId/incId (con repetición). true si cambió.
   inline bool applyAxis(uint32_t &val, uint32_t minv, uint32_t maxv,
                         uint8_t decId, uint8_t incId,
                         bool circularWrapOnPress = true,
