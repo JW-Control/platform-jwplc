@@ -1,4 +1,5 @@
-// Historial de programas en la microSD (plan A21 §3.8). Solo para la placa: usa JWPLC_SD, JWPLC_RTC y la flash.
+// Historial de programas en la microSD (plan A21 §3.8). Solo para la placa: usa JWPLC_SD y la flash. La fecha de
+// cada versión es la de la PC (fecha_pc_unix del editor): la recuperación no usa el RTC (factory mínima, A21).
 //
 //   /JWPLC/HIST/00017/firmware.bin  imagen de app0
 //   /JWPLC/HIST/00017/proyecto.zip  proyecto de OpenPLC (si vino)
@@ -16,8 +17,32 @@
 
 #include "rec_protocol.h"
 
+// Mensajes por Serial: solo en el build de banco (-DJWREC_SERIAL_LOG). El build publicado no enlaza la UART.
+#if defined(JWREC_SERIAL_LOG)
+#define REC_LOGF(...) Serial.printf(__VA_ARGS__)
+#else
+#define REC_LOGF(...)                                                                                                  \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (false)                                                                                                     \
+            Serial.printf(__VA_ARGS__);                                                                                \
+    } while (0)
+#endif
+
 namespace jwrec
 {
+
+// Fecha civil de una marca «unix» (segundos desde 1970, sin zona: la convención del historial).
+struct CivilTime
+{
+    uint16_t year;
+    uint8_t month;
+    uint8_t day;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t second;
+};
+void civilFromUnix(uint32_t unix, CivilTime &out);
 
 constexpr uint8_t HIST_MAX = 20;
 constexpr uint8_t HIST_NAME = 32;
@@ -82,6 +107,7 @@ private:
     bool _hasProject = false;
     uint8_t _app0Sha[32] = {};
     bool _app0ShaKnown = false;
+    uint32_t _pcUnix = 0; // fecha_pc_unix de la subida en curso
 };
 
 // Imagen de app0: largo y SHA-256 (sin la parte vacía de la partición). false si app0 no tiene imagen válida.

@@ -72,6 +72,7 @@ A21_CFG_PLACA_C5_EDITOR=PASS_PHYSICAL       # caja «Configuración de la placa�
 | D5 | Depurar por USB en el JWPLC | El VPP tiene el canal USB de depuración apagado (`enabledWhen: false`): Connect solo depura por red. ¿Se habilita? |
 | D6 | «Asignar IP» online (P5) | ¿Entra en esta alpha o se deja para después? |
 | D7 | WiFi en la recuperación (plan §3.6) | Falta definir de dónde salen el SSID y la clave, y si la antena del JWPLC Basic está habilitada. Planteado para después de F5. |
+| D8 | Tamaño de la `factory` | Decidido (10/12): solo dos particiones de programa. Hecho con la ruta 1 y sin `coredump`: `app0` 3,5 MB + `factory` 448 KB (recuperación de 427 056 B), probado en placa: caída a la `factory`, subida por red, restaurar de la microSD y rollback (con la corrección de otadata, §10.5). Detalle en `A21_TCP_FACTORY_MINIMA_20261210.md` §10; la ruta 2 (ESP-IDF, 256–320 KB) queda como opción. |
 
 ## 6. Integración con la mejora del HMI y ajustes (2026-12-10)
 

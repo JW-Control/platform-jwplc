@@ -26,7 +26,7 @@ static int checks = 0;
 struct Fake : Platform
 {
     uint32_t now = 1000;
-    uint32_t capacity = 0x2E0000;
+    uint32_t capacity = 0x380000; // app0 de jwplc_app_recovery_4mb
     uint8_t app0 = APP0_EMPTY;
     bool permit = false;
     bool histOk = true;

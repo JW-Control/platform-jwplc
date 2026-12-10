@@ -237,9 +237,9 @@ jwplcbasic.upload.tool=esptool_py
 jwplcbasic.upload.tool.default=esptool_py
 jwplcbasic.upload.tool.network=esp_ota
 
-# A21 (carga por Modbus TCP): app0 de 2,875 MB + recuperación de 1 MB (jwplc_app_recovery_4mb).
+# A21 (carga por Modbus TCP): app0 de 3,5 MB + recuperación mínima de 448 KB (jwplc_app_recovery_4mb).
 # El tamaño máximo y la tabla los fija el menú PartitionScheme (primera opción = la de OpenPLC).
-jwplcbasic.upload.maximum_size=3014656
+jwplcbasic.upload.maximum_size=3670016
 jwplcbasic.upload.maximum_data_size=327680
 jwplcbasic.upload.speed=921600
 jwplcbasic.upload.erase_cmd=
@@ -270,14 +270,14 @@ jwplcbasic.build.loop_core=
 jwplcbasic.build.event_core=
 
 # Esquema de particiones. OpenPLC compila sin opciones en el FQBN: usa la primera.
-# - recovery: programa (2,875 MB) + recuperación por Ethernet (1 MB). NVS, otadata y
-#   coredump en las mismas direcciones que antes: subir no borra la configuración.
+# - recovery: programa (3,5 MB) + recuperación mínima por Ethernet/microSD (448 KB), sin
+#   coredump. NVS y otadata en las mismas direcciones que antes: subir no borra la configuración.
 # - maxapp:   la tabla anterior (3,875 MB, sin recuperación), para sketches de Arduino
 #   que no quepan. Un programa así pisa la recuperación: queda sólo la subida por USB.
-jwplcbasic.menu.PartitionScheme.recovery=Programa 2,9 MB + recuperación por red (recomendado)
+jwplcbasic.menu.PartitionScheme.recovery=Programa 3,5 MB + recuperación por red (recomendado)
 jwplcbasic.menu.PartitionScheme.recovery.build.partitions=jwplc_app_recovery_4mb
-jwplcbasic.menu.PartitionScheme.recovery.upload.maximum_size=3014656
-jwplcbasic.menu.PartitionScheme.recovery.upload.extra_flags=0x2F0000 "{runtime.platform.path}/firmware/JWPLC_Recovery.bin"
+jwplcbasic.menu.PartitionScheme.recovery.upload.maximum_size=3670016
+jwplcbasic.menu.PartitionScheme.recovery.upload.extra_flags=0x390000 "{runtime.platform.path}/firmware/JWPLC_Recovery.bin"
 jwplcbasic.menu.PartitionScheme.maxapp=Programa máximo 3,9 MB (sin recuperación)
 jwplcbasic.menu.PartitionScheme.maxapp.build.partitions=jwplc_max_app_4mb
 jwplcbasic.menu.PartitionScheme.maxapp.upload.maximum_size=4063232

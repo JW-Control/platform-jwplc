@@ -47,19 +47,33 @@ test('la tabla nueva cabe en 4 MB, sin solapes y con las apps alineadas a 64 KB'
   assert(last.offset + last.size <= FLASH_SIZE, 'la tabla pasa de 4 MB');
 });
 
-test('app0 (ota_0) en 0x10000 y la recuperación es la factory en 0x2F0000 con 1 MB', () => {
-  assert.deepStrictEqual(byLabel(recovery, 'app0'), { label: 'app0', type: 'app', subtype: 'ota_0', offset: 0x10000, size: 0x2e0000 });
+test('solo dos apps: app0 (ota_0) en 0x10000 con 3,5 MB y la factory mínima en 0x390000 con 448 KB', () => {
+  assert.deepStrictEqual(byLabel(recovery, 'app0'), { label: 'app0', type: 'app', subtype: 'ota_0', offset: 0x10000, size: 0x380000 });
   const apps = recovery.filter((p) => p.type === 'app');
   assert.deepStrictEqual(apps.map((p) => p.subtype), ['ota_0', 'factory'], 'una sola app de programa y una factory');
   const factory = apps[1];
-  assert.strictEqual(factory.offset, 0x2f0000);
-  assert.strictEqual(factory.size, 0x100000);
+  assert.strictEqual(factory.offset, 0x390000);
+  assert.strictEqual(factory.size, 0x70000);
+  assert.strictEqual(factory.offset + factory.size, FLASH_SIZE, 'la factory llega al final de la flash');
 });
 
-test('nvs, otadata y coredump quedan donde estaban (subir no borra la configuración)', () => {
-  for (const label of ['nvs', 'otadata', 'coredump']) {
+test('solo nvs y otadata como datos, en las direcciones de antes (subir no borra la configuración)', () => {
+  assert.deepStrictEqual(recovery.filter((p) => p.type === 'data').map((p) => p.label), ['nvs', 'otadata']);
+  for (const label of ['nvs', 'otadata']) {
     assert.deepStrictEqual(byLabel(recovery, label), byLabel(maxApp, label), label);
   }
+});
+
+test('boards.txt: la subida USB graba la recuperación en la dirección de la factory', () => {
+  const flags = boardsProp('jwplcbasic.menu.PartitionScheme.recovery.upload.extra_flags') || '';
+  const m = flags.match(/^(0x[0-9A-Fa-f]+)\s+"\{runtime\.platform\.path\}\/firmware\/JWPLC_Recovery\.bin"$/);
+  assert(m, `extra_flags inesperado: ${flags}`);
+  assert.strictEqual(parseInt(m[1], 16), byLabel(recovery, 'factory').offset);
+});
+
+test('firmware/JWPLC_Recovery.bin cabe en la factory', () => {
+  const bin = fs.statSync(path.join(PKG, 'firmware', 'JWPLC_Recovery.bin')).size;
+  assert(bin <= byLabel(recovery, 'factory').size, `${bin} B > ${byLabel(recovery, 'factory').size} B`);
 });
 
 test('boards.txt: la tabla nueva es la predeterminada y el máximo es app0', () => {

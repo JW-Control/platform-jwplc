@@ -5,12 +5,19 @@
   entra sin confirmar; restaurar una versión de la microSD pide OK en la placa. Responde a la búsqueda JWPLC_DISCOVER_V1 (UDP 54880) con
   run=recovery. La lógica del protocolo está en rec_protocol.cpp (probada en la PC); aquí va lo de la placa.
 
-  Se compila con la tabla jwplc_app_recovery_4mb y se graba en 0x2F0000. Nunca se actualiza a sí misma por red.
-  Si el programa pidió «Programas» (configuración de la placa, JWPLC_SysConfig.rebootToPrograms()), arranca con el
-  historial abierto y ESC vuelve al programa.
-  Compilar con -DJWREC_DEV_AUTO_OK acepta las restauraciones sin la botonera: solo para el banco, nunca para publicar.
+  Se compila con la tabla jwplc_app_recovery_4mb y se graba en la partición factory. Nunca se actualiza a sí misma
+  por red. Si el programa pidió «Programas» (configuración de la placa, JWPLC_SysConfig.rebootToPrograms()), arranca
+  con el historial abierto y ESC vuelve al programa.
+
+  Factory mínima (A21, A21_TCP_FACTORY_MINIMA_20261210.md): se compila con el core desde la fuente y
+  -DJWPLC_RECOVERY_BUILD (tools/jwplc-recovery/build-recovery.cjs). Así no se enlazan JWPLC_Display, I2C, RTC, FRAM,
+  RS-485 ni la UART: EN_IO queda en 0 (salidas apagadas) y la pantalla la dibuja este sketch con JWPLC_TFT.
+  Compilar con -DJWREC_DEV_AUTO_OK acepta las restauraciones sin la botonera y con -DJWREC_SERIAL_LOG escribe por
+  Serial: solo para el banco, nunca para publicar.
 */
 #include <Arduino.h>
+#include <JWPLC_GlobalPeripherals.h>
+#include <JWPLC_TFT.h>
 #include <Preferences.h>
 #include <JWPLC_Ethernet.h>
 #include <JWPLC_SysConfig.h>
@@ -190,7 +197,21 @@ public:
         _ota = 0;
         refreshApp0();
     }
-    bool bootApp0() override { return _app0 != nullptr && esp_ota_set_boot_partition(_app0) == ESP_OK; }
+    bool bootApp0() override
+    {
+        if (_app0 == nullptr)
+            return false;
+        // Con una sola partición OTA, esp_ota_set_boot_partition(app0) escribe la secuencia 1 en el otro sector de
+        // otadata. Si se llegó aquí porque app0 no arrancaba, otadata sigue como lo dejó la subida USB (boot_app0.bin:
+        // sector 0, secuencia 1, sin estado): empatan, el bootloader elige el sector 0 y el programa nuevo arranca sin
+        // PENDING_VERIFY, es decir, sin rollback. Elegir antes la factory borra otadata, y así la entrada nueva (sector
+        // 0, estado NEW) es la única. Si se corta la energía entre las dos llamadas, arranca la factory.
+        const esp_partition_t *factory =
+            esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
+        if (factory != nullptr)
+            (void)esp_ota_set_boot_partition(factory);
+        return esp_ota_set_boot_partition(_app0) == ESP_OK;
+    }
     void restartIn(uint32_t ms) override { _restartAt = ::millis() + ms; }
     bool restartDue() const { return _restartAt != 0 && (int32_t)(::millis() - _restartAt) >= 0; }
 
@@ -209,8 +230,7 @@ public:
         ui.revision++;
         char ipText[16];
         formatIp(ipText, sizeof(ipText), ip);
-        Serial.printf("[REC] %s pedido desde %s: OK en la placa para seguir\r\n", restore ? "restaurar" : "subir",
-                      ipText);
+        REC_LOGF("[REC] %s pedido desde %s: OK en la placa para seguir\r\n", restore ? "restaurar" : "subir", ipText);
     }
     void endConfirm() override
     {
@@ -292,7 +312,7 @@ void loadNetConfig()
         memcpy(net.mask, n.mask, 4);
         memcpy(net.gw, n.gw, 4);
         memcpy(net.dns, n.dns, 4);
-        Serial.println("[REC] red de la placa (jwcfg)");
+        REC_LOGF("[REC] red de la placa (jwcfg)\r\n");
     }
     // Sin MAC guardada: la Ethernet propia del ESP32 (la misma que usa el programa), no DE:AD:BE:EF:00:01.
     bool macSet = false;
@@ -343,7 +363,7 @@ void netService()
         JWPLC_Ethernet.setMac(net.mac);
         JWPLC_Ethernet.begin(IPAddress(FACTORY_IP), IPAddress(FACTORY_IP), IPAddress(FACTORY_IP),
                              IPAddress(FACTORY_MASK));
-        Serial.println("[REC] sin DHCP: IP de fábrica 192.168.1.250");
+        REC_LOGF("[REC] sin DHCP: IP de fábrica 192.168.1.250\r\n");
     }
     if (up == netUp)
         return;
@@ -353,8 +373,7 @@ void netService()
     {
         server.begin();
         discovery.begin(DISCOVERY_PORT);
-        Serial.print("[REC] red lista: ");
-        Serial.println(JWPLC_Ethernet.localIP());
+        REC_LOGF("[REC] red lista: %s\r\n", JWPLC_Ethernet.localIP().toString().c_str());
     }
 }
 
@@ -466,9 +485,12 @@ void formatRow(MenuRow &r, const HistEntry &e, uint16_t current)
 {
     snprintf(r.title, sizeof(r.title), "v%u %.21s", (unsigned)e.version, e.project); // 12 px por letra
     char date[20] = "sin fecha";
-    JW_RTC::DateTime dt;
-    if (e.unix != 0 && JW_RTC::fromUnix(e.unix, dt))
+    if (e.unix != 0)
+    {
+        CivilTime dt;
+        civilFromUnix(e.unix, dt);
         snprintf(date, sizeof(date), "%04u-%02u-%02u %02u:%02u", dt.year, dt.month, dt.day, dt.hour, dt.minute);
+    }
     snprintf(r.info, sizeof(r.info), "%s  %lu KB%s%s", date, (unsigned long)((e.fwSize + 1023) / 1024),
              (e.flags & HFLAG_PROJECT) ? "  +proyecto" : "", e.id == current ? "  EN EL PLC" : "");
     r.current = e.id == current;
@@ -503,7 +525,7 @@ void buildMenu()
 void openView(uint8_t view)
 {
     static const char *NAMES[] = {"principal", "historial", "confirmar"};
-    Serial.printf("[REC] pantalla: %s\r\n", NAMES[view % 3]);
+    REC_LOGF("[REC] pantalla: %s\r\n", NAMES[view % 3]);
     menu.view = view;
     if (view == VIEW_LIST)
         buildMenu();
@@ -515,7 +537,7 @@ void leaveToProgram()
 {
     if (platform.app0State() != APP0_EMPTY && !ui.leaving && platform.bootApp0())
     {
-        Serial.println("[REC] ESC en la placa: arranca el programa");
+        REC_LOGF("[REC] ESC en la placa: arranca el programa\r\n");
         ui.leaving = true;
         ui.revision++;
         platform.restartIn(RESTART_DELAY_MS);
@@ -542,7 +564,7 @@ void serviceMenu(bool ok, bool esc, bool up, bool down)
         fromPrograms = true;
         menu.sel = 0;
         menu.top = 0;
-        Serial.println("[REC] Programas: historial abierto");
+        REC_LOGF("[REC] Programas: historial abierto\r\n");
         openView(VIEW_LIST);
         return;
     }
@@ -591,7 +613,8 @@ void serviceMenu(bool ok, bool esc, bool up, bool down)
         else if (ok)
         {
             const uint8_t st = proto.restoreLocal(menu.askId);
-            Serial.printf("[REC] restaurar version %u desde la placa: %u\r\n", (unsigned)menu.askId, st);
+            REC_LOGF("[REC] restaurar version %u desde la placa: %u\r\n", (unsigned)menu.askId, st);
+            (void)st;
             openView(VIEW_MAIN);
         }
         break;
@@ -608,8 +631,8 @@ void serviceButtons()
     const bool up = JWPLC_Buttons.pressed(BTN_UP);
     const bool down = JWPLC_Buttons.pressed(BTN_DOWN);
     if (ok || esc || up || down)
-        Serial.printf("[REC] tecla:%s%s%s%s\r\n", ok ? " OK" : "", esc ? " ESC" : "", up ? " ARRIBA" : "",
-                      down ? " ABAJO" : "");
+        REC_LOGF("[REC] tecla:%s%s%s%s\r\n", ok ? " OK" : "", esc ? " ESC" : "", up ? " ARRIBA" : "",
+                 down ? " ABAJO" : "");
     ui.histReady = platform.history.ready();
     ui.histCount = platform.history.count();
     if (ui.confirm)
@@ -915,9 +938,14 @@ void drawAll(bool force)
     }
 }
 
-} // namespace
+// ---------------------------------------------------------------- ciclo de pantalla (sin JWPLC_Display)
+// Se dibuja cada 200 ms con el bus SPI tomado (beginBatch), como lo hacía el sistema JWPLC: dentro de drawAll() no se
+// habla con el W5500 ni con la SD.
+constexpr uint32_t UI_PERIOD_MS = 200;
+bool tftReady = false;
+uint32_t uiAt = 0;
 
-extern "C" void jwplcUIEnter()
+void screenEnter()
 {
     JWPLC_TFT.fillScreen(JWPLC_TFT_BLACK);
     JWPLC_TFT.fillRect(0, 0, 320, HEADER_H, COLOR_ORANGE);
@@ -926,33 +954,40 @@ extern "C" void jwplcUIEnter()
     drawAll(true);
 }
 
-extern "C" void jwplcUIUpdate()
+void serviceScreen(bool enter)
 {
-    drawAll(false);
+    if (!tftReady || !JWPLC_TFT.beginBatch(50))
+        return;
+    if (enter)
+        screenEnter();
+    else
+        drawAll(false);
+    JWPLC_TFT.endBatch();
 }
 
-extern "C" void jwplcUIExit() {}
+} // namespace
 
 void setup()
 {
+#if defined(JWREC_SERIAL_LOG)
     Serial.begin(115200);
     Serial.println();
-    Serial.println("[REC] JWPLC_Recovery: modo recuperación");
+#endif
+    REC_LOGF("[REC] JWPLC_Recovery: modo recuperación\r\n");
 #if defined(JWREC_DEV_AUTO_OK)
-    Serial.println("[REC] AVISO: build de banco, acepta sin OK en la placa");
+    REC_LOGF("[REC] AVISO: build de banco, acepta sin OK en la placa\r\n");
 #endif
     platform.begin();
     platform.history.begin();
     programsPending = JWPLC_SysConfig.takeProgramsRequest();
     if (programsPending)
-        Serial.println("[REC] pedido del programa: abrir Programas");
+        REC_LOGF("[REC] pedido del programa: abrir Programas\r\n");
     loadNetConfig();
     startNet();
 
-    JWPLC_Display.setIdleReturnMode(IDLE_RETURN_DISABLED);
-    JWPLC_Display.setUserRefreshPeriodMs(200);
-    JWPLC_Display.clearPendingInput();
-    const int16_t h = JWPLC_TFT.height();
+    JWPLC_Buttons.clearPendingInput();
+    tftReady = JWPLC_TFT.begin(100);
+    const int16_t h = tftReady ? JWPLC_TFT.height() : 0;
     if (h >= 120)
     {
         screenH = h;
@@ -960,8 +995,10 @@ void setup()
         const int16_t rows = (int16_t)((footY - 2 - LIST_Y) / ROW_H);
         visibleRows = (uint8_t)(rows < 1 ? 1 : rows > MENU_ROWS ? MENU_ROWS : rows);
     }
-    Serial.printf("[REC] TFT %dx%d, %u filas de historial\r\n", JWPLC_TFT.width(), h, visibleRows);
-    JWPLC_Display.enterUserUI();
+    REC_LOGF("[REC] TFT %s %dx%d, %u filas de historial\r\n", tftReady ? "lista" : "NO RESPONDE",
+             tftReady ? JWPLC_TFT.width() : 0, h, visibleRows);
+    serviceScreen(true);
+    uiAt = millis();
 }
 
 #if defined(JWREC_PROFILE)
@@ -993,14 +1030,25 @@ void loop()
     PROF(1, serveModbus());
     PROF(2, serveDiscovery());
     PROF(3, serviceButtons());
+    // Preparar (respaldo) y restaurar bloquean el loop unos segundos: la pantalla se actualiza antes.
+    const uint8_t phaseNow = proto.phase();
+    if (phaseNow == PH_PREPARING || phaseNow == PH_RESTORING)
+        serviceScreen(false);
     PROF(4, proto.tick());
 #if defined(JWREC_PROFILE)
     lastLoop = micros();
 #endif
+    if (millis() - uiAt >= UI_PERIOD_MS)
+    {
+        uiAt = millis();
+        serviceScreen(false);
+    }
     if (platform.restartDue())
     {
-        Serial.println("[REC] reiniciando");
+        REC_LOGF("[REC] reiniciando\r\n");
+#if defined(JWREC_SERIAL_LOG)
         Serial.flush();
+#endif
         delay(50);
         esp_restart();
     }

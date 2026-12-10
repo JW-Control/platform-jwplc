@@ -13,13 +13,25 @@ extern "C"
 #include "jwplc_peripherals.h"
 }
 
+// Modo recuperación (A21, partición factory): sin RTC ni FRAM. No se crean sus objetos globales, así no se enlazan
+// JW_RTC, JW_FRAM, Adafruit_BusIO ni el I2C que arrastran.
+#if defined(JWPLC_RECOVERY_BUILD)
+#define JWPLC_GP_RTC 0
+#define JWPLC_GP_FRAM 0
+#else
+#define JWPLC_GP_RTC JWPLC_HAS_RTC
+#define JWPLC_GP_FRAM JWPLC_HAS_FRAM
+#endif
+
 // =====================================================
 // RTC global del ecosistema JWPLC
 // =====================================================
 // Esta instancia queda accesible desde el sketch a través del header.
 // La inicialización real del RTC se hace por callback cuando el runtime
 // del package lo solicita.
+#if !defined(JWPLC_RECOVERY_BUILD)
 JW_RTC JWPLC_RTC;
+#endif
 
 // RTC está habilitado cuando JWPLC_HAS_RTC=1; no existe flag interno configurable.
 
@@ -28,7 +40,9 @@ JW_RTC JWPLC_RTC;
 // =====================================================
 // Esta instancia queda accesible desde el sketch a través del header.
 // La inicialización se realiza automáticamente si JWPLC_HAS_FRAM=1.
+#if !defined(JWPLC_RECOVERY_BUILD)
 JW_FRAM JWPLC_FRAM(JWPLC_FRAM_CS, &SPI, JWPLC_SPI_FRAM_HZ);
+#endif
 
 static bool g_framReady = false;
 static bool g_framBeginAttempted = false;
@@ -286,6 +300,7 @@ extern "C" bool jwplcButtonsBeginCallback(void)
 // JW_FRAM sigue siendo una librería reusable. Aquí solo se le inyecta
 // el control del bus SPI compartido del ecosistema JWPLC.
 
+#if JWPLC_GP_FRAM
 static bool jwplcFRAMLockBus(uint32_t timeoutMs, void *userData)
 {
     (void)userData;
@@ -304,10 +319,11 @@ static void jwplcFRAMUnlockBus(void *userData)
     (void)userData;
     jwplcSPI_release();
 }
+#endif
 
 static bool initFRAM()
 {
-#if JWPLC_HAS_FRAM
+#if JWPLC_GP_FRAM
     if (g_framBeginAttempted)
     {
         return g_framReady;
@@ -485,7 +501,7 @@ extern "C" void jwplcDataLogTickCallback(void)
 
 extern "C" bool jwplcRTCBeginCallback(void)
 {
-#if !JWPLC_HAS_RTC
+#if !JWPLC_GP_RTC
     return false;
 #else
     return JWPLC_RTC.begin();
@@ -494,7 +510,7 @@ extern "C" bool jwplcRTCBeginCallback(void)
 
 extern "C" bool jwplcRTCReadCallback(JWPLC_RTCState *rtc)
 {
-#if !JWPLC_HAS_RTC
+#if !JWPLC_GP_RTC
     (void)rtc;
     return false;
 #else

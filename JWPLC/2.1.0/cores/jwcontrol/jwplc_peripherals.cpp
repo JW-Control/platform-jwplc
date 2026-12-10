@@ -583,6 +583,11 @@ void jwplc_digitalWrite(uint16_t pin, uint8_t val)
             return;
         }
 
+#if defined(JWPLC_RECOVERY_BUILD)
+        // La factory mínima no usa el TCA6424A (relés apagados por EN_IO=0):
+        // sin esta rama el driver I2C completo queda enlazado.
+        return;
+#else
         // Protege en una misma región el registro físico y el shadow de
         // JWPLC_IO; el driver TCA usa el mismo mutex recursivo del puente.
         if (jwplcI2C_transactionBegin() != 0)
@@ -629,6 +634,7 @@ void jwplc_digitalWrite(uint16_t pin, uint8_t val)
 
         jwplcI2C_transactionEnd();
         return;
+#endif
     }
 
     if (jwplc_isEnablePin(pin))

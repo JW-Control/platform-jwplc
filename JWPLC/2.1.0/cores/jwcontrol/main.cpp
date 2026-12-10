@@ -277,6 +277,11 @@ void loopTask(void *pvParameters)
 {
   delay(getArduinoSetupWaitTime_ms());
 
+#if defined(JWPLC_RECOVERY_BUILD)
+  // Modo recuperación (partición factory, A21): sin reporte del chip ni Serial0. Así no se enlazan el
+  // driver UART ni chip-debug-report; los avisos del core salen por ets_printf (ROM).
+  initPeripherals();
+#else
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_DEBUG
   printBeforeSetupInfo();
 #else
@@ -292,6 +297,7 @@ void loopTask(void *pvParameters)
 
   initPeripherals();
   jwplcSystemScanIO(); // dejar inputs ya disponibles antes de setup()
+#endif
   setup();
 
   // El hook fuerte del sketch de qualification activa H3E.0B.
@@ -299,6 +305,7 @@ void loopTask(void *pvParameters)
   g_h3e0b_enabled =
       jwplcH3E0BProfilerEnabled();
 
+#if !defined(JWPLC_RECOVERY_BUILD)
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_DEBUG
   printAfterSetupInfo();
 #else
@@ -306,6 +313,7 @@ void loopTask(void *pvParameters)
   {
     printAfterSetupInfo();
   }
+#endif
 #endif
 
   if (initSemaphore != NULL)
@@ -414,6 +422,24 @@ void jwplcSystemTask(void *pvParameters)
     xSemaphoreGive(initSemaphore);
   }
 
+#if defined(JWPLC_RECOVERY_BUILD)
+  // Modo recuperación: sin E/S (EN_IO queda en 0), RTC, DataLog ni pantalla del sistema; solo el servicio de
+  // Ethernet (DHCP, enlace), con el mismo período que el runtime normal.
+  uint32_t lastEthernetTickRec = 0;
+
+  for (;;)
+  {
+    const uint32_t now = millis();
+
+    if ((uint32_t)(now - lastEthernetTickRec) >= getJWPLCEthernetPeriod_ms())
+    {
+      lastEthernetTickRec = now;
+      jwplcEthernetTickCallback();
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(getJWPLCSystemTaskSleep_ms()));
+  }
+#else
   uint32_t lastIoScan = 0;
   uint32_t lastRtcTick = 0;
   uint32_t lastEthernetTick = 0;
@@ -538,6 +564,7 @@ void jwplcSystemTask(void *pvParameters)
 
     vTaskDelay(pdMS_TO_TICKS(getJWPLCSystemTaskSleep_ms()));
   }
+#endif
 }
 
 extern "C" void app_main()

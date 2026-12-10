@@ -1,5 +1,5 @@
 // A21 F0 (banco): marcador de la partición factory.
-// Hace de JWPLC_Recovery hasta la F1: se graba en 0x2F0000 con esptool y sirve para comprobar
+// Hace de JWPLC_Recovery hasta la F1: se graba con esptool en la factory (0x2F0000 en la tabla de F0; hoy 0x390000) y sirve para comprobar
 // que el bootloader cae aquí cuando app0 no es válido o un programa nuevo no se valida.
 // Monitor serie 115200. Órdenes: i = info, a = arrancar app0 como lo hará la recuperación,
 // r = reiniciar. Guía: docs/v2.1.0-alpha.21/A21_TCP_F0_PARTICIONES_20261208.md

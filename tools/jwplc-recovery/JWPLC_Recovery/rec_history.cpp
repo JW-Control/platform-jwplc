@@ -233,10 +233,29 @@ bool app0ImageSha(const esp_partition_t *app0, uint32_t &len, uint8_t sha[32])
     return true;
 }
 
+// La recuperación no usa el RTC (factory mínima): la fecha es la de la PC que manda el editor en la subida.
 uint32_t History::nowUnix() const
 {
-    JW_RTC::DateTime dt = JWPLC_RTC.now();
-    return dt.valid ? JW_RTC::toUnix(dt) : 0;
+    return _pcUnix;
+}
+
+// Días desde 1970-01-01 a fecha civil (algoritmo de H. Hinnant, válido para todo uint32_t).
+void civilFromUnix(uint32_t unix, CivilTime &out)
+{
+    const uint32_t days = unix / 86400U;
+    const uint32_t secs = unix % 86400U;
+    out.hour = (uint8_t)(secs / 3600U);
+    out.minute = (uint8_t)(secs / 60U % 60U);
+    out.second = (uint8_t)(secs % 60U);
+    const uint32_t z = days + 719468U;
+    const uint32_t era = z / 146097U;
+    const uint32_t doe = z - era * 146097U;
+    const uint32_t yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
+    const uint32_t doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
+    const uint32_t mp = (5U * doy + 2U) / 153U;
+    out.day = (uint8_t)(doy - (153U * mp + 2U) / 5U + 1U);
+    out.month = (uint8_t)(mp < 10U ? mp + 3U : mp - 9U);
+    out.year = (uint16_t)(yoe + era * 400U + (out.month <= 2U ? 1U : 0U));
 }
 
 int History::find(uint16_t id) const
@@ -337,7 +356,7 @@ void History::begin()
     for (uint8_t i = 0; _app0ShaKnown && i < _count; i++)
         if (memcmp(_index[i].fwSha, _app0Sha, 32) == 0 && (_current == 0 || _index[i].id == saved))
             _current = _index[i].id; // la guardada si coincide; si no, la más nueva con ese binario
-    Serial.printf("[REC] historial: %u versiones en la microSD, app0 = %u\r\n", _count, _current);
+    REC_LOGF("[REC] historial: %u versiones en la microSD, app0 = %u\r\n", _count, _current);
 }
 
 bool History::writeEntryFiles(const char *dir, const HistEntry &e, const Upload *up, uint32_t ip)
@@ -359,10 +378,13 @@ bool History::writeEntryFiles(const char *dir, const HistEntry &e, const Upload 
     SdPrint m(mf);
     char shaHex[65];
     char date[24] = "";
-    JW_RTC::DateTime dt;
-    if (e.unix != 0 && JW_RTC::fromUnix(e.unix, dt))
+    if (e.unix != 0)
+    {
+        CivilTime dt;
+        civilFromUnix(e.unix, dt);
         snprintf(date, sizeof(date), "%04u-%02u-%02uT%02u:%02u:%02u", dt.year, dt.month, dt.day, dt.hour, dt.minute,
                  dt.second);
+    }
     m.printf("{\n  \"id\": %u,\n  \"version\": %u,\n  \"proyecto\": ", e.id, e.version);
     printJsonString(m, e.project);
     m.printf(",\n  \"fecha\": \"%s\",\n  \"fecha_unix\": %lu,\n", date, (unsigned long)e.unix);
@@ -442,7 +464,7 @@ bool History::backupApp0(const esp_partition_t *app0)
     _index[_count++] = e;
     _current = e.id;
     saveCurrentId(_current);
-    Serial.printf("[REC] historial: programa anterior respaldado como %u\r\n", e.id);
+    REC_LOGF("[REC] historial: programa anterior respaldado como %u\r\n", e.id);
     prune();
     return true;
 }
@@ -452,6 +474,7 @@ bool History::begin(const Upload &up, const esp_partition_t *app0)
     if (!_ready)
         return false;
     abort();
+    _pcUnix = jsonNumber(up.meta, up.metaSize, "fecha_pc_unix");
     backupApp0(app0); // si falla, la subida sigue igual
     removeDir(TMP);
     if (!JWPLC_SD.mkdir(TMP))
@@ -514,7 +537,7 @@ bool History::commit(const Upload &up)
     saveCurrentId(_current);
     memcpy(_app0Sha, e.fwSha, 32);
     _app0ShaKnown = true;
-    Serial.printf("[REC] historial: %s v%u guardado como %u\r\n", e.project, e.version, e.id);
+    REC_LOGF("[REC] historial: %s v%u guardado como %u\r\n", e.project, e.version, e.id);
     prune();
     return true;
 }
@@ -668,7 +691,7 @@ uint8_t History::restore(uint16_t id, const esp_partition_t *app0)
     saveCurrentId(_current);
     memcpy(_app0Sha, e.fwSha, 32);
     _app0ShaKnown = true;
-    Serial.printf("[REC] historial: versión %u restaurada en app0\r\n", id);
+    REC_LOGF("[REC] historial: versión %u restaurada en app0\r\n", id);
     return ST_OK;
 }
 
