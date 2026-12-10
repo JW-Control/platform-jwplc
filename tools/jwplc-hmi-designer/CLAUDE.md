@@ -22,7 +22,7 @@ de `index.html` e inyecta los scripts en orden.
 index.html:      designer-cp437 -> gfx-classic-font -> designer-fonts-data -> designer-fonts -> designer-value-format -> designer-codegen-core -> designer-icon-catalog -> designer-icons-core -> app -> ux-foundation -> designer-codegen
 ux-foundation:   designer-color-editor -> designer-bool -> designer-bar -> designer-zone-indicator -> designer-field-inspector -> (designer-menu, designer-icons, designer-idle) -> designer-field-visibility -> designer-pages -> designer-flasher -> designer-live
 field-visibility: designer-inspector-state, designer-pixelmap-compat -> designer-pixelmap -> designer-pixelmap-stability
-desktop.html:    designer-project, designer-native-project, designer-project-integration-fix, designer-openplc-host -> designer-openplc-bindings (sólo modo OpenPLC),
+desktop.html:    designer-project, designer-native-project, designer-project-integration-fix, designer-openplc-host -> designer-openplc-bindings -> designer-openplc-embedded (sólo modo OpenPLC),
                  designer-pixelmap-workbench/-optimizer/-codegen-guard, desktop-responsive,
                  designer-sketch-guide -> designer-sketch-menu
 ```
@@ -92,8 +92,11 @@ window.JWPLCValueFormat   designer-value-format   formato de VALUE (número, mil
   Diseño/Técnico; un clic sólo selecciona; «Abrir HMI Designer para diseñar» → `JWPLCHMIHost.openEditor()` (reabre la ventana tras cerrarla); con la ventana abierta
   (`onEditorWindow`) queda en sólo lectura. `designer-openplc-host.js` informa los cambios sin guardar (`setDirty`) y
   vuelve a pedir las variables con `onVariablesChanged`. Contrato §9–§10.
-- Tests: `tests/openplc-host-smoke.cjs` (ventana, simula el preload de OpenPLC) y `tests/openplc-bindings-smoke.cjs`
-  (vista de enlaces).
+- Desde 1.5 (07/12/2026) la pestaña lleva el Designer **completo y compacto** (`?host=openplc&view=editor`,
+  `designer-openplc-embedded.js`): sin marca, versión, «Nuevo/Abrir/Guardar», tema ni «Vista Previa»; OpenPLC ya no abre
+  la ventana si el Designer trae ese archivo (si no, sigue la 1.4). Contrato §11.
+- Tests: `tests/openplc-host-smoke.cjs` (ventana, simula el preload de OpenPLC), `tests/openplc-bindings-smoke.cjs`
+  (vista de enlaces) y `tests/openplc-embedded-smoke.cjs` (Designer en la pestaña).
 
 ## Live Bridge: flasheo en un clic (André, 2026-10-20)
 
