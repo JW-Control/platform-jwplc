@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'jwplc-hmi-designer-a17-v37';
+const CACHE_NAME = 'jwplc-hmi-designer-a17-v39';
 const CORE = [
   './desktop.html',
   './index.html',

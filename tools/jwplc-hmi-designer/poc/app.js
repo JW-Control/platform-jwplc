@@ -9215,6 +9215,9 @@
     if (linkBtnEl) tbObserver.observe(linkBtnEl);
 
     // Barra lateral, paneles o pestaña de OpenPLC que cambian el ancho del visor sin cambiar la ventana.
+    // Se ajusta en el cuadro siguiente (como mucho una vez por cuadro). desktop-responsive.js
+    // aplica el cambio de modo en el mismo cuadro que el nuevo ancho, así que el visor cambia
+    // una sola vez y el lienzo no crece y se achica.
     let fitFrame = 0;
     let lastVpW = 0;
     let lastVpH = 0;
@@ -9339,6 +9342,7 @@
     redrawCanvasOnly,
     renderCanvasOnly: redrawCanvasOnly,
     fitCanvas,
+    isFitLocked: () => fitLocked,
     fitSelection,
     applyZoom,
     setPan: (x, y) => {
