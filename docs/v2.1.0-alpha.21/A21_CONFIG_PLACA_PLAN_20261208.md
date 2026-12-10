@@ -11,7 +11,7 @@ A21_CFG_PLACA_NVS=PASS_PHYSICAL   # C1: JWPLC_SysConfig + ganchos en el firmware
 A21_CFG_PLACA_MENU=PASS_PHYSICAL  # C2: pantalla de sistema en JWPLC_Display + JWPLC_SysScreen + HAL (§10)
 A21_CFG_PLACA_C3_PROGRAMAS=PASS_PHYSICAL # «Programas» → recuperación con el historial abierto (§8)
 A21_CFG_PLACA_C4_PIN_RED=PASS_PHYSICAL # C4: PIN en HIST_* por la red (§11)
-A21_CFG_PLACA_C5_EDITOR=IN_PROGRESS # C5: el editor lee la configuración de la placa (§12); falta prueba de la UI
+A21_CFG_PLACA_C5_EDITOR=PASS_PHYSICAL # C5: el editor lee la configuración de la placa (§12); UI probada por el usuario el 2026-12-10
 ```
 
 ## 1. Qué se pide
@@ -384,7 +384,7 @@ Para probar: cambiar el PIN en la pantalla de sistema (Programas › Cambiar PIN
 ## 12. C5: el editor lee la configuración de la placa (2026-12-08)
 
 ```text
-A21_CFG_PLACA_C5_EDITOR=IN_PROGRESS
+A21_CFG_PLACA_C5_EDITOR=PASS_PHYSICAL
 ```
 
 ### 12.1 Protocolo (programa en marcha, Modbus TCP)
@@ -426,7 +426,8 @@ Dos funciones de la extensión JWPLC, fuera del rango del editor de upstream (0x
 - `[ejecutado]` Jest: `board-config.test.ts` y `board-config-view.test.ts` (8 nuevas) y las del módulo y del
   adaptador, 53/53; `tsc --noEmit` limpio; ESLint sin errores en los archivos tocados; `validate:arch` sin
   violaciones nuevas (las 11 que informa no tocan estos archivos).
-- `[no verificado]` la caja en la interfaz del editor (prueba del usuario con `npm run dev`).
+- `[ejecutado]` la caja en la interfaz del editor (prueba del usuario con `npm run dev`, 2026-12-10): PASS.
+  Pendientes y decisiones al cierre: `A21_PENDIENTES_CARGA_MODBUS_TCP_20261210.md`.
 
 ### 12.4 Pendiente
 
