@@ -56,6 +56,7 @@ namespace
     char sIp[18] = "sin red";
     char sNet[22] = "";
     char sRtu[28] = "no usado";
+    char sBus[28] = "sin equipos";
     char macRouter[18] = "";
     char macChip[18] = "";
     // IP actual (la que dio el DHCP): se muestra, sin editar, cuando DHCP está en SÍ.
@@ -107,7 +108,7 @@ namespace
         PROG_COUNT
     };
 
-    JWPLC_UIMenuNode estadoNodes[6];
+    JWPLC_UIMenuNode estadoNodes[7];
     JWPLC_UIMenuNode redNodes[RED_COUNT];
     JWPLC_UIMenuNode rtuNodes[RTU_COUNT];
     JWPLC_UIMenuNode progNodes[PROG_COUNT];
@@ -147,7 +148,8 @@ namespace
         estadoNodes[2] = JWPLC_UIMenuViewText(R, "IP", sIp);
         estadoNodes[3] = JWPLC_UIMenuViewText(R, "Red", sNet);
         estadoNodes[4] = JWPLC_UIMenuViewText(R, "RTU", sRtu);
-        estadoNodes[5] = JWPLC_UIMenuViewText(R, "MAC router", macRouter);
+        estadoNodes[5] = JWPLC_UIMenuViewText(R, "Bus", sBus);
+        estadoNodes[6] = JWPLC_UIMenuViewText(R, "MAC router", macRouter);
 
         redNodes[RED_DHCP] = prot(JWPLC_UIMenuEditBool(R, "DHCP", &dDhcp, "NO", "SI"));
         // DHCP en NO: IP, Máscara, Puerta y DNS editables. DHCP en SÍ: sólo la IP que dio el router, sin editar.
@@ -172,7 +174,7 @@ namespace
         progNodes[PROG_HIST] = prot(JWPLC_UIMenuAction(R, "Historial de la microSD"), CONFIRM_PROGRAMAS);
         progNodes[PROG_PIN] = prot(JWPLC_UIMenuEditPin(R, "Cambiar PIN", newPin, 4), CONFIRM_PIN);
 
-        pages[PAGE_ESTADO] = page(0xE0, "Estado", estadoNodes, 6);
+        pages[PAGE_ESTADO] = page(0xE0, "Estado", estadoNodes, 7);
         pages[PAGE_RED] = page(0xE1, "Red TCP", redNodes, RED_COUNT);
         pages[PAGE_RTU] = page(0xE2, "Modbus RTU", rtuNodes, RTU_COUNT);
         pages[PAGE_PROG] = page(0xE3, "Programas (microSD)", progNodes, PROG_COUNT);
@@ -257,6 +259,12 @@ namespace
     uint8_t rtuFormat = 0;
     uint8_t rtuId = 0;
     bool rtuFromBoard = false;
+    bool busNoted = false;
+    uint8_t busOnline = 0;
+    uint8_t busTotal = 0;
+    uint8_t busOfflineSlot = 0;
+    uint8_t busLoad = 0;
+    uint16_t busRoundMs = 0;
     uint32_t statusAt = 0;
 
     void updateStatus()
@@ -283,6 +291,16 @@ namespace
                      (unsigned)rtuId, rtuFromBoard ? "placa" : "proy.");
         else
             strcpy(sRtu, "no usado");
+
+        // «5/5 30% 120ms» con todos en línea; «4/5 S4 30% 380ms» con el primer slot caído.
+        if (!busNoted || busTotal == 0)
+            strcpy(sBus, "sin equipos");
+        else if (busOnline < busTotal)
+            snprintf(sBus, sizeof(sBus), "%u/%u S%u %u%% %ums", (unsigned)busOnline, (unsigned)busTotal,
+                     (unsigned)busOfflineSlot, (unsigned)busLoad, (unsigned)busRoundMs);
+        else
+            snprintf(sBus, sizeof(sBus), "%u/%u OK %u%% %ums", (unsigned)busOnline, (unsigned)busTotal,
+                     (unsigned)busLoad, (unsigned)busRoundMs);
     }
 
     // ------------------------------------------------------------------ acciones
@@ -428,6 +446,17 @@ void JWPLC_SysScreenClass::noteRtu(uint32_t baud, uint8_t format, uint8_t slaveI
     rtuFormat = format;
     rtuId = slaveId;
     rtuFromBoard = fromBoard;
+}
+
+void JWPLC_SysScreenClass::noteBus(uint8_t online, uint8_t total, uint8_t offlineSlot, uint8_t loadPercent,
+                                   uint16_t roundMs)
+{
+    busNoted = true;
+    busOnline = online;
+    busTotal = total;
+    busOfflineSlot = offlineSlot;
+    busLoad = loadPercent;
+    busRoundMs = roundMs;
 }
 
 void JWPLC_SysScreenClass::noteProgram(const char *text)

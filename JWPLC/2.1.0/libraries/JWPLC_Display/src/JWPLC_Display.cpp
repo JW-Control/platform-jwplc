@@ -546,6 +546,20 @@ static JWPLCIdleScreen::StatusLedState computeAutomaticEthLedState()
     return JWPLCIdleScreen::STATUS_LED_RED;
 }
 
+// Estado agregado del bus, opcional: lo define un maestro con varios equipos (HAL del Backplane de OpenPLC).
+// Devuelve true si lo informa; en error, JWPLC_MODBUS_OK o el error del primer equipo fuera de línea.
+extern "C" bool jwplcBusAggregateError(uint8_t *error) __attribute__((weak));
+
+static JWPLCModbusRTUError busModbusError()
+{
+    uint8_t aggregate = JWPLC_MODBUS_OK;
+    if (jwplcBusAggregateError != nullptr && jwplcBusAggregateError(&aggregate))
+    {
+        return static_cast<JWPLCModbusRTUError>(aggregate);
+    }
+    return JWPLC_ModbusRTU.lastError();
+}
+
 static const char *computeAutomaticBusDiagnosticCode()
 {
     if (!JWPLC_RS485.isEnabled())
@@ -571,7 +585,7 @@ static const char *computeAutomaticBusDiagnosticCode()
 
     // Modbus es opcional. NOT_STARTED/DISABLED significan que RS-485 crudo
     // puede estar perfectamente operativo, por lo que no se marcan como error.
-    switch (JWPLC_ModbusRTU.lastError())
+    switch (busModbusError())
     {
     case JWPLC_MODBUS_OK:
     case JWPLC_MODBUS_DISABLED:

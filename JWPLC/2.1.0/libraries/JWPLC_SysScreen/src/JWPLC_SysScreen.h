@@ -1,7 +1,7 @@
 // JWPLC_SysScreen: pantalla de sistema del JWPLC Basic (A21 C2).
 //
 // ESC + OK juntos 3 s la abren desde la IDLE o el HMI del proyecto (JWPLC_Display). Páginas, con ◄► en la raíz:
-//   Estado     PLC, programa, IP, red, RTU y MAC (sólo lectura)
+//   Estado     PLC, programa, IP, red, RTU, bus del Backplane y MAC (sólo lectura)
 //   Red TCP    DHCP; con DHCP en NO, IP / máscara / puerta / DNS; MAC router y chip; origen; usar la del proyecto; aplicar
 //   Modbus RTU baudios, formato, ID; origen; usar la del proyecto; aplicar
 //   Programas  historial de la microSD (reinicia en la recuperación), cambiar el PIN
@@ -25,6 +25,9 @@ public:
     void noteRtu(uint32_t baud, uint8_t format, uint8_t slaveId, bool fromBoard);
     void noteProgram(const char *text);
     void notePlcRunning(bool running);
+    // Maestro RS-485 del Backplane: equipos en línea de total, primer slot fuera de línea (0 = ninguno), carga del
+    // bus en % y ronda en ms (tiempo de bus para atender a todos una vez).
+    void noteBus(uint8_t online, uint8_t total, uint8_t offlineSlot, uint8_t loadPercent, uint16_t roundMs);
 };
 
 extern JWPLC_SysScreenClass JWPLC_SysScreen;

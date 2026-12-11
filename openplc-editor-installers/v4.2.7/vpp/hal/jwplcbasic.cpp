@@ -778,6 +778,9 @@ struct JWPLCRemoteSlot
 
     bool online;
     uint8_t consecutiveFailures;
+    // A21 S3: error de la última transacción fallida y duración del último ciclo del slot.
+    uint8_t lastError;
+    uint32_t lastCycleUs;
 
     // Entradas del modulo forzadas por el debugger, para su pantalla IDLE.
     // appliedInputs: ultimo valor que el HAL escribio en los %IX del modulo.
@@ -1380,6 +1383,9 @@ struct JWPLCGenericBlock
     uint8_t lastError;
     uint32_t okCount;
     uint32_t failCount;
+    // A21 S3: tiempo de bus del ciclo en curso y del último (suma de sus transacciones).
+    uint32_t cycleBusyUs;
+    uint32_t lastCycleUs;
 };
 
 static JWPLCGenericBlock jwplcGenericBlocks[JWPLC_GENERIC_MAX_BLOCKS] = {};
@@ -1387,6 +1393,7 @@ static uint8_t jwplcGenericCount = 0;
 static uint8_t jwplcGenericNext = 0;
 static uint8_t jwplcGenericCurrent = 0;
 static bool jwplcGenericBusy = false;
+static uint32_t jwplcGenericTxStartUs = 0;
 
 static inline bool jwplcGenericIsWrite(uint8_t kind)
 {
@@ -1768,6 +1775,17 @@ static bool jwplcLoadGenericBlocks()
     return jwplcGenericCount > 0;
 }
 
+// Fuera de línea se sondea como mucho una vez por JWPLC_REMOTE_OFFLINE_PROBE_INTERVAL_MS.
+static uint32_t jwplcGenericPeriodMs(const JWPLCGenericBlock &block)
+{
+    uint32_t periodMs = block.periodMs;
+    if (!block.online && periodMs < JWPLC_REMOTE_OFFLINE_PROBE_INTERVAL_MS)
+    {
+        periodMs = JWPLC_REMOTE_OFFLINE_PROBE_INTERVAL_MS;
+    }
+    return periodMs;
+}
+
 static bool jwplcGenericDue(const JWPLCGenericBlock &block, uint32_t nowMs)
 {
     if (!block.started || block.cycleActive)
@@ -1775,11 +1793,7 @@ static bool jwplcGenericDue(const JWPLCGenericBlock &block, uint32_t nowMs)
         return true;
     }
 
-    uint32_t periodMs = block.periodMs;
-    if (!block.online && periodMs < JWPLC_REMOTE_OFFLINE_PROBE_INTERVAL_MS)
-    {
-        periodMs = JWPLC_REMOTE_OFFLINE_PROBE_INTERVAL_MS;
-    }
+    const uint32_t periodMs = jwplcGenericPeriodMs(block);
     if ((uint32_t)(nowMs - block.lastStartMs) >= periodMs)
     {
         return true;
@@ -1849,10 +1863,22 @@ static bool jwplcGenericStartNext()
         if (!block.cycleActive)
         {
             jwplcGenericSnapshotOutputs(block);
+            // A21 S3: un inicio por período cumplido cuenta desde el vencimiento, no desde la hora real
+            // (esperar el turno del Remote I/O no acumula atraso); uno «al cambiar» o muy atrasado, desde ahora.
+            const uint32_t periodMs = jwplcGenericPeriodMs(block);
+            const uint32_t sinceMs = (uint32_t)(nowMs - block.lastStartMs);
+            if (block.started && sinceMs >= periodMs && sinceMs < 2U * periodMs)
+            {
+                block.lastStartMs += periodMs;
+            }
+            else
+            {
+                block.lastStartMs = nowMs;
+            }
             block.cursor = 0;
             block.cycleActive = true;
             block.started = true;
-            block.lastStartMs = nowMs;
+            block.cycleBusyUs = 0;
         }
 
         // Motor ocupado: el ciclo sigue pendiente y se reintenta en el próximo servicio.
@@ -1864,6 +1890,7 @@ static bool jwplcGenericStartNext()
         jwplcGenericCurrent = index;
         jwplcGenericNext = (uint8_t)((index + 1) % jwplcGenericCount);
         jwplcGenericBusy = true;
+        jwplcGenericTxStartUs = micros();
         return true;
     }
 
@@ -1877,6 +1904,7 @@ static void jwplcGenericFinish()
     block.lastError = (uint8_t)JWPLC_ModbusRTU.masterResult();
     JWPLC_ModbusRTU.clearMasterResult();
     jwplcGenericBusy = false;
+    block.cycleBusyUs += (uint32_t)(micros() - jwplcGenericTxStartUs);
 
     if (succeeded)
     {
@@ -1907,11 +1935,13 @@ static void jwplcGenericFinish()
         }
 
         block.cycleActive = false;
+        block.lastCycleUs = block.cycleBusyUs;
         return;
     }
 
     // Un fallo corta el ciclo: el siguiente arranca con una foto nueva.
     block.cycleActive = false;
+    block.lastCycleUs = block.cycleBusyUs;
     ++block.failCount;
     if (block.consecutiveFailures < 0xFF)
     {
@@ -2070,9 +2100,17 @@ static bool jwplcOfflineProbeStarted = false;
 // mientras haya slots Remote I/O esperando el bus.
 static bool jwplcRemoteAtSlotStart = true;
 static bool jwplcGenericTurnUsed = false;
+// A21 S3: ciclo del slot Remote I/O en curso, para medir su duración.
+static bool jwplcRemoteCycleOpen = false;
+static uint32_t jwplcRemoteCycleStartUs = 0;
 
 static void jwplcRemoteTransactionStarted()
 {
+    if (jwplcRemoteAtSlotStart)
+    {
+        jwplcRemoteCycleStartUs = micros();
+        jwplcRemoteCycleOpen = true;
+    }
     jwplcRemoteAtSlotStart = false;
     jwplcGenericTurnUsed = false;
 }
@@ -2083,6 +2121,11 @@ static void jwplcRemoteTransactionStarted()
 // modulos desconectados no retrasen las escrituras a los modulos sanos.
 static void jwplcAdvanceRemoteSlot()
 {
+    if (jwplcRemoteCycleOpen)
+    {
+        jwplcRemoteSlots[jwplcRemoteCurrent].lastCycleUs = (uint32_t)(micros() - jwplcRemoteCycleStartUs);
+        jwplcRemoteCycleOpen = false;
+    }
     jwplcRemoteAtSlotStart = true;
     const uint32_t nowMs = millis();
     const bool probeDue =
@@ -2112,6 +2155,8 @@ static void jwplcAdvanceRemoteSlot()
     jwplcRemotePhase = JWPLC_REMOTE_IDLE;
 }
 
+static void jwplcBusLoadSample();
+
 static void jwplcServiceRemoteRtu()
 {
     if (!jwplcRemoteEnabled)
@@ -2121,6 +2166,7 @@ static void jwplcServiceRemoteRtu()
 
     JWPLC_ModbusRTU.task();
     jwplcTimingOnService();
+    jwplcBusLoadSample();
 
     // A21 S1: bloque genérico en vuelo, o turno para iniciar uno.
     if (jwplcGenericBusy)
@@ -2165,6 +2211,7 @@ static void jwplcServiceRemoteRtu()
         {
             const bool fc15Succeeded = JWPLC_ModbusRTU.masterSucceeded();
             if (timingSlot) jwplcTimingOnFc15Done(fc15Succeeded);
+            remote.lastError = (uint8_t)JWPLC_ModbusRTU.masterResult();
             JWPLC_ModbusRTU.clearMasterResult();
             jwplcRecordRemoteResult(remote, fc15Succeeded);
 
@@ -2206,6 +2253,7 @@ static void jwplcServiceRemoteRtu()
         {
             const bool fc01Succeeded = JWPLC_ModbusRTU.masterSucceeded();
             if (timingSlot) jwplcTimingOnFc01Done(fc01Succeeded);
+            remote.lastError = (uint8_t)JWPLC_ModbusRTU.masterResult();
             JWPLC_ModbusRTU.clearMasterResult();
             jwplcUpdateRemoteFeedback(remote, fc01Succeeded);
             jwplcRecordRemoteResult(remote, fc01Succeeded);
@@ -2241,6 +2289,7 @@ static void jwplcServiceRemoteRtu()
         {
             const bool fc02Succeeded = JWPLC_ModbusRTU.masterSucceeded();
             if (timingSlot) jwplcTimingOnFc02Done(fc02Succeeded);
+            remote.lastError = (uint8_t)JWPLC_ModbusRTU.masterResult();
             JWPLC_ModbusRTU.clearMasterResult();
             jwplcRecordRemoteResult(remote, fc02Succeeded);
 
@@ -2300,6 +2349,137 @@ static void jwplcServiceRemoteRtu()
     }
 }
 
+// ---------------------------------------------------------------------------
+// A21 S3: estado del bus para la IDLE (indicador BUS) y la pantalla de sistema.
+//
+// Carga: fracción del tiempo con una transacción en vuelo, en ventanas de 2 s.
+// Ronda: tiempo de bus que piden todos los equipos una vez (suma del último
+// ciclo de cada slot Remote I/O y de cada bloque genérico); un período más
+// corto que la ronda no se puede cumplir.
+// ---------------------------------------------------------------------------
+static constexpr uint32_t JWPLC_BUS_LOAD_WINDOW_US = 2000000UL;
+static bool jwplcBusLoadStarted = false;
+static bool jwplcBusLoadWasBusy = false;
+static uint32_t jwplcBusLoadLastUs = 0;
+static uint32_t jwplcBusLoadWindowStartUs = 0;
+static uint32_t jwplcBusLoadBusyUs = 0;
+static uint8_t jwplcBusLoadPercent = 0;
+
+static void jwplcBusLoadSample()
+{
+    const uint32_t nowUs = micros();
+    if (!jwplcBusLoadStarted)
+    {
+        jwplcBusLoadStarted = true;
+        jwplcBusLoadLastUs = nowUs;
+        jwplcBusLoadWindowStartUs = nowUs;
+        jwplcBusLoadWasBusy = JWPLC_ModbusRTU.masterBusy();
+        return;
+    }
+
+    if (jwplcBusLoadWasBusy)
+    {
+        jwplcBusLoadBusyUs += (uint32_t)(nowUs - jwplcBusLoadLastUs);
+    }
+    jwplcBusLoadLastUs = nowUs;
+    jwplcBusLoadWasBusy = JWPLC_ModbusRTU.masterBusy();
+
+    const uint32_t windowUs = (uint32_t)(nowUs - jwplcBusLoadWindowStartUs);
+    if (windowUs >= JWPLC_BUS_LOAD_WINDOW_US)
+    {
+        const uint32_t percent = (uint32_t)(((uint64_t)jwplcBusLoadBusyUs * 100U) / windowUs);
+        jwplcBusLoadPercent = (uint8_t)(percent > 100U ? 100U : percent);
+        jwplcBusLoadBusyUs = 0;
+        jwplcBusLoadWindowStartUs = nowUs;
+    }
+}
+
+struct JWPLCBusSummary
+{
+    uint8_t total;
+    uint8_t offline;
+    uint8_t offlineSlot;
+    uint8_t offlineError;
+    uint32_t roundUs;
+};
+
+// Un bloque genérico cuenta como fuera de línea tras los fallos seguidos que
+// lo sacan de línea; antes de la primera respuesta todavía no.
+static inline bool jwplcGenericOffline(const JWPLCGenericBlock &block)
+{
+    return !block.online && block.consecutiveFailures >= JWPLC_REMOTE_OFFLINE_FAILURES;
+}
+
+static JWPLCBusSummary jwplcBusSummary()
+{
+    JWPLCBusSummary summary = {};
+
+    for (uint8_t i = 0; i < jwplcRemoteSlotCount; ++i)
+    {
+        const JWPLCRemoteSlot &remote = jwplcRemoteSlots[i];
+        ++summary.total;
+        summary.roundUs += remote.lastCycleUs;
+        if (!remote.online && summary.offline++ == 0)
+        {
+            summary.offlineSlot = remote.slot;
+            summary.offlineError = remote.lastError;
+        }
+    }
+
+    for (uint8_t i = 0; i < jwplcGenericCount; ++i)
+    {
+        const JWPLCGenericBlock &block = jwplcGenericBlocks[i];
+        ++summary.total;
+        summary.roundUs += block.lastCycleUs;
+        if (jwplcGenericOffline(block) && summary.offline++ == 0)
+        {
+            summary.offlineSlot = block.slot;
+            summary.offlineError = block.lastError;
+        }
+    }
+
+    if (summary.offline > 0 && summary.offlineError == JWPLC_MODBUS_OK)
+    {
+        summary.offlineError = JWPLC_MODBUS_TIMEOUT;
+    }
+    return summary;
+}
+
+// Lo consulta JWPLC_Display (símbolo débil) para el indicador BUS: con algún
+// equipo fuera de línea, rojo fijo con el error de ese equipo; con todos en
+// línea, OK aunque falle una transacción suelta.
+extern "C" bool jwplcBusAggregateError(uint8_t *error)
+{
+    if (!jwplcRemoteEnabled || error == NULL)
+    {
+        return false;
+    }
+
+    const JWPLCBusSummary summary = jwplcBusSummary();
+    *error = summary.offline > 0 ? summary.offlineError : (uint8_t)JWPLC_MODBUS_OK;
+    return true;
+}
+
+static void jwplcBusNoteSysScreen()
+{
+    static uint32_t lastNoteMs = 0;
+    const uint32_t nowMs = millis();
+    if ((uint32_t)(nowMs - lastNoteMs) < 500UL)
+    {
+        return;
+    }
+    lastNoteMs = nowMs;
+
+    const JWPLCBusSummary summary = jwplcBusSummary();
+    const uint32_t roundMs = (summary.roundUs + 500UL) / 1000UL;
+    JWPLC_SysScreen.noteBus(
+        (uint8_t)(summary.total - summary.offline),
+        summary.total,
+        summary.offlineSlot,
+        jwplcBusLoadPercent,
+        (uint16_t)(roundMs > 0xFFFFUL ? 0xFFFFUL : roundMs));
+}
+
 // Alpha7.18: atiende el Backplane durante el tiempo ocioso del scan.
 // Es cooperativo, single-thread y no bloqueante. Los hooks existentes en
 // updateInputBuffers/updateOutputBuffers se conservan como puntos de respaldo.
@@ -2318,6 +2498,7 @@ void hardwareService()
     {
         return;
     }
+    jwplcBusNoteSysScreen();
 
     static uint32_t lastIdleServiceUs = 0;
     const uint32_t nowUs = micros();

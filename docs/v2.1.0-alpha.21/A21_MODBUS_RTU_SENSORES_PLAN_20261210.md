@@ -11,7 +11,7 @@ A21_RTU_SENSORES_PLAN=IN_PROGRESS      # este documento, esperando las decisione
 A21_RTU_S0_EDITOR_MANIFEST=PASS       # sin cambios de código en el editor; UI vista por el usuario. Ver A21_RTU_S0_EDITOR_MANIFEST_20261210.md
 A21_RTU_S1_LEER_REGISTROS=PASS_PHYSICAL # FC03 cada 500 ms y FC04 cada 1 s contra JW Modbus Tool (COM7, 9600 8N2), §9
 A21_RTU_S2_ESCRIBIR_Y_BITS=PASS_PHYSICAL # FC16, FC02 y FC15 contra JW Modbus Tool junto a los bloques de S1 (11/12), §9
-A21_RTU_S3_BUS_MIXTO_Y_FALLAS=PENDING  # con Remote I/O en el mismo bus, cortes y tiempos
+A21_RTU_S3_BUS_MIXTO_Y_FALLAS=IN_PROGRESS # T1-T5 PASS_PHYSICAL (11/12); faltan T6 (CRC) y medir el período corregido (T7), §9
 A21_RTU_S4_EJEMPLO_Y_GUIA=PENDING      # proyecto de ejemplo, guía y VPP firmado
 ```
 
@@ -161,6 +161,7 @@ El VPP se vuelve a firmar con `jwcontrol-2026-private.pem` en S4; **se pide perm
 | D7 | Upstream 4.5.0 («Remote devices», RTOP-410) | Al publicarse, comparar y decidir si la pantalla migra; el motor del HAL se conserva. |
 | D8 | ¿Qué sensores reales se usan para validar? | Uno de temperatura/humedad RS-485 (FC04, 9600 8N1) y un medidor si hay. |
 | D9 | Slave ID de un equipo genérico igual al de un Remote I/O (el editor no lo detecta: compara por id de campo) | El HAL desactiva el bloque genérico, `COM_OK` en 0 y lo informa; cambio en el editor solo si se pide. |
+| D10 | ¿Cuánto tarda en declararse caído un equipo? | **Decidido (usuario, 11/12):** se deja en 3 fallos seguidos con timeout de 250 ms; peor caso ~3–4 s con el bus cortado (§9, T4). |
 
 ## 9. Avance S1–S2 (10/12/2026)
 
@@ -199,18 +200,85 @@ coil2 = DI1 AND DI2, coil3 = `wr_ok`, Q0_5 = `wr_ok AND di_ok AND co_ok`.
 - Nota de banco: el slot agregado a mano solo en `vendorScreenData` no aparece; el editor carga
   `vendorScreenDataByBoard[deviceBoard]` primero (`migrateVendorScreenData`). Hay que editar las dos copias o usar la UI.
 
+**S3 `[ejecutado]` solo compilación (11/12/2026).** Cambios:
+
+- Indicador BUS agregado: `JWPLC_Display` consulta el gancho débil `jwplcBusAggregateError()` y, si existe, lo usa en
+  lugar del error de la última transacción. El HAL lo define: con algún Remote I/O o bloque genérico fuera de línea,
+  rojo fijo con el error de ese equipo (`TMO`, `CRC`, `EXC`…); con todos en línea, verde aunque falle una transacción
+  suelta. Sin el gancho (sketch de Arduino) todo sigue como antes.
+- Pantalla de sistema, «Estado» › «Bus»: `5/5 OK 30% 120ms` o `4/5 S4 30% 380ms` (en línea/total, primer slot caído,
+  carga del bus en ventanas de 2 s, ronda = suma del último ciclo de cada equipo). Un período menor que la ronda no se
+  cumple. API nueva `JWPLC_SysScreen.noteBus(...)`, que llama el HAL cada 500 ms.
+- HAL: último error y duración del ciclo por slot Remote I/O y por bloque genérico (en FC06/FC05 se suman las
+  transacciones del ciclo, sin contar el Remote I/O intercalado).
+- `JWPLC_Display` y `JWPLC_SysScreen` están en modo fuente; el `.a` de `JWPLC_Display` se regenera al cierre (regla 4).
+- Test435 con el HAL nuevo: 576 813 B, 262 KB de RAM libre; `jwplcBusAggregateError` enlazado como símbolo fuerte.
+
+Banco S3 (por ejecutar). Remote I/O = un segundo JWPLC Basic con su firmware de Remote I/O o, si no hay, un dispositivo
+virtual más en el JW Modbus Tool (ID 2: responde FC15/FC01/FC02/FC06 igual), en un slot del Backplane:
+
+| # | Caso | Pasa si |
+|---|---|---|
+| T1 | Bus mixto: Remote I/O + los 5 bloques | Todo en línea; BUS verde; «Bus» `6/6 OK`; los períodos se cumplen en el tráfico |
+| T2 | Slave ID inexistente (un bloque con ID 9) | Su `COM_OK` cae en ~3 s; BUS rojo fijo `TMO`; los demás siguen con su período; el Remote I/O recibe FC15 cada < 1 s |
+| T3 | Esclavo apagado (borrar el ID 2 del simulador) | Las `%IX` del Remote I/O pasan a 0; los genéricos siguen; al volver, se recupera solo |
+| T4 | Cable cortado y reconectado | Todos los `COM_OK` en 0, BUS rojo `TMO`; al reconectar vuelven todos y las escrituras se reanudan |
+| T5 | Excepción permanente (dirección fuera del simulador) | BUS rojo fijo `EXC` (en S1 alternaba verde/rojo) |
+| T6 | CRC (inyección de fallas del simulador) | Fallos sueltos no sacan de línea; fallos seguidos dan `CRC` |
+| T7 | Ciclo | «Bus» muestra carga y ronda a 9600; se anotan y se comparan con los tiempos del tráfico |
+
+Resultados S3 `[ejecutado]` (11/12/2026, VPP `…-a21-rtu-s3.jwcontrol-signed.vpp`, Remote I/O = dispositivo virtual
+ID 2 del JW Modbus Tool en el slot 7, alias `rio_i0`/`rio_q0`; en `prueba_s2`: `rio_q0 := rio_i0`, Q0_6 := `rio_i0`):
+
+- T1 PASS: Remote I/O FC0F → FC01 → FC02 (~20 ms cada una), un bloque genérico intercalado por ciclo del Remote I/O;
+  FC0F al Remote I/O cada 64–100 ms (fail-safe del esclavo: 1000 ms). BUS verde; «Bus» `6/6 OK 90% 181–190ms`. La
+  carga sale ~90 % porque el Remote I/O no tiene período y ocupa todo el tiempo libre: con Remote I/O, el dato útil
+  es la ronda. Ida y vuelta DI0 del ID 2 → `rio_i0` → coil 0 del ID 2 y Q0_6: OK.
+- T3 PASS: ID 2 borrado → BUS rojo, «Bus» `5/6 S7 42% 370ms` (la ronda suma el timeout de 250 ms del sondeo),
+  `rio_i0`/Q0_6 a 0; los genéricos siguen. ID 2 recreado → vuelve solo, `6/6 OK`.
+- Período real de los genéricos con Remote I/O: FC03 de 500 ms sale cada ~525–535 ms y los de 1000 ms cada
+  ~1000–1060 ms. Cada inicio espera al siguiente comienzo de ciclo del Remote I/O (≤ ~65 ms) y el período se cuenta
+  desde ese inicio, así que el atraso se acumula. Corregido en el HAL (sin firmar ni probar aún): un inicio por
+  período cumplido cuenta desde el vencimiento (`lastStartMs += período`), uno «al cambiar» o atrasado más de un
+  período, desde la hora real. Compila (576 897 B).
+- T4 PASS: A/B desconectados en la placa → BUS rojo `TMO` a ~1 s, junto con Q0_6 (`rio_i0`, el Remote I/O cae
+  primero porque se consulta sin parar); Q0_3, Q0_4 y Q0_5 (COM_OK de los genéricos) caen a los 3–4 s. Reconectado →
+  todo vuelve solo y FC16/FC15 reanudan las escrituras (FC16 sigue contando: 0x043E, 0x043F, 0x0440…).
+  Por qué 3–4 s: un equipo cae tras 3 fallos seguidos (`JWPLC_REMOTE_OFFLINE_FAILURES`) y cada fallo cuesta un timeout
+  de 250 ms con el bus atendiendo un pedido a la vez; con el bus cortado los 5 genéricos se reparten el bus
+  (~1,25 s por vuelta) y cada uno necesita 3 vueltas. Con un solo equipo caído y el resto sano tarda ≈ 3 × su período.
+- T2 + T5 PASS (VPP `…-a21-rtu-s3b…`, con la corrección del período; slot 3 con Slave ID 9 y slot 2 con dirección
+  100): FC03 `01 03 00 64 00 04` → `01 83 02` (excepción 02) y FC04 al ID 9 sin respuesta (timeout, sondeo cada 1 s).
+  Q0_3 y Q0_4 (COM_OK de los slots 2 y 3) se apagan; Q0_5 y Q0_6 siguen. BUS rojo **fijo** `EXC` (el primer slot
+  caído es el 2; en S1 alternaba). «Bus» `4/6 S2 92% 401ms` (la ronda incluye el timeout de 250 ms). FC0F al Remote I/O:
+  hueco máximo 316 ms (un ciclo + un timeout), lejos del fail-safe de 1000 ms; los slots 4–6 siguen respondiendo.
+  Vueltos los slots a lo normal: Q0_3 y Q0_4 encendidas, BUS verde, «Bus» `6/6 OK`.
+- T7 parcial: ronda medida a 9600 con los 6 equipos en línea `181–190 ms` (cuadra con el tráfico: Remote I/O ~65 ms +
+  5 genéricos ~110 ms + silencios); con un equipo caído suma su timeout (`370–401 ms`). Falta comprobar en el tráfico
+  que, con la corrección, FC03 (500 ms) y FC10 (1000 ms) del ID 1 promedian su período.
+- T6 (CRC con la inyección de fallas del simulador): pendiente, a pedido del usuario.
+
+**D10 (decidido por el usuario, 11/12/2026): la detección de caída se deja como está** (3 fallos seguidos, timeout
+250 ms; peor caso ~3–4 s con todo el bus cortado). Evita caídas falsas por una trama con ruido, como el Remote I/O. La
+guía (S4) explica: «el aviso de equipo caído tarda como máximo unas 3 veces su período, o 3 vueltas del bus si caen
+todos». Alternativa descartada: reintentar de inmediato tras el primer fallo (detecta en ~1 s pero llena el bus de
+reintentos cuando hay ruido).
+
 ## 10. Para retomar
 
 Estado al 11/12/2026, rama `v2.1.0-alpha.21/JWPLC-Sim/feature/modbus-rtu-sensores` (platform; el editor no cambió).
 
-- Hecho: S0 PASS; S1 y S2 PASS_PHYSICAL (§9) con el VPP firmado
-  `openplc-editor-installers/v4.2.7/out/jwplc-basic-openplc-a21-rtu-s2.jwcontrol-signed.vpp` (`out/` no se versiona;
-  rehacer con `tools/alpha21/rtu_sensores/sign-vpp.mjs`, **con permiso** para la clave).
-- Banco: Test435 (`C:\Users\User\Documents\Trabajos\OpenPlc\Test435`) con los 5 bloques (slots 2–6) y los programas
-  `main`, `sensores` y `prueba_s2`; JW Modbus Tool con «Slave S2» (ID 1, 64 posiciones) en COM7, 9600 8N2.
-  Respaldo previo a la edición a mano: `devices/configuration.json.bak-20261211-s2`.
-- Resuelto: los slots 4–6 no aparecían porque solo estaban en `vendorScreenData`; el editor usa primero
-  `vendorScreenDataByBoard[deviceBoard]`. Se volvieron a agregar desde la UI y se completó la configuración en las dos
-  copias con el editor cerrado.
-- Siguiente: S3 (bus mixto con Remote I/O, cortes, `COM_OK` al desconectar, tiempo de scan, indicador BUS agregado),
-  S4 (ejemplo + guía + VPP firmado), decisiones D1–D9.
+- Hecho: S0 PASS; S1 y S2 PASS_PHYSICAL; S3 T1–T5 PASS_PHYSICAL (§9): bus mixto con Remote I/O, esclavo apagado, cable
+  cortado, Slave ID inexistente y excepción permanente. D10 decidida (detección de caída sin cambios).
+- Código de S3 (sin commit al escribir esto): indicador BUS agregado (gancho débil `jwplcBusAggregateError` en
+  `JWPLC_Display`, definido en el HAL), «Estado» › «Bus» en `JWPLC_SysScreen` (`noteBus`), duración de ciclo y último
+  error por equipo en el HAL, y período de los genéricos contado desde el vencimiento. `JWPLC_Display` en modo fuente:
+  su `.a` se regenera al cierre.
+- VPP instalado: `openplc-editor-installers/v4.2.7/out/jwplc-basic-openplc-a21-rtu-s3b.jwcontrol-signed.vpp` (`out/`
+  no se versiona; rehacer con `tools/alpha21/rtu_sensores/sign-vpp.mjs`, **con permiso** para la clave).
+- Banco: Test435 (`C:\Users\User\Documents\Trabajos\OpenPlc\Test435`) con 5 bloques genéricos (slots 2–6) y un
+  Remote I/O (slot 7, Slave ID 2, alias `rio_i0`/`rio_q0`); programas `main`, `sensores` y `prueba_s2` (este con
+  `rio_q0 := rio_i0` y Q0_6 := `rio_i0`). JW Modbus Tool en COM7, 9600 8N2: «slave s2» (ID 1) y «REMOTE IO» (ID 2),
+  64 posiciones cada uno. Respaldo de la edición a mano: `devices/configuration.json.bak-20261211-s2`.
+- Siguiente: medir en el tráfico el período corregido (FC03/FC10 del ID 1), T6 (CRC), luego S4 (ejemplo + guía +
+  VPP firmado) y decisiones D1–D9.
