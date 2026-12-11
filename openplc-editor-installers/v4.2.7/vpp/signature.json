@@ -4,7 +4,7 @@
   "keyId": "jwcontrol-2026",
   "packageId": "com.jwcontrol.jwplc-basic",
   "version": "2.1.0-alpha.17",
-  "signedAt": "2026-12-11T15:35:33.809Z",
+  "signedAt": "2026-12-11T17:25:28.265Z",
   "files": {
     "README.md": "f98f113f4095893aca82fbb0a5d750d8a6c383af37e3cbe99691854c96ddb832",
     "assets/jwplcbasic.png": "64c7c2755436f2224c1aa7f4ed535c95339eba3df43dbc93f1f19bf5f1b6fb68",
@@ -12,7 +12,7 @@
     "examples/JWPLC_Basic_IO_Test_I0_to_Q0/README.md": "c40d37f6963766cb280de09c43ab56f56b74ce5f533beaf06d35e937f37cb747",
     "hal/jwplcbasic-remoteio-slave.cpp": "d8823f51d8a0352017cca20f36057835bf92eacdf7b494733a82e77e63d88d7f",
     "hal/jwplcbasic.cpp": "5daecc6f8c81afb147fd509fb2873502ed6e22461e3fc13d5e928a8e3be663ab",
-    "manifest.json": "09340a74386f050abf8df4ec3409bea078d2c060157e1be11f871c2122364ca7",
+    "manifest.json": "ef3446350a806a4f0d958815c10490178da1f8d562d22eaafbd624be0bc7e32c",
     "screens/backplane.json": "d08edca04da5ed0e66f2de6d0287dbbc45999418cd1d9526432e9172f96edadd",
     "screens/jwplc-basic-remote-io.json": "f2ed17ef99859cf655f4c5d6be369dd4a49760b5c5e649fa688d04f9550090e1",
     "screens/modbus-rtu-escribir-bobinas.json": "74c6d3170d15cfddca0335ee4ccc7fb3ae85712bf414e249eac8d07510fa73c4",
@@ -23,5 +23,5 @@
     "screens/remote-io-slave.json": "420a5959bbbf1085aba2ec49dbd8c92174c07acbfb4437802723e73383ae3605",
     "screens/serial.json": "70336cc93674fb1d0ab0d9637f3087f852d73e820e3cc7634f98ed9bd5053b3d"
   },
-  "signature": "lDyqS3siZzeJpvKwv3F8LpMAafA/wqlRj/UMiyQZ7uTQHuRxOZYaYabkndorbLpj3yjmaKNroeNXsKgyxRz6Bw=="
+  "signature": "cHDSI2F9dUnZLtcpMyi3cLwUetuxsf2TgYV5CXvRoMW5IC9J2bp5X65pkE+YwBlI7sGuT0DiNxqMpyj8xYDpBQ=="
 }

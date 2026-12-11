@@ -118,7 +118,8 @@
             "capabilities": {
                 "pinMapping": true,
                 "vppIo": true,
-                "modbusTcpRemote": false,
+                "modbusTcpMaster": true,
+                "networkSockets": 3,
                 "ethercat": false,
                 "modbusTcpServer": true,
                 "opcuaServer": false,
@@ -1064,7 +1065,7 @@
             "capabilities": {
                 "pinMapping": false,
                 "vppIo": true,
-                "modbusTcpRemote": false,
+                "modbusTcpMaster": false,
                 "ethercat": false,
                 "modbusTcpServer": false,
                 "opcuaServer": false,

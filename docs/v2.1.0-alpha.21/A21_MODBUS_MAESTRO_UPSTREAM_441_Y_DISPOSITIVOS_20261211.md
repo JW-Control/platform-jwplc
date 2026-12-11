@@ -214,4 +214,66 @@ Hallazgos para U1 (maestro TCP) `[visto]`:
 
 Pendiente de E5 `[visto]`: para placas con VPP, `modbusRtuMaster` sale del preset (activo) y no se puede apagar desde el manifest; el
 perfil lo limita a las UART libres, que en el JWPLC es `Serial2` (RS-485 del Backplane). Hasta U2 hace falta una comprobación antes de
-compilar que rechace un Remote Device RTU en `Serial2` del JWPLC.
+compilar que rechace un Remote Device RTU en `Serial2` del JWPLC (hecha en U1).
+
+### U1 · maestro Modbus TCP con `JWPLC_Ethernet` (11/12/2026)
+
+```text
+U1_FIRMWARE=PASS              # [ejecutado] Test435 + maestro TCP de prueba compila: 583 081 B flash, 267 196 B RAM libre
+U1_SIMBOLOS=PASS              # [ejecutado] nm: Connection::advance (modo JWPLC), beginConnectAsync/pollConnectAsync, beginWriteAsync, cancelStopAsync
+U1_E5_GUARDA=PASS             # [ejecutado] jest modbus-master-profile 232/232 (2 tests nuevos del JWPLC)
+U1_MANIFEST=PASS              # [ejecutado] modbusTcpMaster: true, networkSockets: 3; JSON válido, EOL LF
+U1_VPP_FIRMADO=PASS           # [ejecutado] out/jwplc-basic-openplc-a21-u1-tcp.jwcontrol-signed.vpp, 16 archivos, verificación local OK
+U1_PLACA=PASS_PHYSICAL        # [ejecutado] T1, T2, T3 y depurador a la vez (11/12/2026); T4-T5 pendientes
+```
+
+Cambios:
+
+| Dónde | Qué |
+|---|---|
+| `Baremetal/baremetal_net.h` | Modo nuevo `BM_NET_CONNECT_JWPLC` con `MBETH_JWPLC`; la `Connection` guarda su propia copia del frame (`tx_`, 260 B) |
+| `Baremetal/baremetal_net.cpp` | `link_up()` = `JWPLC_Ethernet.isReady()` (en caché, sin SPI). `Connection` con `beginConnectAsync`/`pollConnectAsync`, `beginWriteAsync` sobre `tx_`, `jwplcProbeSocketStatus` (bus ocupado = «más tarde», no «perdida») y `cancelStopAsync` (cierra sin esperar FIN). Sin `<ETH.h>` en el JWPLC |
+| `modbus-master-profile/profile.ts` | En el JWPLC Basic `Serial2` no se ofrece para RTU (lo usa el maestro del Backplane): el JWPLC solo ofrece Remote Devices TCP; un dispositivo RTU se rechaza antes de compilar (`transportIssues`) |
+| VPP `manifest.json` | `modbusTcpRemote` → `modbusTcpMaster` (true en el JWPLC, false en el esclavo Remote I/O) y `networkSockets: 3` |
+
+Por qué no el `connect()` de upstream: con `MBETH_JWPLC` quedaba `BM_NET_CONNECT_CLIENT`, cuyo `Connection::start()` espera el
+`connect()` hasta el timeout del dispositivo dentro del ciclo. Y `BM_SEND_NO_ROOM` el maestro lo cuenta como poll fallido: con el bus SPI
+compartido (TFT) `availableForWrite()` da 0 aunque haya espacio, por eso el modo JWPLC no pregunta espacio y deja que el motor de
+`JWPLC_Ethernet` espere TX y bus sin bloquear.
+
+`networkSockets: 3` `[inferido]`: el W5500 tiene 8; el servidor Modbus TCP usa 1–2 (escucha + cliente), el descubrimiento 1 (UDP) y el
+DHCP 1 al renovar. Se confirma en el banco con el depurador por TCP abierto a la vez.
+
+Banco U1:
+
+1. Instalar el VPP firmado, `npm run dev` en `…/feature/upstream-4.4.1`.
+2. JW Modbus Tool: «Servidor Modbus TCP» en la PC, puerto 502, Unit ID 1 (permitir en el firewall de Windows).
+3. Test435: Remote Device TCP con la IP de la PC, puerto 502, Slave ID 1, timeout 1000 ms, Reconnect; grupo FC03 HR 0–1 cada 500 ms
+   → `%IW`; grupo FC16 HR 10 → `%QW`. Programa: `tcp_out := tcp_in0 + 1`.
+
+| Prueba | Qué se mira | Resultado |
+|---|---|---|
+| T1 | Lectura: cambiar HR0 en el JW Modbus Tool → cambia en el depurador | PASS_PHYSICAL (HR0 = 10 y 50 se ven en `tcp_in0` del depurador) |
+| T2 | Escritura: HR10 del JW Modbus Tool = HR0 + 1 | PASS_PHYSICAL (HR0 = 10 → HR10 = 11; HR0 = 50 → HR10 = 51) |
+| T3 | Servidor detenido → las entradas según `errorHandling`; reconecta solo al volver | PASS_PHYSICAL (reconecta solo; no se miró el valor de las entradas durante el corte) |
+| T4 | Cable del JWPLC desconectado y reconectado → reconecta solo | Pendiente |
+| T5 | El ciclo no se frena: Backplane (BUS, «Bus»), botonera y TFT normales mientras el servidor está caído | Pendiente |
+| T6 | Depurador por TCP abierto a la vez que el maestro (sockets) | PASS_PHYSICAL con el depurador conectado a la vez; transporte del depurador (TCP o USB) no anotado |
+
+Resultado del banco (11/12/2026) `[ejecutado]`:
+
+- Red: JWPLC `192.168.0.6` por cable al router; PC `192.168.0.180` por Wi-Fi en el mismo router (ping 3–7 ms). JW Modbus Tool
+  0.2.0, «Servidor Modbus TCP» en `0.0.0.0:502`, MBAP, dispositivo virtual ID 1.
+- Contadores: 728 peticiones, 728 respondidas, 0 excepciones, 0 ignoradas, 0 fallas; 1 cliente TCP.
+- Trama de lectura: `01 03 00 00 00 02` → `01 03 04 00 0A 00 0B` (HR0 = 10, HR1 = 11).
+- Trama de escritura: `01 10 00 0A 00 01 02 00 0B` → `01 10 00 0A 00 01` (HR10 = 11 = HR0 + 1). El identificador de transacción
+  MBAP sube de uno en uno (`05 D1` … `05 DA`), sin huecos ni repeticiones.
+- T1/T2: con HR0 = 50 en el JW Modbus Tool, HR10 pasa a 51; el depurador del editor muestra `tcp_in0` y la suma en `tcp_out`.
+- T3: «Detener servidor TCP» → las peticiones dejan de llegar; «Iniciar servidor TCP» → el contador sigue subiendo sin reiniciar el
+  JWPLC ni volver a subir el programa (Reconnect del maestro).
+- Depurador del editor conectado mientras el maestro TCP sondea: valores correctos, sin cortes (regla E5 del jefe: no afectar el
+  depurador ni las conexiones).
+- Período medido en el tráfico: FC03 cada 489–530 ms (configurado 500 ms); FC16 cada 407–672 ms.
+- El LED BUS de la TFT sigue rojo con «TMO»: es el bus RS-485 (`JWPLC_RS485`/Modbus RTU de los módulos sensores de `prueba_s2`), que
+  no tiene esclavo conectado en este banco. El maestro TCP no pasa por ese indicador (`JWPLC_Display.cpp`,
+  `computeAutomaticBusDiagnosticCode`).
