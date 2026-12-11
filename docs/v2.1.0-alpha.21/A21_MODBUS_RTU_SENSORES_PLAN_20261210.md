@@ -10,7 +10,7 @@ rama con un merge.
 A21_RTU_SENSORES_PLAN=IN_PROGRESS      # este documento, esperando las decisiones de §8
 A21_RTU_S0_EDITOR_MANIFEST=PASS       # sin cambios de código en el editor; UI vista por el usuario. Ver A21_RTU_S0_EDITOR_MANIFEST_20261210.md
 A21_RTU_S1_LEER_REGISTROS=PASS_PHYSICAL # FC03 cada 500 ms y FC04 cada 1 s contra JW Modbus Tool (COM7, 9600 8N2), §9
-A21_RTU_S2_ESCRIBIR_Y_BITS=IN_PROGRESS # HAL escrito y compilado (con y sin %QW); falta el banco, §9
+A21_RTU_S2_ESCRIBIR_Y_BITS=PASS_PHYSICAL # FC16, FC02 y FC15 contra JW Modbus Tool junto a los bloques de S1 (11/12), §9
 A21_RTU_S3_BUS_MIXTO_Y_FALLAS=PENDING  # con Remote I/O en el mismo bus, cortes y tiempos
 A21_RTU_S4_EJEMPLO_Y_GUIA=PENDING      # proyecto de ejemplo, guía y VPP firmado
 ```
@@ -183,20 +183,34 @@ ciclo; «al cambiar» solo con el equipo en línea y una escritura confirmada; F
 pedidos seguidos; un fallo corta el ciclo. Compilado con 6 bloques (FC03, FC16, FC06, FC02, FC15, FC05) + Remote I/O
 (573 793 B, 269 KB de RAM libre) y con la configuración de S1 sin `%QW`.
 
+**S2 `[ejecutado]` en la placa (11/12/2026), mismo banco de S1 y el VPP `…-a21-rtu-s2.jwcontrol-signed.vpp`.** Test435
+con 5 bloques en el bus, todos al Slave 1: slot 2 FC03 HR 0–3 (500 ms), slot 3 FC04 IR 10–11 (1 s), slot 4 FC16 HR
+20–21, slot 5 FC02 DI 0–3, slot 6 FC15 coils 0–3 (los tres con 1 s, escritura «al cambiar + refresco»). Programa
+`prueba_s2` (`instance2`): HR20 = contador por segundo, HR21 = contador × 10, coil0 = DI0, coil1 parpadeo,
+coil2 = DI1 AND DI2, coil3 = `wr_ok`, Q0_5 = `wr_ok AND di_ok AND co_ok`.
+
+- FC16 `01 10 00 14 00 02 04 02 BC 1B 58 …` (700 y 7000) → `01 10 00 14 00 02 01 CC`; el valor sube 1 por segundo y
+  cada valor sale dos veces (al cambiar y en el refresco).
+- FC02 con DI en 0: `01 02 01 00`; con DI0–DI2 en ON: `01 02 01 07`.
+- FC15 antes: `01 0F 00 00 00 04 01 0A` / `08` (coil3 fija, coil1 parpadea); con DI0–DI2 en ON: coils 0, 2 y 3 en ON
+  y coil 1 parpadeando (visto en la memoria del simulador).
+- Todas las tramas «Respondida», sin excepciones. Q0_3, Q0_4 y Q0_5 encendidas: los 5 bloques en línea a la vez.
+- Al arrancar el simulador con el PLC ya corriendo, las escrituras empezaron solas al volver el esclavo (adelanto de S3).
+- Nota de banco: el slot agregado a mano solo en `vendorScreenData` no aparece; el editor carga
+  `vendorScreenDataByBoard[deviceBoard]` primero (`migrateVendorScreenData`). Hay que editar las dos copias o usar la UI.
+
 ## 10. Para retomar
 
-Estado al 10/12/2026, rama `v2.1.0-alpha.21/JWPLC-Sim/feature/modbus-rtu-sensores` (platform; el editor no cambió).
+Estado al 11/12/2026, rama `v2.1.0-alpha.21/JWPLC-Sim/feature/modbus-rtu-sensores` (platform; el editor no cambió).
 
-- Hecho: S0 PASS; S1 PASS_PHYSICAL; S2 con el HAL escrito, compilado y en el VPP firmado
+- Hecho: S0 PASS; S1 y S2 PASS_PHYSICAL (§9) con el VPP firmado
   `openplc-editor-installers/v4.2.7/out/jwplc-basic-openplc-a21-rtu-s2.jwcontrol-signed.vpp` (`out/` no se versiona;
-  rehacer con `tools/alpha21/rtu_sensores/sign-vpp.mjs`, **con permiso** para la clave). El usuario lo instaló a las 14:54.
-- **Bloqueo abierto (prueba de S2):** en Test435 (`C:\Users\User\Documents\Trabajos\OpenPlc\Test435`) se agregaron
-  a mano los slots 4–6 en `devices/configuration.json` (escribir registros FC16 HR 20–21, leer bits FC02 DI 0–3,
-  escribir bobinas FC15 coils 0–3, alias `wr20 wr21 wr_ok di0..di3 di_ok co0..co3 co_ok`) y el programa
-  `pous/programs/prueba_s2.st` (instancia `instance2`). El archivo en disco los tiene (14:56) y el editor abre esa
-  misma ruta, pero el Backplane sigue mostrando solo los slots 1–3. La primera vez el editor pisó el archivo al
-  guardar con su copia en memoria (14:55). Hipótesis a revisar: el editor guarda el estado del proyecto en otro
-  lado (Local Storage/IndexedDB de `%APPDATA%\open-plc-editor-jwplc`) o no relee `devices/` al reabrir. Salida rápida:
-  agregar los tres slots desde la interfaz del Backplane con los valores de arriba.
-- Siguiente: banco de S2 (ver §6 y la tabla de la prueba), luego S3 (bus mixto, cortes, COM_OK al desconectar, tiempo
-  de scan, indicador BUS agregado), S4 (ejemplo + guía + VPP firmado), decisiones D1–D9.
+  rehacer con `tools/alpha21/rtu_sensores/sign-vpp.mjs`, **con permiso** para la clave).
+- Banco: Test435 (`C:\Users\User\Documents\Trabajos\OpenPlc\Test435`) con los 5 bloques (slots 2–6) y los programas
+  `main`, `sensores` y `prueba_s2`; JW Modbus Tool con «Slave S2» (ID 1, 64 posiciones) en COM7, 9600 8N2.
+  Respaldo previo a la edición a mano: `devices/configuration.json.bak-20261211-s2`.
+- Resuelto: los slots 4–6 no aparecían porque solo estaban en `vendorScreenData`; el editor usa primero
+  `vendorScreenDataByBoard[deviceBoard]`. Se volvieron a agregar desde la UI y se completó la configuración en las dos
+  copias con el editor cerrado.
+- Siguiente: S3 (bus mixto con Remote I/O, cortes, `COM_OK` al desconectar, tiempo de scan, indicador BUS agregado),
+  S4 (ejemplo + guía + VPP firmado), decisiones D1–D9.
