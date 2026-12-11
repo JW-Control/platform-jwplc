@@ -2100,6 +2100,8 @@ static bool jwplcOfflineProbeStarted = false;
 // mientras haya slots Remote I/O esperando el bus.
 static bool jwplcRemoteAtSlotStart = true;
 static bool jwplcGenericTurnUsed = false;
+// A21 U2: lo mismo para el pedido de un Remote Device RTU (maestro del firmware).
+static bool jwplcExtTurnUsed = false;
 // A21 S3: ciclo del slot Remote I/O en curso, para medir su duración.
 static bool jwplcRemoteCycleOpen = false;
 static uint32_t jwplcRemoteCycleStartUs = 0;
@@ -2113,6 +2115,7 @@ static void jwplcRemoteTransactionStarted()
     }
     jwplcRemoteAtSlotStart = false;
     jwplcGenericTurnUsed = false;
+    jwplcExtTurnUsed = false;
 }
 
 // Pasa al siguiente slot en round-robin. Los slots en linea reciben su ciclo
@@ -2155,6 +2158,221 @@ static void jwplcAdvanceRemoteSlot()
     jwplcRemotePhase = JWPLC_REMOTE_IDLE;
 }
 
+// ---------------------------------------------------------------------------
+// A21 U2: Remote Devices RTU (maestro Modbus del firmware) en el RS-485.
+//
+// El maestro del firmware (modbus_master.cpp) elige, parte y valida cada
+// pedido y lo pasa al HAL por los ganchos hardwareMbRtu* (MB_MASTER_RTU_EXTERNAL).
+// El HAL lo envía por JWPLC_ModbusRTU en su turno del bus, como un bloque
+// genérico: un solo maestro en Serial2 junto al Remote I/O y los módulos.
+// Velocidad y formato: los del Backplane si tiene módulos (deben coincidir con
+// los del dispositivo); si no, los del dispositivo.
+// ---------------------------------------------------------------------------
+#if __has_include("modbus_master_types.h")
+#include "modbus_master_types.h"
+#define JWPLC_EXT_RTU 1
+#else
+#define JWPLC_EXT_RTU 0
+#endif
+
+#if JWPLC_EXT_RTU
+static constexpr uint16_t JWPLC_EXT_MAX_REGS = 125;
+static constexpr uint16_t JWPLC_EXT_MAX_BITS = 2000;
+static constexpr uint8_t JWPLC_EXT_MAX_DEVICES = 16;
+// Código de error propio (fuera de JWPLCModbusRTUError): formato del dispositivo
+// distinto del Backplane. El indicador BUS lo muestra como «SER».
+static constexpr uint8_t JWPLC_EXT_ERROR_LINE = 0xFE;
+
+enum JWPLCExtState : uint8_t
+{
+    JWPLC_EXT_IDLE = 0,
+    JWPLC_EXT_QUEUED,
+    JWPLC_EXT_BUSY,
+    JWPLC_EXT_DONE
+};
+
+struct JWPLCExtDevice
+{
+    uint8_t unit;
+    bool online;
+    uint8_t consecutiveFailures;
+    uint8_t lastError;
+    uint32_t lastUs;
+};
+
+static bool jwplcExtServed = false;
+static bool jwplcExtLineMismatch = false;
+static uint8_t jwplcExtState = JWPLC_EXT_IDLE;
+static bool jwplcExtCancelled = false;
+static bool jwplcExtOk = false;
+static bool jwplcExtPreferFirst = false;
+static uint8_t jwplcExtUnit = 0;
+static uint8_t jwplcExtFc = 0;
+static uint16_t jwplcExtAddress = 0;
+static uint16_t jwplcExtQuantity = 0;
+static uint16_t jwplcExtValue = 0;
+static uint32_t jwplcExtTimeoutMs = 0;
+static uint32_t jwplcExtTxStartUs = 0;
+static uint16_t jwplcExtRegs[JWPLC_EXT_MAX_REGS] = {};
+static uint8_t jwplcExtBits[(JWPLC_EXT_MAX_BITS + 7) / 8] = {};
+static JWPLCExtDevice jwplcExtDevices[JWPLC_EXT_MAX_DEVICES] = {};
+static uint8_t jwplcExtDeviceCount = 0;
+
+static uint16_t jwplcExtGet16(const uint8_t *p)
+{
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
+static void jwplcExtPut16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)(v & 0xFF);
+}
+
+static JWPLCExtDevice *jwplcExtDevice(uint8_t unit)
+{
+    for (uint8_t i = 0; i < jwplcExtDeviceCount; ++i)
+    {
+        if (jwplcExtDevices[i].unit == unit)
+        {
+            return &jwplcExtDevices[i];
+        }
+    }
+    if (jwplcExtDeviceCount >= JWPLC_EXT_MAX_DEVICES)
+    {
+        return NULL;
+    }
+    JWPLCExtDevice &device = jwplcExtDevices[jwplcExtDeviceCount++];
+    device = {};
+    device.unit = unit;
+    return &device;
+}
+
+// Formato del bus de un Remote Device en la constante SERIAL_* del core; 0 si no hay.
+static uint32_t jwplcExtSerialConfig(const mb_master_bus_t &bus)
+{
+    const bool two = bus.stop_bits == 2;
+    if (bus.data_bits == 8)
+    {
+        switch (bus.parity)
+        {
+        case MB_PARITY_N: return two ? (uint32_t)SERIAL_8N2 : (uint32_t)SERIAL_8N1;
+        case MB_PARITY_E: return two ? (uint32_t)SERIAL_8E2 : (uint32_t)SERIAL_8E1;
+        case MB_PARITY_O: return two ? (uint32_t)SERIAL_8O2 : (uint32_t)SERIAL_8O1;
+        default: return 0;
+        }
+    }
+    if (bus.data_bits == 7)
+    {
+        switch (bus.parity)
+        {
+        case MB_PARITY_N: return two ? (uint32_t)SERIAL_7N2 : (uint32_t)SERIAL_7N1;
+        case MB_PARITY_E: return two ? (uint32_t)SERIAL_7E2 : (uint32_t)SERIAL_7E1;
+        case MB_PARITY_O: return two ? (uint32_t)SERIAL_7O2 : (uint32_t)SERIAL_7O1;
+        default: return 0;
+        }
+    }
+    return 0;
+}
+
+// Inicia el pedido en espera. Devuelve true si el motor lo aceptó.
+static bool jwplcExtStart()
+{
+    bool accepted = false;
+    switch (jwplcExtFc)
+    {
+    case 1:
+        memset(jwplcExtBits, 0, sizeof(jwplcExtBits));
+        accepted = JWPLC_ModbusRTU.readCoils(jwplcExtUnit, jwplcExtAddress, jwplcExtQuantity, jwplcExtBits,
+                                             jwplcExtTimeoutMs);
+        break;
+    case 2:
+        memset(jwplcExtBits, 0, sizeof(jwplcExtBits));
+        accepted = JWPLC_ModbusRTU.readDiscreteInputs(jwplcExtUnit, jwplcExtAddress, jwplcExtQuantity,
+                                                      jwplcExtBits, jwplcExtTimeoutMs);
+        break;
+    case 3:
+        accepted = JWPLC_ModbusRTU.readHoldingRegisters(jwplcExtUnit, jwplcExtAddress, jwplcExtQuantity,
+                                                        jwplcExtRegs, jwplcExtTimeoutMs);
+        break;
+    case 4:
+        accepted = JWPLC_ModbusRTU.readInputRegisters(jwplcExtUnit, jwplcExtAddress, jwplcExtQuantity,
+                                                      jwplcExtRegs, jwplcExtTimeoutMs);
+        break;
+    case 5:
+        accepted = JWPLC_ModbusRTU.writeSingleCoil(jwplcExtUnit, jwplcExtAddress, jwplcExtValue == 0xFF00,
+                                                   jwplcExtTimeoutMs);
+        break;
+    case 6:
+        accepted = JWPLC_ModbusRTU.writeSingleRegister(jwplcExtUnit, jwplcExtAddress, jwplcExtValue,
+                                                       jwplcExtTimeoutMs);
+        break;
+    case 15:
+        accepted = JWPLC_ModbusRTU.writeMultipleCoils(jwplcExtUnit, jwplcExtAddress, jwplcExtQuantity,
+                                                      jwplcExtBits, jwplcExtTimeoutMs);
+        break;
+    case 16:
+        accepted = JWPLC_ModbusRTU.writeMultipleRegisters(jwplcExtUnit, jwplcExtAddress, jwplcExtQuantity,
+                                                          jwplcExtRegs, jwplcExtTimeoutMs);
+        break;
+    default:
+        break;
+    }
+    if (!accepted)
+    {
+        return false;
+    }
+    jwplcExtState = JWPLC_EXT_BUSY;
+    jwplcExtTxStartUs = micros();
+    return true;
+}
+
+// Resultado del pedido en vuelo: estado del equipo y, si se canceló, se descarta.
+static void jwplcExtFinish()
+{
+    const bool succeeded = JWPLC_ModbusRTU.masterSucceeded();
+    const uint8_t error = (uint8_t)JWPLC_ModbusRTU.masterResult();
+    JWPLC_ModbusRTU.clearMasterResult();
+
+    JWPLCExtDevice *device = jwplcExtDevice(jwplcExtUnit);
+    if (device != NULL)
+    {
+        device->lastUs = (uint32_t)(micros() - jwplcExtTxStartUs);
+        device->lastError = error;
+        if (succeeded)
+        {
+            device->online = true;
+            device->consecutiveFailures = 0;
+        }
+        else
+        {
+            if (device->consecutiveFailures < 0xFF)
+            {
+                ++device->consecutiveFailures;
+            }
+            if (device->consecutiveFailures >= JWPLC_REMOTE_OFFLINE_FAILURES)
+            {
+                device->online = false;
+            }
+        }
+    }
+
+    if (jwplcExtCancelled)
+    {
+        jwplcExtCancelled = false;
+        jwplcExtState = JWPLC_EXT_IDLE;
+        return;
+    }
+    jwplcExtOk = succeeded;
+    jwplcExtState = JWPLC_EXT_DONE;
+}
+
+static inline bool jwplcExtDeviceOffline(const JWPLCExtDevice &device)
+{
+    return !device.online && device.consecutiveFailures >= JWPLC_REMOTE_OFFLINE_FAILURES;
+}
+#endif
+
 static void jwplcBusLoadSample();
 
 static void jwplcServiceRemoteRtu()
@@ -2177,13 +2395,44 @@ static void jwplcServiceRemoteRtu()
         }
         return;
     }
+#if JWPLC_EXT_RTU
+    // A21 U2: pedido de un Remote Device en vuelo.
+    if (jwplcExtState == JWPLC_EXT_BUSY)
+    {
+        if (JWPLC_ModbusRTU.masterDone())
+        {
+            jwplcExtFinish();
+        }
+        return;
+    }
+    // En reposo (sin Remote I/O) genéricos y Remote Devices se alternan el primer intento.
+    const bool extTurn = jwplcExtState == JWPLC_EXT_QUEUED && jwplcRemoteAtSlotStart &&
+                         (!jwplcExtTurnUsed || jwplcRemotePhase == JWPLC_REMOTE_IDLE);
+    if (extTurn && jwplcExtPreferFirst && jwplcExtStart())
+    {
+        jwplcExtTurnUsed = true;
+        jwplcExtPreferFirst = false;
+        return;
+    }
+#endif
     if (jwplcGenericCount > 0 && jwplcRemoteAtSlotStart &&
         (!jwplcGenericTurnUsed || jwplcRemotePhase == JWPLC_REMOTE_IDLE) &&
         jwplcGenericStartNext())
     {
         jwplcGenericTurnUsed = true;
+#if JWPLC_EXT_RTU
+        jwplcExtPreferFirst = true;
+#endif
         return;
     }
+#if JWPLC_EXT_RTU
+    if (extTurn && jwplcExtStart())
+    {
+        jwplcExtTurnUsed = true;
+        jwplcExtPreferFirst = false;
+        return;
+    }
+#endif
 
     JWPLCRemoteSlot &remote = jwplcRemoteSlots[jwplcRemoteCurrent];
     // El probe de timing solo sigue al primer slot para conservar sus metricas.
@@ -2438,6 +2687,30 @@ static JWPLCBusSummary jwplcBusSummary()
         }
     }
 
+#if JWPLC_EXT_RTU
+    // Remote Devices RTU: cuentan como equipos; en la línea «Bus» un caído figura como S0.
+    for (uint8_t i = 0; i < jwplcExtDeviceCount; ++i)
+    {
+        const JWPLCExtDevice &device = jwplcExtDevices[i];
+        ++summary.total;
+        summary.roundUs += device.lastUs;
+        if (jwplcExtDeviceOffline(device) && summary.offline++ == 0)
+        {
+            summary.offlineSlot = 0;
+            summary.offlineError = device.lastError;
+        }
+    }
+    if (jwplcExtLineMismatch)
+    {
+        ++summary.total;
+        if (summary.offline++ == 0)
+        {
+            summary.offlineSlot = 0;
+            summary.offlineError = JWPLC_EXT_ERROR_LINE;
+        }
+    }
+#endif
+
     if (summary.offline > 0 && summary.offlineError == JWPLC_MODBUS_OK)
     {
         summary.offlineError = JWPLC_MODBUS_TIMEOUT;
@@ -2512,6 +2785,193 @@ void hardwareService()
     jwplcServiceRemoteRtu();
 }
 
+// Maestro RTU del bus en Serial2 (motor ASYNC). Lo usan el Backplane al iniciar y,
+// sin módulos, el primer Remote Device RTU al pasar a RUN.
+static bool jwplcBeginBusMaster(uint32_t baud, uint32_t config, bool hasRemoteSlots)
+{
+    if (!JWPLC_ModbusRTU.begin(JWPLC_MODBUS_MASTER_LOCAL_ID, baud, config))
+    {
+        return false;
+    }
+    // Alpha12: read...()/write...() bloquean o no segun el motor. El scan
+    // PLC nunca debe esperar al bus, asi que ASYNC se fija explicitamente
+    // aunque ya sea el default del package.
+    if (!JWPLC_ModbusRTU.motor(ASYNC))
+    {
+        JWPLC_ModbusRTU.end();
+        return false;
+    }
+
+    JWPLC_ModbusRTU.setFrameGapMs(JWPLC_MODBUS_FRAME_GAP_MS);
+
+    jwplcRemoteCurrent = 0;
+    // Sin Remote I/O el ciclo queda en reposo: nunca un FC15 al Slave ID 0 (broadcast).
+    jwplcRemotePhase = hasRemoteSlots ? JWPLC_REMOTE_WRITE_START : JWPLC_REMOTE_IDLE;
+    jwplcRemoteAtSlotStart = true;
+    jwplcRemoteEnabled = true;
+    return true;
+}
+
+#if JWPLC_EXT_RTU
+// Ganchos del maestro del firmware (modbus_master_rtu.h, MB_MASTER_RTU_EXTERNAL).
+extern "C" bool hardwareMbRtuBegin(const mb_master_bus_t *bus)
+{
+    if (bus == NULL || jwplcExtServed ||
+        static_cast<const void *>(bus->uart) != static_cast<const void *>(&Serial2))
+    {
+        return false;
+    }
+
+    const uint32_t config = jwplcExtSerialConfig(*bus);
+    if (jwplcRemoteEnabled)
+    {
+        // Un solo formato en el bus: el del Backplane.
+        if (bus->baud != JWPLC_MODBUS_BAUD || config != JWPLC_MODBUS_CONFIG)
+        {
+            jwplcExtLineMismatch = true;
+            return false;
+        }
+    }
+    else if (bus->baud == 0 || config == 0 || !jwplcBeginBusMaster(bus->baud, config, false))
+    {
+        return false;
+    }
+
+    jwplcExtServed = true;
+    return true;
+}
+
+extern "C" bool hardwareMbRtuSubmit(uint8_t unit, const uint8_t *pdu, uint16_t len, uint32_t timeoutMs)
+{
+    if (!jwplcExtServed || jwplcExtState != JWPLC_EXT_IDLE || pdu == NULL || len < 5)
+    {
+        return false;
+    }
+
+    const uint8_t fc = pdu[0];
+    const uint16_t address = jwplcExtGet16(&pdu[1]);
+    const uint16_t field = jwplcExtGet16(&pdu[3]);
+    bool valid = false;
+    switch (fc)
+    {
+    case 1:
+    case 2:
+        valid = field >= 1 && field <= JWPLC_EXT_MAX_BITS;
+        break;
+    case 3:
+    case 4:
+        valid = field >= 1 && field <= JWPLC_EXT_MAX_REGS;
+        break;
+    case 5:
+    case 6:
+        valid = true;
+        break;
+    case 15:
+        valid = field >= 1 && field <= 1968 && len >= 6 && pdu[5] == (uint8_t)((field + 7) / 8) &&
+                len >= (uint16_t)(6 + pdu[5]);
+        if (valid)
+        {
+            memcpy(jwplcExtBits, &pdu[6], pdu[5]);
+        }
+        break;
+    case 16:
+        valid = field >= 1 && field <= 123 && len >= 6 && pdu[5] == (uint8_t)(2 * field) &&
+                len >= (uint16_t)(6 + pdu[5]);
+        for (uint16_t i = 0; valid && i < field; ++i)
+        {
+            jwplcExtRegs[i] = jwplcExtGet16(&pdu[6 + 2 * i]);
+        }
+        break;
+    default:
+        break;
+    }
+
+    jwplcExtUnit = unit;
+    jwplcExtFc = fc;
+    jwplcExtAddress = address;
+    jwplcExtQuantity = (fc == 5 || fc == 6) ? 1 : field;
+    jwplcExtValue = field;
+    jwplcExtTimeoutMs = timeoutMs > 0 ? timeoutMs : JWPLC_MODBUS_TIMEOUT_MS;
+    jwplcExtCancelled = false;
+    jwplcExtOk = false;
+    // Un pedido que el motor no puede enviar falla en el próximo resultado.
+    jwplcExtState = (valid && unit >= 1 && unit <= 247) ? JWPLC_EXT_QUEUED : JWPLC_EXT_DONE;
+    return true;
+}
+
+extern "C" int16_t hardwareMbRtuResult(uint8_t *pdu, uint16_t cap)
+{
+    if (jwplcExtState != JWPLC_EXT_DONE)
+    {
+        return jwplcExtState == JWPLC_EXT_IDLE ? -1 : 0;
+    }
+    jwplcExtState = JWPLC_EXT_IDLE;
+    if (!jwplcExtOk || pdu == NULL || cap < 5)
+    {
+        return -1;
+    }
+
+    pdu[0] = jwplcExtFc;
+    switch (jwplcExtFc)
+    {
+    case 1:
+    case 2:
+    {
+        const uint16_t bytes = (uint16_t)((jwplcExtQuantity + 7) / 8);
+        if (cap < (uint16_t)(2 + bytes))
+        {
+            return -1;
+        }
+        pdu[1] = (uint8_t)bytes;
+        memcpy(&pdu[2], jwplcExtBits, bytes);
+        // Bits de relleno del último byte en 0, como en la trama.
+        if ((jwplcExtQuantity % 8) != 0)
+        {
+            pdu[1 + bytes] &= (uint8_t)((1U << (jwplcExtQuantity % 8)) - 1U);
+        }
+        return (int16_t)(2 + bytes);
+    }
+    case 3:
+    case 4:
+    {
+        const uint16_t bytes = (uint16_t)(2 * jwplcExtQuantity);
+        if (cap < (uint16_t)(2 + bytes))
+        {
+            return -1;
+        }
+        pdu[1] = (uint8_t)bytes;
+        for (uint16_t i = 0; i < jwplcExtQuantity; ++i)
+        {
+            jwplcExtPut16(&pdu[2 + 2 * i], jwplcExtRegs[i]);
+        }
+        return (int16_t)(2 + bytes);
+    }
+    case 5:
+    case 6:
+        jwplcExtPut16(&pdu[1], jwplcExtAddress);
+        jwplcExtPut16(&pdu[3], jwplcExtValue);
+        return 5;
+    case 15:
+    case 16:
+        jwplcExtPut16(&pdu[1], jwplcExtAddress);
+        jwplcExtPut16(&pdu[3], jwplcExtQuantity);
+        return 5;
+    default:
+        return -1;
+    }
+}
+
+extern "C" void hardwareMbRtuCancel(void)
+{
+    if (jwplcExtState == JWPLC_EXT_BUSY)
+    {
+        jwplcExtCancelled = true;
+        return;
+    }
+    jwplcExtState = JWPLC_EXT_IDLE;
+}
+#endif
+
 void hardwareInit()
 {
 #if JWPLC_HMI_ENABLED
@@ -2539,31 +2999,13 @@ void hardwareInit()
     // A21 S1: o al menos un bloque Modbus RTU generico valido.
     // El Backplane sigue siendo la fuente de verdad; sin slots remotos
     // Serial2 queda libre y el JWPLC se comporta como un controlador local.
+    // A21 U2: sin módulos, un Remote Device RTU lo inicia al pasar a RUN
+    // (hardwareMbRtuBegin) con el formato del dispositivo.
     const bool hasRemoteSlots = jwplcLoadRemoteSlots();
     const bool hasGenericBlocks = jwplcLoadGenericBlocks();
     if ((hasRemoteSlots || hasGenericBlocks) &&
-        JWPLC_ModbusRTU.begin(
-            JWPLC_MODBUS_MASTER_LOCAL_ID,
-            JWPLC_MODBUS_BAUD,
-            JWPLC_MODBUS_CONFIG))
+        jwplcBeginBusMaster(JWPLC_MODBUS_BAUD, JWPLC_MODBUS_CONFIG, hasRemoteSlots))
     {
-        // Alpha12: read...()/write...() bloquean o no segun el motor. El scan
-        // PLC nunca debe esperar al bus, asi que ASYNC se fija explicitamente
-        // aunque ya sea el default del package.
-        if (!JWPLC_ModbusRTU.motor(ASYNC))
-        {
-            JWPLC_ModbusRTU.end();
-            return;
-        }
-
-        JWPLC_ModbusRTU.setFrameGapMs(JWPLC_MODBUS_FRAME_GAP_MS);
-
-        jwplcRemoteCurrent = 0;
-        // Sin Remote I/O el ciclo queda en reposo: nunca un FC15 al Slave ID 0 (broadcast).
-        jwplcRemotePhase = hasRemoteSlots ? JWPLC_REMOTE_WRITE_START : JWPLC_REMOTE_IDLE;
-        jwplcRemoteAtSlotStart = true;
-        jwplcRemoteEnabled = true;
-
 #if JWPLC_ALPHA7_RTU_TIMING_DIAGNOSTICS
         Serial.printf(
             "[RTU-FEEDBACK] Backplane master enabled: slots=%u baud=%lu; %%QX remains command state\r\n",

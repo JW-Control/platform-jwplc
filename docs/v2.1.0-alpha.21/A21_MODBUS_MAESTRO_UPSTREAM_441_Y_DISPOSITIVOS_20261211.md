@@ -277,3 +277,64 @@ Resultado del banco (11/12/2026) `[ejecutado]`:
 - El LED BUS de la TFT sigue rojo con «TMO»: es el bus RS-485 (`JWPLC_RS485`/Modbus RTU de los módulos sensores de `prueba_s2`), que
   no tiene esclavo conectado en este banco. El maestro TCP no pasa por ese indicador (`JWPLC_Display.cpp`,
   `computeAutomaticBusDiagnosticCode`).
+
+### U2 · Remote Devices RTU en Serial2 con el motor del HAL (11/12/2026)
+
+```text
+U2_FIRMWARE=PASS              # [ejecutado] Test435 + Remote Device TCP y RTU de prueba compila: 586 045 B flash, 266 100 B RAM libre
+U2_SIMBOLOS=PASS              # [ejecutado] nm: hardwareMbRtuBegin/Submit/Result/Cancel fuertes (T) del HAL; sin begin_bus de upstream
+U2_PERFIL=PASS                # [ejecutado] jest modbus-master-profile 231/231: el JWPLC ofrece TCP y RTU en Serial2
+U2_VPP_FIRMADO=PASS           # [ejecutado] out/jwplc-basic-openplc-a21-u2-rtu.jwcontrol-signed.vpp, 16 archivos, verificación local OK
+U2_PLACA=IN_PROGRESS          # [ejecutado] R1-R2 PASS_PHYSICAL, R3 parcial (11/12/2026); R4-R7 pendientes
+```
+
+Cómo queda (un solo maestro en el RS-485, regla E5):
+
+```text
+modbus_master.cpp (upstream)        elige el grupo vencido, parte en pedidos, valida la respuesta, copia a %IW/%IX en el scan
+  └─ modbus_master_rtu.cpp          modo MB_MASTER_RTU_EXTERNAL (JWPLC_BASIC): no abre la UART; deja cada PDU en el HAL
+       └─ hardwareMbRtu* (HAL)      buzón de un pedido; lo envía con JWPLC_ModbusRTU (ASYNC) en su turno del bus
+            └─ turnos de Serial2    Remote I/O ↔ bloques genéricos ↔ Remote Devices, como los bloques de S1-S3
+```
+
+| Dónde | Qué |
+|---|---|
+| editor `Baremetal/modbus_config.h` | `MB_MASTER_RTU_EXTERNAL` con `JWPLC_BASIC` |
+| editor `Baremetal/modbus_master_rtu.h/.cpp` | Modo externo: cada bus pide `hardwareMbRtuBegin` en el primer RUN (uno solo servido); el pedido se arma con `mb_master_next_request` y vuelve por `mb_master_accept`/`mb_master_fail`. Ganchos débiles: un HAL sin ellos compila y el dispositivo no sondea. El camino de upstream (UART propia) queda igual para las demás placas |
+| editor `modbus-master-profile/profile.ts` | Se quita la guarda de U1: el JWPLC vuelve a ofrecer RTU en `Serial2` (el depurador sigue en `Serial`) |
+| VPP `hal/jwplcbasic.cpp` | Buzón (`hardwareMbRtuSubmit`/`Result`/`Cancel`): FC01–06, 15 y 16 con la API de `JWPLC_ModbusRTU`, respuesta rearmada como PDU. Turno propio en el bus junto a genéricos y Remote I/O (en reposo se alternan). Estado por Slave ID (fuera de línea tras 3 fallos) en el LED BUS y en la línea «Bus» (un caído figura como `S0`). `jwplcBeginBusMaster()` sale de `hardwareInit()` para que, sin módulos en el Backplane, el primer Remote Device RTU inicie Serial2 con su propio formato |
+
+Formato del bus: con módulos en el Backplane manda la sección «RS-485 (Serial2) · Backplane»; un Remote Device RTU con otra velocidad
+o formato no sondea y el LED BUS muestra «SER» `[inferido]` (código `0xFE`, rama por defecto de `computeAutomaticBusDiagnosticCode`).
+Sin módulos, el bus toma el formato del dispositivo. Pendiente: que el editor lo avise antes de compilar (comparar con
+`backplane_rtu` del VPP en `checkModbusMaster`).
+
+Banco U2 (JW Modbus Tool como esclavo RTU por el adaptador USB-RS485, igual que S1–S3):
+
+1. Firmar e instalar el VPP; `npm run dev` en `…/feature/upstream-4.4.1`.
+2. JW Modbus Tool, «Puerto serie»: COM del adaptador, Modbus RTU, mismo formato que el Backplane de Test435 (9600 8N2); dispositivo
+   virtual ID 2 con HR 0–10.
+3. Test435: Remote Device `rtu_sensor`, Modbus RTU, `Serial2`, 9600, sin paridad, 8 bits, **2 bits de parada**, Slave ID 2, timeout
+   250 ms; grupo FC03 HR 0–1 cada 500 ms → `rtu_in0`, `rtu_in1`; grupo FC16 HR 10 → `rtu_out`. Programa: `rtu_out := rtu_in0 + 2`.
+
+| Prueba | Qué se mira | Resultado |
+|---|---|---|
+| R1 | Lectura FC03: HR0 del simulador → `rtu_in0` en el depurador | PASS_PHYSICAL (HR0 = 10 llega y se usa en la suma) |
+| R2 | Escritura FC16: HR10 = HR0 + 2 | PASS_PHYSICAL (HR10 = 12) |
+| R3 | Bus mixto: módulos genéricos de `prueba_s2` + Remote Device RTU + Remote Device TCP a la vez; ninguno se frena | Parcial: genéricos y Remote Device RTU se turnan en el bus; los genéricos (ID 1) no tenían esclavo. Falta repetir con el ID 1 en el simulador |
+| R4 | Simulador detenido → LED BUS rojo «TMO», entradas según «Al perder comunicación»; vuelve solo | Pendiente |
+| R5 | Remote Device con 1 bit de parada (distinto del Backplane) → no sondea, LED BUS «SER» | Pendiente |
+| R6 | Proyecto sin módulos en el Backplane: el Remote Device solo inicia Serial2 con su formato | Pendiente |
+| R7 | Depurador y maestro TCP sin cambios mientras el RTU sondea (regla E5) | Pendiente |
+
+Resultado del banco (11/12/2026) `[ejecutado]`, tráfico del simulador del JW Modbus Tool (solo el dispositivo virtual ID 2):
+
+- Lectura: `02 03 00 00 00 02 C4 38` → `02 03 04 00 0A 00 08 E8 F7` (HR0 = 10, HR1 = 8).
+- Escritura: `02 10 00 0A 00 01 02 00 0C B2 0F` → `02 10 00 0A 00 01 21 F8` (HR10 = 12 = HR0 + 2). Las tramas del maestro de
+  upstream salen por el motor del HAL con CRC válido y el simulador las responde todas.
+- Un solo maestro en Serial2: las tramas del ID 2 (Remote Device) y las del ID 1 (bloques genéricos de `prueba_s2`: FC03, FC04,
+  FC10, FC02 y FC0F) se alternan una a una, sin solaparse. El simulador no tenía el ID 1, así que esas quedan «Ignorada» (timeout).
+- Tiempos: una transacción del ID 2 tarda ~25 ms (9600 8N2); cada bloque del ID 1 ocupa ~280 ms (timeout de 250 ms). Con el bus
+  cargado por esos timeouts, el FC03 del ID 2 sale cada 829–840 ms (configurado 500 ms) y el FC16 cada 277–554 ms. `[inferido]`
+  Es el comportamiento esperado del turno compartido (§4.4 del plan de sensores): los equipos sin respuesta consumen bus; con el ID 1
+  respondiendo, el período se acerca al configurado. Se confirma al repetir R3.
