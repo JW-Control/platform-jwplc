@@ -1,0 +1,190 @@
+// jwbus_test_common.h - Banco RTU vs JW-Bus v0 (JW Control)
+// Copia IDENTICA en JWBusTest_Master/ y JWBusTest_Slave/. Si cambias algo
+// aqui, cambialo en las dos carpetas y sube los dos sketches otra vez.
+#pragma once
+#include <Arduino.h>
+
+// ================= Seleccion de prueba (igual en maestro y esclavos) =========
+#define PROTO_RTU 0
+#define PROTO_JWBUS 1
+#ifndef TEST_PROTOCOL
+#define TEST_PROTOCOL PROTO_JWBUS // PROTO_RTU o PROTO_JWBUS
+#endif
+
+#define JWBUS_MODE_POLL 0  // broadcast de salidas + consulta por modulo
+#define JWBUS_MODE_CHAIN 1 // broadcast de salidas + respuestas encadenadas
+#ifndef JWBUS_MODE
+#define JWBUS_MODE JWBUS_MODE_POLL
+#endif
+
+#define PROFILE_EXPMIX 1 // 2DI+2DO+2AI+2AO, igual que Alpha14 R3 EXP-MIX
+#define PROFILE_DIDO 2   // 8 modulos 8DI-8DO (entrada y salida por modulo)
+#ifndef TEST_PROFILE
+#define TEST_PROFILE PROFILE_EXPMIX
+#endif
+
+// Equipos esclavo fisicos en el bus (1..8). Los 8 slots logicos se reparten
+// alternados (slot i -> equipo i % NUM_DEVICES) para que cada respuesta del
+// modo CHAIN incluya un cambio real de equipo cuando NUM_DEVICES >= 2.
+#ifndef NUM_DEVICES
+#define NUM_DEVICES 2
+#endif
+
+static constexpr uint32_t TEST_BAUD = 500000UL;
+static constexpr uint32_t TEST_SERIAL_CONFIG = SERIAL_8N1;
+static constexpr uint8_t NUM_SLOTS = 8;
+static constexpr uint8_t SLOT_MEM = 8; // bytes por slot
+
+enum SlotKind : uint8_t
+{
+    K_DI,
+    K_DO,
+    K_AI,
+    K_AO,
+    K_DIDO
+};
+
+struct SlotDef
+{
+    uint8_t device; // equipo fisico 0..NUM_DEVICES-1 (ID RTU = device + 1)
+    SlotKind kind;
+    uint8_t inLen;  // bytes que el slot devuelve
+    uint8_t outLen; // bytes que el slot recibe
+};
+
+static inline SlotDef slotDef(uint8_t slot)
+{
+    SlotDef d;
+    d.device = slot % NUM_DEVICES;
+#if TEST_PROFILE == PROFILE_EXPMIX
+    static const SlotKind order[NUM_SLOTS] = {K_DI, K_DO, K_AI, K_AO, K_DI, K_DO, K_AI, K_AO};
+    d.kind = order[slot];
+#else
+    d.kind = K_DIDO;
+#endif
+    switch (d.kind)
+    {
+    case K_DI: d.inLen = 1; d.outLen = 0; break;
+    case K_DO: d.inLen = 0; d.outLen = 1; break;
+    case K_AI: d.inLen = 8; d.outLen = 0; break; // 4 registros
+    case K_AO: d.inLen = 0; d.outLen = 4; break; // 2 registros, como FC10 de Alpha14 R3
+    default:   d.inLen = 1; d.outLen = 1; break; // DIDO: entradas = eco de salidas
+    }
+    return d;
+}
+
+// Contenido inicial de la memoria de cada slot (lo que leen DI/AI puros).
+static inline uint8_t initialPattern(uint8_t slot, uint8_t j)
+{
+    return (uint8_t)(0x30 + slot * 16 + j);
+}
+
+// Salidas que el maestro escribe en el ciclo 'seq'.
+static inline uint8_t outputPattern(uint32_t seq, uint8_t slot, uint8_t j)
+{
+    return (uint8_t)(seq * 7 + slot * 16 + j);
+}
+
+// ================= JW-Bus v0: trama =========================================
+// [0]=0xA5 [1]=tipo [2]=addr [3]=len [4..4+len-1]=payload [crcLo][crcHi]
+// CRC16 Modbus (0xA001) sobre bytes 1..3+len. Tamano total = 6 + len.
+static constexpr uint8_t JWB_SOF = 0xA5;
+static constexpr uint8_t JWB_OUT = 0x10;  // addr 0: seq + salidas de todos los slots
+static constexpr uint8_t JWB_POLL = 0x20; // addr = slot+1, len 0
+static constexpr uint8_t JWB_IN = 0x21;   // addr = slot+1: seq, status, entradas
+static constexpr uint8_t JWB_MAX_PAYLOAD = 96;
+
+static inline uint16_t jwbCrc16(const uint8_t *p, size_t n)
+{
+    uint16_t crc = 0xFFFF;
+    while (n--)
+    {
+        crc ^= *p++;
+        for (uint8_t b = 0; b < 8; b++)
+            crc = (crc & 1) ? (uint16_t)((crc >> 1) ^ 0xA001) : (uint16_t)(crc >> 1);
+    }
+    return crc;
+}
+
+// Arma una trama en 'buf' y devuelve su tamano.
+static inline size_t jwbBuild(uint8_t *buf, uint8_t type, uint8_t addr,
+                              const uint8_t *payload, uint8_t len)
+{
+    buf[0] = JWB_SOF;
+    buf[1] = type;
+    buf[2] = addr;
+    buf[3] = len;
+    if (len) memcpy(&buf[4], payload, len);
+    const uint16_t crc = jwbCrc16(&buf[1], 3 + len);
+    buf[4 + len] = (uint8_t)(crc & 0xFF);
+    buf[5 + len] = (uint8_t)(crc >> 8);
+    return 6 + len;
+}
+
+// Parser incremental. feed() devuelve true cuando hay una trama valida en
+// type/addr/len/payload. Se resincroniza con SOF y descarta tramas a medias
+// si pasan mas de gapResetUs sin bytes.
+struct JwbParser
+{
+    uint8_t buf[6 + JWB_MAX_PAYLOAD];
+    uint16_t n = 0;
+    uint32_t lastByteUs = 0;
+    uint32_t crcErrors = 0;
+    uint32_t gapResets = 0;
+    uint8_t type = 0, addr = 0, len = 0;
+    const uint8_t *payload = nullptr;
+
+    void reset() { n = 0; }
+
+    bool feed(uint8_t c, uint32_t nowUs, uint32_t gapResetUs = 200)
+    {
+        if (n && (uint32_t)(nowUs - lastByteUs) > gapResetUs)
+        {
+            n = 0;
+            gapResets++;
+        }
+        lastByteUs = nowUs;
+        if (n == 0 && c != JWB_SOF) return false;
+        buf[n++] = c;
+        if (n == 4 && buf[3] > JWB_MAX_PAYLOAD) { n = 0; return false; }
+        if (n >= 4 && n == (uint16_t)(6 + buf[3]))
+        {
+            const uint8_t l = buf[3];
+            const uint16_t crc = jwbCrc16(&buf[1], 3 + l);
+            const bool ok = buf[4 + l] == (uint8_t)(crc & 0xFF) && buf[5 + l] == (uint8_t)(crc >> 8);
+            n = 0;
+            if (!ok) { crcErrors++; return false; }
+            type = buf[1]; addr = buf[2]; len = l; payload = &buf[4];
+            return true;
+        }
+        return false;
+    }
+};
+
+// Offset de las salidas de 'slot' dentro del payload de JWB_OUT (despues del seq).
+static inline uint8_t jwbOutOffset(uint8_t slot)
+{
+    uint8_t off = 1;
+    for (uint8_t i = 0; i < slot; i++) off += slotDef(i).outLen;
+    return off;
+}
+
+static inline const char *protocolName()
+{
+#if TEST_PROTOCOL == PROTO_RTU
+    return "RTU";
+#elif JWBUS_MODE == JWBUS_MODE_CHAIN
+    return "JWBUS-CHAIN";
+#else
+    return "JWBUS-POLL";
+#endif
+}
+
+static inline const char *profileName()
+{
+#if TEST_PROFILE == PROFILE_EXPMIX
+    return "EXPMIX 2DI+2DO+2AI+2AO";
+#else
+    return "8x DIDO 8DI-8DO";
+#endif
+}

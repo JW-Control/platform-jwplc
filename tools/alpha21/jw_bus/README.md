@@ -1,0 +1,74 @@
+# Banco RTU vs JW-Bus v0 a 500 kbps
+
+Compara el tiempo de un ciclo completo de E/S de 8 módulos (escribir todas las salidas y leer todas las entradas) con Modbus RTU y con JW-Bus v0. Usa el mismo cable, los mismos transceptores y los mismos equipos.
+
+Estado (2026-12-14): compilan para ESP32 (JWPLC Basic, core 2.1.0-alpha.20 y librerías de 2.1.0-alpha.21) en RTU, POLL y CHAIN. **Todavía no se probaron en hardware.** Los originales del 2026-12-10 están en `_original_jefe_20261214/`.
+
+## Carpetas
+
+```text
+Bus_JW/
+  JWBusTest_Master/JWBusTest_Master.ino + jwbus_test_common.h
+  JWBusTest_Slave/JWBusTest_Slave.ino   + jwbus_test_common.h   (copia idéntica)
+```
+
+Abrir cada `.ino` desde su carpeta. Si se cambia `jwbus_test_common.h`, copiarlo a la otra carpeta.
+
+## Montaje
+
+- 1 JWPLC Basic de maestro con `JWBusTest_Master`.
+- 1 o más JWPLC Basic de esclavos con `JWBusTest_Slave` (`MY_DEVICE` = 0, 1, …). Con 2 o más, el modo CHAIN mide cambios reales de equipo entre respuestas.
+- Bus A/B/GND como en Alpha14, terminación en los extremos y bias solo en el maestro.
+- Placa: JWPLC Basic del package 2.1.0. Monitor serie USB a 115200.
+
+## Configuración (`jwbus_test_common.h`, igual en las dos carpetas)
+
+| Define | Valores |
+|---|---|
+| `TEST_PROTOCOL` | `PROTO_RTU` / `PROTO_JWBUS` |
+| `JWBUS_MODE` | `JWBUS_MODE_POLL` (broadcast + consulta) / `JWBUS_MODE_CHAIN` (broadcast + respuestas encadenadas) |
+| `TEST_PROFILE` | `PROFILE_EXPMIX` (2DI+2DO+2AI+2AO, igual que Alpha14 R3: AI lee 4 registros, AO escribe 2) / `PROFILE_DIDO` (8 módulos 8DI-8DO) |
+| `NUM_DEVICES` | esclavos físicos conectados |
+
+Los 8 slots lógicos se reparten alternados entre los equipos: con 2 equipos, el equipo 0 atiende los slots 1, 3, 5 y 7. En RTU cada equipo usa su ID (`MY_DEVICE`+1) y cada slot su propio rango de direcciones, así que el tráfico es el mismo que con 8 IDs.
+
+## Corridas (300 s cada una)
+
+1. RTU · EXPMIX. Debe dar ~5,0-5,2 ms, igual que Alpha14 R3. Si no coincide, el banco no es comparable.
+2. JW-Bus POLL · EXPMIX
+3. JW-Bus CHAIN · EXPMIX
+4. RTU · DIDO
+5. JW-Bus POLL · DIDO
+6. JW-Bus CHAIN · DIDO
+
+Para cada corrida, copiar la línea `FINAL` del maestro. Criterio de corrida limpia: `ok = cycles`, `timeouts = 0`, `verify = 0`, `seq = 0` y `crc = 0`. En CHAIN, `recov` debe ser 0.
+
+## Resultados esperados (cálculo, 20 µs por byte)
+
+| Perfil | RTU | JW-Bus POLL | JW-Bus CHAIN |
+|---|---|---|---|
+| EXPMIX | 5,0-5,2 ms (Alpha14 R3: 5,160 ms) | ~3,8 ms | ~2,6 ms |
+| DIDO | ~9-10 ms (16 transacciones) | ~3,7 ms | ~2,4 ms |
+
+A 500 kbps, JW-Bus gana entre 1,35 y 4 veces. La ganancia sale de una sola trama broadcast para todas las salidas, de tramas más cortas y, en CHAIN, de no tener tramas de consulta. El salto grande llega al subir a 4 Mbps con el THVD1426 de la v3: ahí manda la latencia de respuesta del esclavo (~50-100 µs), no los bytes.
+
+## JW-Bus v0 (trama)
+
+`A5 | tipo | addr | len | payload | CRC16 (Modbus, lo hi)`
+
+- `0x10` OUT, addr 0: `seq` + salidas de los slots en orden. Es el instante común en que se aplican salidas y se congelan entradas.
+- `0x20` POLL, addr = slot: sin payload.
+- `0x21` IN, addr = slot: `seq`, `estado` (bit0 = salidas recibidas en este ciclo) y entradas.
+- CHAIN: el slot k responde cuando ve la respuesta del slot k−1. Si un slot no responde en 1,5 ms, el maestro lo consulta a mano y la cadena sigue.
+
+## Notas
+
+- El maestro mide solo el tiempo de bus del ciclo; las impresiones por USB quedan fuera.
+- `setRxFIFOFull(1)` + `setRxTimeout(1)` en JW-Bus buscan la menor latencia de recepción. RTU usa el perfil validado de Alpha14 (ASYNC, gap 100 µs, QUEUED, BULK, STRUCTURAL, FIFO 9/8).
+- La v2 tiene MAX13487E (~500 kbps): sirve para estas corridas, no para probar 4 Mbps.
+
+## Cambios del 2026-12-14 sobre el original
+
+1. **AO escribe 2 registros, no 4.** Alpha14 R3 usó FC10 de 2 registros; con 4, la corrida RTU daba ~5,3 ms y fallaba la comprobación de comparabilidad. La trama OUT de JW-Bus en EXPMIX baja de 25 a 17 bytes, por eso bajan los esperados.
+2. **El maestro ya no pierde bytes entre respuestas.** `waitIn()` leía un lote, devolvía la primera trama válida y descartaba el resto. En CHAIN, el inicio de la respuesta siguiente podía venir en ese lote y la cadena se recuperaba a mano (`recov` > 0). Ahora lo que sobra queda guardado para la llamada siguiente y se descarta solo al empezar un ciclo.
+
