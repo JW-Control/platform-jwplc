@@ -588,7 +588,7 @@ Corrección en el editor (sin commit):
 U4_E3=DECIDIDO                # los módulos modbus-rtu-* del Backplane se mantienen (usuario, 14/12/2026); el VPP no cambia por E3
 U4_GUIA=PASS                  # [ejecutado] A21_GUIA_MODBUS_MAESTRO_JWPLC_20261214.md; su ejemplo ST compila con STruC++ y la librería del repo
 U4_LIBRERIA=PASS              # [ejecutado] libraries/jw-modbus-1.0.0.stlib = build-stlib.sh reproducible (sha256 a0f58fd1…, la probada en placa)
-U4_GUIA_USUARIO=PENDING       # criterio de la §7: un usuario configura un sensor siguiendo la guía
+U4_GUIA_USUARIO=DEFERRED      # U4 se cierra sin esta prueba; queda para después (usuario, 14/12/2026)
 U4_VPP_VERSION=PASS           # [ejecutado] manifest.json 2.1.0-alpha.17 -> 2.1.0-alpha.21 (compareVersions la ordena como más nueva)
 U4_VPP_FIRMADO=PASS           # [ejecutado] out/jwplc-basic-openplc-2.1.0-alpha.21.jwcontrol-signed.vpp, 16 archivos, sha256 7fbea9ed…
 U4_VPP_CI=PASS                # [ejecutado] verificador del editor: el .vpp y la carpeta de git archive (como el CI) dan valid
