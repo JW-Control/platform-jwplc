@@ -581,3 +581,38 @@ Corrección en el editor (sin commit):
   `__INLINE_ARRAY_<T>` solo aporta el elemento.
 - Verificación `[ejecutado]`: Jest de 4 suites (61 pruebas, con las nuevas), ESLint, Prettier y `tsc --noEmit`, todo OK.
 - Visto en el editor por el usuario: los pines `DATA` ya no salen en rojo (PASS).
+
+### U4 · guía de usuario, librería y VPP final (14/12/2026)
+
+```text
+U4_E3=DECIDIDO                # los módulos modbus-rtu-* del Backplane se mantienen (usuario, 14/12/2026); el VPP no cambia por E3
+U4_GUIA=PASS                  # [ejecutado] A21_GUIA_MODBUS_MAESTRO_JWPLC_20261214.md; su ejemplo ST compila con STruC++ y la librería del repo
+U4_LIBRERIA=PASS              # [ejecutado] libraries/jw-modbus-1.0.0.stlib = build-stlib.sh reproducible (sha256 a0f58fd1…, la probada en placa)
+U4_GUIA_USUARIO=PENDING       # criterio de la §7: un usuario configura un sensor siguiendo la guía
+U4_VPP_VERSION=PASS           # [ejecutado] manifest.json 2.1.0-alpha.17 -> 2.1.0-alpha.21 (compareVersions la ordena como más nueva)
+U4_VPP_FIRMADO=PASS           # [ejecutado] out/jwplc-basic-openplc-2.1.0-alpha.21.jwcontrol-signed.vpp, 16 archivos, sha256 7fbea9ed…
+U4_VPP_CI=PASS                # [ejecutado] verificador del editor: el .vpp y la carpeta de git archive (como el CI) dan valid
+U4_PLATFORM_VPP_SHA=PENDING   # se fija en el editor al commit de platform que lleve este VPP (falta ese commit)
+```
+
+Decisiones del usuario (14/12/2026):
+
+- E3: los 4 módulos `modbus-rtu-*` se mantienen para los proyectos que ya los usan. La guía enseña los dispositivos remotos y los
+  menciona como la forma anterior.
+- La librería `jw-modbus` se versiona en `openplc-editor-installers/v4.2.7/libraries/` (con `SHA256SUMS`). Como el VPP no puede
+  llevar librerías `[visto]` (el manifiesto no tiene campo para eso), el usuario la instala con el Gestor de librerías.
+
+`.gitattributes`: el `.stlib` va con `-text` (es JSON, pero su sha256 cuenta los bytes) y `SHA256SUMS` con `eol=lf`.
+
+`[visto]` en `src/main/modules/jwplc-bundled-vpp/index.ts` (`shouldInstallBundled`): el editor instala el VPP del instalador solo
+cuando falta o cuando es más nuevo que el instalado. Con `2.1.0-alpha.17` en el manifiesto, quien ya tenga ese VPP no recibe los
+dispositivos remotos ni los bloques. Se sube a `2.1.0-alpha.21` y se vuelve a firmar (con permiso del usuario, 14/12/2026).
+
+Fin de línea `[ejecutado]`: `screens/jwplc-basic-remote-io.json` tiene `eol=crlf` en `.gitattributes`, pero la copia de trabajo
+quedó en LF desde U2b. El firmador firma los bytes del disco y el CI empaqueta con `git archive`, que lo pasa a CRLF: con la firma de
+U3 el CI habría dado «Tampered file detected». Se pasa a CRLF, se vuelve a firmar y la carpeta de `git archive` verifica bien. Los
+VPP de U2b–U3 probados en placa salieron del disco, por eso no se vio.
+
+Claves: la privada `jwcontrol-2026` está fuera de los repos y `.gitignore` ignora ahora `*.pem` y `*.key`. En la historia de
+`platform-jwplc` (público) sigue la clave `jw-control-dev` (commit `75ffe5ca`, borrada en `6ed5b19f`); el editor no confía en ella
+(`trusted-keys.ts` solo tiene `openplc-2026` y `jwcontrol-2026`) `[visto]`.

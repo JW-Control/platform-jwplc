@@ -1,0 +1,209 @@
+{
+  "formatVersion": 1,
+  "manifest": {
+    "name": "jw-modbus",
+    "version": "1.0.0",
+    "namespace": "jw_modbus",
+    "functions": [],
+    "functionBlocks": [
+      {
+        "name": "JW_MB_READ",
+        "inputs": [
+          {
+            "name": "REQ",
+            "type": "BOOL"
+          },
+          {
+            "name": "UNIT",
+            "type": "USINT",
+            "initialValue": "1"
+          },
+          {
+            "name": "FC",
+            "type": "USINT",
+            "initialValue": "3"
+          },
+          {
+            "name": "ADDR",
+            "type": "UINT"
+          },
+          {
+            "name": "QTY",
+            "type": "UINT",
+            "initialValue": "1"
+          },
+          {
+            "name": "TIMEOUT_MS",
+            "type": "UINT",
+            "initialValue": "250"
+          }
+        ],
+        "outputs": [
+          {
+            "name": "DONE",
+            "type": "BOOL"
+          },
+          {
+            "name": "BUSY",
+            "type": "BOOL"
+          },
+          {
+            "name": "ERROR",
+            "type": "BOOL"
+          },
+          {
+            "name": "STATUS",
+            "type": "WORD"
+          },
+          {
+            "name": "DATA",
+            "type": "__INLINE_ARRAY_WORD",
+            "arrayDimensions": [
+              {
+                "start": 0,
+                "end": 124
+              }
+            ],
+            "elementTypeName": "WORD"
+          }
+        ],
+        "inouts": [],
+        "locals": [
+          {
+            "name": "REQ_PREV",
+            "type": "BOOL"
+          },
+          {
+            "name": "PENDING",
+            "type": "BOOL"
+          },
+          {
+            "name": "JOB_ID",
+            "type": "UINT"
+          },
+          {
+            "name": "WORDS",
+            "type": "UINT"
+          }
+        ],
+        "methods": [],
+        "properties": []
+      },
+      {
+        "name": "JW_MB_WRITE",
+        "inputs": [
+          {
+            "name": "REQ",
+            "type": "BOOL"
+          },
+          {
+            "name": "UNIT",
+            "type": "USINT",
+            "initialValue": "1"
+          },
+          {
+            "name": "FC",
+            "type": "USINT",
+            "initialValue": "16"
+          },
+          {
+            "name": "ADDR",
+            "type": "UINT"
+          },
+          {
+            "name": "QTY",
+            "type": "UINT",
+            "initialValue": "1"
+          },
+          {
+            "name": "TIMEOUT_MS",
+            "type": "UINT",
+            "initialValue": "250"
+          },
+          {
+            "name": "DATA",
+            "type": "__INLINE_ARRAY_WORD",
+            "arrayDimensions": [
+              {
+                "start": 0,
+                "end": 124
+              }
+            ],
+            "elementTypeName": "WORD"
+          }
+        ],
+        "outputs": [
+          {
+            "name": "DONE",
+            "type": "BOOL"
+          },
+          {
+            "name": "BUSY",
+            "type": "BOOL"
+          },
+          {
+            "name": "ERROR",
+            "type": "BOOL"
+          },
+          {
+            "name": "STATUS",
+            "type": "WORD"
+          }
+        ],
+        "inouts": [],
+        "locals": [
+          {
+            "name": "REQ_PREV",
+            "type": "BOOL"
+          },
+          {
+            "name": "PENDING",
+            "type": "BOOL"
+          },
+          {
+            "name": "JOB_ID",
+            "type": "UINT"
+          }
+        ],
+        "methods": [],
+        "properties": []
+      }
+    ],
+    "interfaces": [],
+    "types": [],
+    "globals": [],
+    "headers": [],
+    "isBuiltin": false,
+    "sourceFiles": [
+      "JW_MB_READ.st",
+      "JW_MB_WRITE.st"
+    ]
+  },
+  "chunks": [
+    {
+      "name": "JW_MB_READ",
+      "kind": "functionBlock",
+      "header": "class JW_MB_READ {\npublic:\n    // Inputs\n    IEC_BOOL REQ;\n    IEC_USINT UNIT;\n    IEC_USINT FC;\n    IEC_UINT ADDR;\n    IEC_UINT QTY;\n    IEC_UINT TIMEOUT_MS;\n    // Outputs\n    IEC_BOOL DONE;\n    IEC_BOOL BUSY;\n    IEC_BOOL ERROR;\n    IEC_WORD STATUS;\n    Array1D<IEC_WORD, 0, 124> DATA;\n    // Local variables\n    IEC_BOOL REQ_PREV;\n    IEC_BOOL PENDING;\n    IEC_UINT JOB_ID;\n    IEC_UINT WORDS;\n\n    // Implicit IEC 61131-3 ENO pin (mirrors EN)\n    IEC_BOOL ENO = true;\n\n    // Constructor\n    JW_MB_READ();\n\n    // Execute function block\n    void operator()();\n\n    virtual ~JW_MB_READ() = default;\n};\n",
+      "cpp": "JW_MB_READ::JW_MB_READ()\n    : UNIT(1), FC(3), QTY(1), TIMEOUT_MS(250)\n{\n    // Initialize variables\n}\n\nvoid JW_MB_READ::operator()() {\n    #if defined(JWPLC_BASIC)\n      uint16_t jwplc_mb_job_submit(uint8_t, uint8_t, uint16_t, uint16_t, const uint16_t *, uint16_t, uint16_t *);\n      uint8_t jwplc_mb_job_poll(uint16_t, uint16_t *, uint16_t, uint16_t *);\n    #endif\n      DONE = false;\n      ERROR = false;\n      const bool req = REQ;\n      if (req && !REQ_PREV && !BUSY)\n      {\n        PENDING = true;\n        BUSY = true;\n        const uint16_t qty = QTY;\n        const uint8_t fc = FC;\n        WORDS = (fc == 1 || fc == 2) ? (uint16_t)((qty + 15) / 16) : qty;\n      }\n      REQ_PREV = req;\n\n      if (PENDING)\n      {\n    #if defined(JWPLC_BASIC)\n        const uint8_t fc = FC;\n        uint16_t status = 0;\n        const uint16_t id = (fc >= 1 && fc <= 4)\n                                ? jwplc_mb_job_submit(UNIT, fc, ADDR, QTY, nullptr, TIMEOUT_MS, &status)\n                                : 0;\n        if (fc < 1 || fc > 4)\n        {\n          status = 128;\n        }\n    #else\n        const uint16_t id = 0;\n        const uint16_t status = 130;\n    #endif\n        if (id != 0)\n        {\n          JOB_ID = id;\n          PENDING = false;\n        }\n        else if (status != 0)\n        {\n          PENDING = false;\n          BUSY = false;\n          ERROR = true;\n          STATUS = status;\n        }\n      }\n    #if defined(JWPLC_BASIC)\n      else if (BUSY)\n      {\n        static uint16_t buffer[125];\n        uint16_t status = 0;\n        const uint8_t state = jwplc_mb_job_poll(JOB_ID, buffer, 125, &status);\n        if (state != 0)\n        {\n          BUSY = false;\n          JOB_ID = 0;\n          STATUS = status;\n          if (status == 0)\n          {\n            const uint16_t words = WORDS;\n            for (uint16_t i = 0; i < words && i < 125; ++i)\n            {\n              DATA[i] = buffer[i];\n            }\n            DONE = true;\n          }\n          else\n          {\n            ERROR = true;\n          }\n        }\n      }\n    #endif\n}\n",
+      "deps": []
+    },
+    {
+      "name": "JW_MB_WRITE",
+      "kind": "functionBlock",
+      "header": "class JW_MB_WRITE {\npublic:\n    // Inputs\n    IEC_BOOL REQ;\n    IEC_USINT UNIT;\n    IEC_USINT FC;\n    IEC_UINT ADDR;\n    IEC_UINT QTY;\n    IEC_UINT TIMEOUT_MS;\n    Array1D<IEC_WORD, 0, 124> DATA;\n    // Outputs\n    IEC_BOOL DONE;\n    IEC_BOOL BUSY;\n    IEC_BOOL ERROR;\n    IEC_WORD STATUS;\n    // Local variables\n    IEC_BOOL REQ_PREV;\n    IEC_BOOL PENDING;\n    IEC_UINT JOB_ID;\n\n    // Implicit IEC 61131-3 ENO pin (mirrors EN)\n    IEC_BOOL ENO = true;\n\n    // Constructor\n    JW_MB_WRITE();\n\n    // Execute function block\n    void operator()();\n\n    virtual ~JW_MB_WRITE() = default;\n};\n",
+      "cpp": "JW_MB_WRITE::JW_MB_WRITE()\n    : UNIT(1), FC(16), QTY(1), TIMEOUT_MS(250)\n{\n    // Initialize variables\n}\n\nvoid JW_MB_WRITE::operator()() {\n    #if defined(JWPLC_BASIC)\n      uint16_t jwplc_mb_job_submit(uint8_t, uint8_t, uint16_t, uint16_t, const uint16_t *, uint16_t, uint16_t *);\n      uint8_t jwplc_mb_job_poll(uint16_t, uint16_t *, uint16_t, uint16_t *);\n    #endif\n      DONE = false;\n      ERROR = false;\n      const bool req = REQ;\n      if (req && !REQ_PREV && !BUSY)\n      {\n        PENDING = true;\n        BUSY = true;\n      }\n      REQ_PREV = req;\n\n      if (PENDING)\n      {\n    #if defined(JWPLC_BASIC)\n        static uint16_t buffer[125];\n        const uint8_t fc = FC;\n        const uint16_t qty = (fc == 5 || fc == 6) ? 1 : (uint16_t)QTY;\n        const uint16_t words = (fc == 15) ? (uint16_t)((qty + 15) / 16) : qty;\n        for (uint16_t i = 0; i < words && i < 125; ++i)\n        {\n          buffer[i] = DATA[i];\n        }\n        uint16_t status = 0;\n        const bool write = fc == 5 || fc == 6 || fc == 15 || fc == 16;\n        const uint16_t id = write ? jwplc_mb_job_submit(UNIT, fc, ADDR, qty, buffer, TIMEOUT_MS, &status) : 0;\n        if (!write)\n        {\n          status = 128;\n        }\n    #else\n        const uint16_t id = 0;\n        const uint16_t status = 130;\n    #endif\n        if (id != 0)\n        {\n          JOB_ID = id;\n          PENDING = false;\n        }\n        else if (status != 0)\n        {\n          PENDING = false;\n          BUSY = false;\n          ERROR = true;\n          STATUS = status;\n        }\n      }\n    #if defined(JWPLC_BASIC)\n      else if (BUSY)\n      {\n        uint16_t status = 0;\n        const uint8_t state = jwplc_mb_job_poll(JOB_ID, nullptr, 0, &status);\n        if (state != 0)\n        {\n          BUSY = false;\n          JOB_ID = 0;\n          STATUS = status;\n          if (status == 0)\n          {\n            DONE = true;\n          }\n          else\n          {\n            ERROR = true;\n          }\n        }\n      }\n    #endif\n}\n",
+      "deps": []
+    }
+  ],
+  "dependencies": [],
+  "sources": [
+    {
+      "fileName": "JW_MB_READ.st",
+      "source": "(* JW_MB_READ: lee de un esclavo Modbus RTU por el RS-485 (Serial2) del JWPLC Basic.\n   Un flanco de subida de REQ encola el pedido; el bus lo envía en su turno.\n   FC 1 (bobinas) y 2 (entradas): QTY 1..2000, bit i en DATA[i / 16], bit i MOD 16.\n   FC 3 (holding) y 4 (input registers): QTY 1..125, un registro por palabra.\n   DONE o ERROR duran un scan; STATUS guarda el último resultado:\n   0 OK, 5 sin respuesta, 6 CRC, 7 excepción del esclavo, 8 respuesta inválida,\n   128 parámetros inválidos, 129 RS-485 no disponible, 130 sin soporte en este equipo, 132 resultado perdido. *)\nFUNCTION_BLOCK JW_MB_READ\nVAR_INPUT\n  REQ : BOOL;\n  UNIT : USINT := 1;\n  FC : USINT := 3;\n  ADDR : UINT;\n  QTY : UINT := 1;\n  TIMEOUT_MS : UINT := 250;\nEND_VAR\nVAR_OUTPUT\n  DONE : BOOL;\n  BUSY : BOOL;\n  ERROR : BOOL;\n  STATUS : WORD;\n  DATA : ARRAY[0..124] OF WORD;\nEND_VAR\nVAR\n  REQ_PREV : BOOL;\n  PENDING : BOOL;\n  JOB_ID : UINT;\n  WORDS : UINT;\nEND_VAR\n{external\n#if defined(JWPLC_BASIC)\n  uint16_t jwplc_mb_job_submit(uint8_t, uint8_t, uint16_t, uint16_t, const uint16_t *, uint16_t, uint16_t *);\n  uint8_t jwplc_mb_job_poll(uint16_t, uint16_t *, uint16_t, uint16_t *);\n#endif\n  DONE = false;\n  ERROR = false;\n  const bool req = REQ;\n  if (req && !REQ_PREV && !BUSY)\n  {\n    PENDING = true;\n    BUSY = true;\n    const uint16_t qty = QTY;\n    const uint8_t fc = FC;\n    WORDS = (fc == 1 || fc == 2) ? (uint16_t)((qty + 15) / 16) : qty;\n  }\n  REQ_PREV = req;\n\n  if (PENDING)\n  {\n#if defined(JWPLC_BASIC)\n    const uint8_t fc = FC;\n    uint16_t status = 0;\n    const uint16_t id = (fc >= 1 && fc <= 4)\n                            ? jwplc_mb_job_submit(UNIT, fc, ADDR, QTY, nullptr, TIMEOUT_MS, &status)\n                            : 0;\n    if (fc < 1 || fc > 4)\n    {\n      status = 128;\n    }\n#else\n    const uint16_t id = 0;\n    const uint16_t status = 130;\n#endif\n    if (id != 0)\n    {\n      JOB_ID = id;\n      PENDING = false;\n    }\n    else if (status != 0)\n    {\n      PENDING = false;\n      BUSY = false;\n      ERROR = true;\n      STATUS = status;\n    }\n  }\n#if defined(JWPLC_BASIC)\n  else if (BUSY)\n  {\n    static uint16_t buffer[125];\n    uint16_t status = 0;\n    const uint8_t state = jwplc_mb_job_poll(JOB_ID, buffer, 125, &status);\n    if (state != 0)\n    {\n      BUSY = false;\n      JOB_ID = 0;\n      STATUS = status;\n      if (status == 0)\n      {\n        const uint16_t words = WORDS;\n        for (uint16_t i = 0; i < words && i < 125; ++i)\n        {\n          DATA[i] = buffer[i];\n        }\n        DONE = true;\n      }\n      else\n      {\n        ERROR = true;\n      }\n    }\n  }\n#endif\n}\nEND_FUNCTION_BLOCK\n"
+    },
+    {
+      "fileName": "JW_MB_WRITE.st",
+      "source": "(* JW_MB_WRITE: escribe en un esclavo Modbus RTU por el RS-485 (Serial2) del JWPLC Basic.\n   Un flanco de subida de REQ toma DATA y encola el pedido; el bus lo envía en su turno.\n   FC 5 (una bobina): DATA[0] bit 0.  FC 6 (un registro): DATA[0].\n   FC 15 (bobinas): QTY 1..1968, bit i en DATA[i / 16], bit i MOD 16.\n   FC 16 (registros): QTY 1..123, un registro por palabra.\n   DONE o ERROR duran un scan; STATUS guarda el último resultado (mismos códigos que JW_MB_READ). *)\nFUNCTION_BLOCK JW_MB_WRITE\nVAR_INPUT\n  REQ : BOOL;\n  UNIT : USINT := 1;\n  FC : USINT := 16;\n  ADDR : UINT;\n  QTY : UINT := 1;\n  TIMEOUT_MS : UINT := 250;\n  DATA : ARRAY[0..124] OF WORD;\nEND_VAR\nVAR_OUTPUT\n  DONE : BOOL;\n  BUSY : BOOL;\n  ERROR : BOOL;\n  STATUS : WORD;\nEND_VAR\nVAR\n  REQ_PREV : BOOL;\n  PENDING : BOOL;\n  JOB_ID : UINT;\nEND_VAR\n{external\n#if defined(JWPLC_BASIC)\n  uint16_t jwplc_mb_job_submit(uint8_t, uint8_t, uint16_t, uint16_t, const uint16_t *, uint16_t, uint16_t *);\n  uint8_t jwplc_mb_job_poll(uint16_t, uint16_t *, uint16_t, uint16_t *);\n#endif\n  DONE = false;\n  ERROR = false;\n  const bool req = REQ;\n  if (req && !REQ_PREV && !BUSY)\n  {\n    PENDING = true;\n    BUSY = true;\n  }\n  REQ_PREV = req;\n\n  if (PENDING)\n  {\n#if defined(JWPLC_BASIC)\n    static uint16_t buffer[125];\n    const uint8_t fc = FC;\n    const uint16_t qty = (fc == 5 || fc == 6) ? 1 : (uint16_t)QTY;\n    const uint16_t words = (fc == 15) ? (uint16_t)((qty + 15) / 16) : qty;\n    for (uint16_t i = 0; i < words && i < 125; ++i)\n    {\n      buffer[i] = DATA[i];\n    }\n    uint16_t status = 0;\n    const bool write = fc == 5 || fc == 6 || fc == 15 || fc == 16;\n    const uint16_t id = write ? jwplc_mb_job_submit(UNIT, fc, ADDR, qty, buffer, TIMEOUT_MS, &status) : 0;\n    if (!write)\n    {\n      status = 128;\n    }\n#else\n    const uint16_t id = 0;\n    const uint16_t status = 130;\n#endif\n    if (id != 0)\n    {\n      JOB_ID = id;\n      PENDING = false;\n    }\n    else if (status != 0)\n    {\n      PENDING = false;\n      BUSY = false;\n      ERROR = true;\n      STATUS = status;\n    }\n  }\n#if defined(JWPLC_BASIC)\n  else if (BUSY)\n  {\n    uint16_t status = 0;\n    const uint8_t state = jwplc_mb_job_poll(JOB_ID, nullptr, 0, &status);\n    if (state != 0)\n    {\n      BUSY = false;\n      JOB_ID = 0;\n      STATUS = status;\n      if (status == 0)\n      {\n        DONE = true;\n      }\n      else\n      {\n        ERROR = true;\n      }\n    }\n  }\n#endif\n}\nEND_FUNCTION_BLOCK\n"
+    }
+  ]
+}

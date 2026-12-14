@@ -36,3 +36,7 @@
 
 # A21 U3: salida de tools/alpha21/jw_modbus/build-stlib.sh (jw-modbus.stlib)
 /out/
+
+# Claves: ninguna clave privada entra al repo (el firmador del VPP recibe la ruta de la clave, guardada fuera).
+*.pem
+*.key

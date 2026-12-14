@@ -25,5 +25,9 @@ openplc-editor-installers/v4.2.7/vpp/screens/modbus-rtu-escribir-registros.json 
 openplc-editor-installers/v4.2.7/vpp/screens/modbus-rtu-leer-bits.json text eol=lf
 openplc-editor-installers/v4.2.7/vpp/screens/modbus-rtu-escribir-bobinas.json text eol=lf
 
+# A21: librería jw-modbus (.stlib es JSON, pero su sha256 está en SHA256SUMS: bytes sin conversión).
+openplc-editor-installers/v4.2.7/libraries/jw-modbus-1.0.0.stlib -text
+openplc-editor-installers/v4.2.7/libraries/SHA256SUMS text eol=lf
+
 # HMI Designer: generador de doble clic de la app de escritorio (cmd.exe espera CRLF).
 tools/jwplc-hmi-designer/Generar-e-Instalar-App-Escritorio.cmd text eol=crlf
