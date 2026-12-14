@@ -15,12 +15,19 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
 
 - **CHAIN cumple:** duplica la velocidad de RTU con módulos mixtos y la multiplica por 4,6 con módulos DI/DO, con
   menos errores que RTU.
+
 - **POLL no justifica un protocolo nuevo:** con módulos mixtos gana solo 12 %. El límite no son los bytes, sino los
   ~250 µs que el ESP32 tarda en reaccionar a cada trama, y POLL sigue teniendo una pregunta y una respuesta por
   módulo.
+
 - **Falta una medición antes de decidir:** CHAIN con 2 o más esclavos reales. Con uno solo, la cadena es el mejor
   caso.
-- **Hallazgo aparte:** Modbus RTU es hoy ~10 % más lento que en Alpha14, con el mismo sketch de entonces (§6).
+
+- **Cómo se midió:** un solo esclavo físico que responde por 8 módulos lógicos, igual que Alpha14 R3 (§3). Con 8
+  placas reales, RTU y POLL no cambian, pero CHAIN suma un salto por módulo: estimado ×1,4–1,8 (mixtos) y ×3,0–3,7
+  (DI/DO).
+
+- **Hallazgo aparte:** Modbus RTU es hoy ~10 % más lento que en Alpha14, con el mismo sketch de entonces (§7).
 - **El banco original no daba corridas limpias en este hardware.** Se corrigieron dos valores de tiempo, sin tocar el
   protocolo (§4).
 
@@ -32,13 +39,73 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
 | 2. Armado | Carpetas de sketch de Arduino (el `.h` llegó como `.txt`); banco versionado en `tools/alpha21/jw_bus/` | Originales intactos en `OpenPlc/Bus_JW/_original_jefe_20261214/` |
 | 3. Compilación | Maestro y esclavo en RTU, POLL y CHAIN, con el core 2.1.0-alpha.20 publicado y con las librerías de alpha.21 | 12 compilaciones sin errores ni avisos |
 | 4. Ajustes previos | AO escribe 2 registros como Alpha14 R3; el maestro guarda los bytes que sobran de cada lectura | RTU comparable con Alpha14; CHAIN no pierde el inicio de la respuesta siguiente |
-| 5. Juego A | 6 corridas de 300 s solo con A/B (sin GND común) | POLL falló al principio → diagnóstico (§4) |
-| 6. Diagnóstico | Pruebas cortas variando pausa de cambio de dirección, FIFO de recepción y corte por silencio | Dos valores de tiempo del banco eran la causa (§4) |
-| 7. Juego B (oficial) | Las 6 corridas de 300 s con GND común y el banco corregido | Resultados de §3 |
-| 8. Contraprueba | Banco RTU original de Alpha14 en estas mismas placas | 5,699 ms: el banco mide bien (§6) |
-| 9. Herramientas | Scripts para subir y medir desde la PC sin Arduino IDE (`tools/alpha21/jw_bus/pc/`) | Las corridas se pueden repetir igual (§8) |
+| 5. Juego A | 6 corridas de 300 s solo con A/B (sin GND común) | POLL falló al principio → diagnóstico (§5) |
+| 6. Diagnóstico | Pruebas cortas variando pausa de cambio de dirección, FIFO de recepción y corte por silencio | Dos valores de tiempo del banco eran la causa (§5) |
+| 7. Juego B (oficial) | Las 6 corridas de 300 s con GND común y el banco corregido | Resultados de §4 |
+| 8. Contraprueba | Banco RTU original de Alpha14 en estas mismas placas | 5,699 ms: el banco mide bien (§7) |
+| 9. Herramientas | Scripts para subir y medir desde la PC sin Arduino IDE (`tools/alpha21/jw_bus/pc/`) | Las corridas se pueden repetir igual (§9) |
 
-## 3. Resultados oficiales (juego B)
+## 3. Qué simula cada perfil y qué había conectado
+
+**Conexión física:** una sola placa esclava, que responde por **8 módulos lógicos** (slots). Cada slot tiene su
+propio rango de direcciones: en RTU, el slot *k* usa coils/DI *k*·8…*k*·8+7 y registros *k*·4…*k*·4+3, todos con el
+mismo Slave ID.
+
+**Alpha14 R3 midió igual.** Sus 5,160 ms también son 8 slots lógicos sobre un solo esclavo físico. El documento lo
+dice explícitamente (`A14_FINAL_RTU_EXPMIX_RESULT_20261002.md`): «R3 usa un Slave físico con ocho slots lógicos…
+no se presenta como validación multidrop física de ocho dispositivos independientes». La única prueba física con
+varias placas documentada es la de Alpha7: 1 maestro y 2 esclavos (`M2 — S1 — S2`), para validar el parser
+multidrop.
+
+### 3.1 EXPMIX: 8 módulos mixtos, el mismo patrón 2-2-2-2 de Alpha14 R3
+
+| Slot | Módulo simulado | Modbus RTU por ciclo | JW-Bus por ciclo |
+|---|---|---|---|
+| 1 y 5 | DI: 8 entradas digitales | FC02, lee 8 bits | Su respuesta IN trae 1 byte |
+| 2 y 6 | DO: 8 salidas digitales | FC0F, escribe 8 coils | 1 byte dentro del OUT broadcast; responde solo estado |
+| 3 y 7 | AI: 4 entradas analógicas | FC04, lee 4 registros | Su respuesta IN trae 8 bytes |
+| 4 y 8 | AO: 2 salidas analógicas | FC10, escribe 2 registros | 4 bytes dentro del OUT broadcast; responde solo estado |
+
+Por ciclo:
+
+- **RTU:** 8 transacciones (pregunta y respuesta).
+- **JW-Bus POLL:** 1 OUT con todas las salidas (17 bytes), 8 POLL y 8 respuestas.
+- **JW-Bus CHAIN:** 1 OUT y 8 respuestas encadenadas.
+
+### 3.2 DIDO: 8 módulos de 8 entradas y 8 salidas digitales (como un JWPLC Basic usado de expansión)
+
+| Por módulo | Modbus RTU | JW-Bus |
+|---|---|---|
+| Salidas | FC0F, escribe 8 coils | 1 byte dentro del OUT broadcast |
+| Entradas | FC02, lee 8 bits | 1 byte en su respuesta IN |
+
+Por ciclo:
+
+- **RTU:** 16 transacciones, porque cada módulo necesita una escritura y una lectura.
+- **JW-Bus POLL:** 1 OUT (15 bytes), 8 POLL y 8 respuestas.
+- **JW-Bus CHAIN:** 1 OUT y 8 respuestas.
+
+En DIDO las entradas devuelven el eco de las salidas del mismo ciclo. Así el maestro verifica que los datos dieron la
+vuelta completa. Por eso JW-Bus gana más en DIDO: RTU necesita dos transacciones por módulo y JW-Bus una.
+
+### 3.3 Qué cambia con 8 placas reales
+
+- **RTU y POLL:** casi nada. Cada pregunta-respuesta es independiente, y la reacción del esclavo ya está incluida en
+  la medición.
+
+- **CHAIN:** sí cambia. Con una placa, el esclavo manda las 8 respuestas seguidas. Con 8 placas, cada módulo tiene que
+  detectar el fin de la respuesta anterior antes de responder, y eso suma un salto por módulo (7 saltos).
+  Estimación [inferido de POLL contra CHAIN: 150–180 µs por ida y vuelta]: 75–180 µs por salto, es decir +0,5 a
+  +1,3 ms por ciclo:
+
+  | Perfil | CHAIN con 1 placa (medido) | CHAIN con 8 placas (estimado) | Ganancia estimada vs RTU |
+  |---|---|---|---|
+  | EXPMIX | 2,675 ms | 3,2–4,0 ms | ×1,4–1,8 |
+  | DIDO | 2,461 ms | 3,0–3,8 ms | ×3,0–3,7 |
+
+  Por eso hace falta la prueba con 2 o más esclavos (JWB2) antes de dar una cifra final.
+
+## 4. Resultados oficiales (juego B)
 
 Montaje:
 
@@ -47,6 +114,7 @@ Montaje:
 - **Serie:** 500 kbps 8N1.
 - **Core:** `jwplc` 2.1.0-alpha.20 publicado. Las librerías RS-485 y Modbus RTU de ese core tienen el mismo código
   que las de alpha.21.
+
 - **Corrida:** 300 s cada una. El maestro mide solo el tiempo de bus de cada ciclo, sin las impresiones por USB.
 
 | # | Corrida | Promedio | p99 | Peor ciclo | Ciclos/s | Ciclos | Errores | vs RTU |
@@ -61,7 +129,7 @@ Montaje:
 En CHAIN, un «rescate» ocurre cuando un módulo tarda más de 3 ms en responder y el maestro le pide la respuesta a
 mano. En la corrida 6, los 10 rescates coinciden con picos de latencia del ESP32 (peor ciclo 24,6 ms).
 
-### 3.1 Calculado contra medido
+### 4.1 Calculado contra medido
 
 | Perfil | RTU calc. / med. | POLL calc. / med. | CHAIN calc. / med. |
 |---|---|---|---|
@@ -71,7 +139,7 @@ mano. En la corrida 6, los 10 rescates coinciden con picos de latencia del ESP32
 CHAIN coincide con el cálculo: con un esclavo, casi todo el ciclo son bytes en el cable. POLL queda lejos porque
 cada pregunta-respuesta suma unos 250 µs de reacción del ESP32 (8 por ciclo), cuando el cálculo suponía unos 55 µs.
 
-### 3.2 Juego A: sin GND común
+### 4.2 Juego A: sin GND común
 
 | Perfil | RTU | POLL | CHAIN (espera de 1,5 ms) |
 |---|---|---|---|
@@ -79,10 +147,10 @@ cada pregunta-respuesta suma unos 250 µs de reacción del ESP32 (8 por ciclo), 
 | DI/DO | 11,268 ms, 2 timeouts | 4,661 ms, 1 timeout | 2,455 ms, 265 rescates y 20 errores de CRC |
 
 Los tiempos son los mismos con GND o sin él: la tierra no cambia la velocidad. Los errores de CHAIN de este juego
-vienen de la espera de 1,5 ms (§4, punto 2). Con 3 ms, una corrida de 120 s sin GND dio 44 021 de 44 021 ciclos
+vienen de la espera de 1,5 ms (§5, punto 2). Con 3 ms, una corrida de 120 s sin GND dio 44 021 de 44 021 ciclos
 buenos.
 
-## 4. Qué hubo que corregir en el banco
+## 5. Qué hubo que corregir en el banco
 
 Con el banco tal como llegó, POLL tenía alrededor de 70 % de ciclos malos (503 buenos de 1389 en 10 s) y CHAIN
 chocaba en el bus. El protocolo no cambió: se ajustaron dos valores de tiempo.
@@ -112,7 +180,7 @@ Ajustes previos a correr, también en el banco:
 
 Para diagnosticar quedaron configurables `JWB_RX_FIFO`, `JWB_TURNAROUND_US` y `TEST_DURATION_S`.
 
-## 5. Qué limita a JW-Bus hoy
+## 6. Qué limita a JW-Bus hoy
 
 | Factor | Efecto |
 |---|---|
@@ -121,7 +189,7 @@ Para diagnosticar quedaron configurables `JWB_RX_FIFO`, `JWB_TURNAROUND_US` y `T
 | CHAIN con varios módulos | Cada salto suma la reacción del módulo siguiente (~250 µs hoy). Con 8 módulos reales puede perder parte de la ventaja: hay que medirlo |
 | MAX13487E de la placa v2 | ~500 kbps como máximo. Pasar a 4 Mbps (THVD1426, v3) solo sirve si antes baja la reacción por trama |
 
-## 6. Hallazgo aparte: Modbus RTU ~10 % más lento que en Alpha14
+## 7. Hallazgo aparte: Modbus RTU ~10 % más lento que en Alpha14
 
 En Alpha14 R3, el patrón 2-2-2-2 dio 5,160 ms por scan. Hoy, en estas placas:
 
@@ -133,16 +201,18 @@ El banco mide bien, y los 5,16 ms de Alpha14 no se repiten hoy con el mismo prog
 (4,9 ms); la diferencia son los picos de latencia. Puede venir del core actual o de las placas. Para saberlo, hay que
 correr el mismo sketch con el core de alpha.14. Afecta también a Modbus RTU en OpenPLC, no solo a esta comparación.
 
-## 7. Cómo encaja con lo que ya está en OpenPLC
+## 8. Cómo encaja con lo que ya está en OpenPLC
 
 - Los sensores de terceros (módulos `modbus-rtu-*` del Backplane, Remote Devices y bloques `JW_MB_READ/WRITE`,
   validados en placa en A21) **siguen en Modbus**. JW-Bus sería solo para nuestras expansiones.
+
 - Hoy el Backplane de OpenPLC solo admite de 9600 a 115200 baudios. Serial2 lo comparten las expansiones y los
   sensores, con un solo baudrate. Los 500 kbps de este reporte se midieron con la librería sola, no desde OpenPLC.
+
 - El Backplane ya tiene lo que necesita JW-Bus para armar la trama de salidas: los bytes de entrada y salida de cada
   slot.
 
-## 8. Archivos y cómo repetir las pruebas
+## 9. Archivos y cómo repetir las pruebas
 
 | Qué | Dónde |
 |---|---|
@@ -156,7 +226,7 @@ Para repetir: conectar maestro y esclavo por USB y correr `bash tools/alpha21/jw
 se fijan con `JWB_MASTER_PORT` y `JWB_SLAVE_PORT` (por defecto COM3 y COM7). Tarda ~40 min y hace falta `pyserial`.
 No hay que tocar las placas mientras corre: un corte de USB invalida la corrida en curso.
 
-## 9. Decisiones
+## 10. Decisiones
 
 | # | Pregunta | Propuesta |
 |---|---|---|
@@ -166,12 +236,13 @@ No hay que tocar las placas mientras corre: un corte de USB invalida la corrida 
 | JB-D4 | ¿POLL o CHAIN? | **CHAIN**, si se confirma con 2 esclavos. POLL no justifica un protocolo nuevo |
 | JB-D5 | 4 Mbps con la v3 | Medir aparte, después de bajar la reacción por trama |
 
-## 10. Próximos pasos
+## 11. Próximos pasos
 
 1. **CHAIN con 2 esclavos** y con un esclavo desconectado en marcha (JWB2). Hace falta una tercera placa.
 2. **Regresión de RTU:** correr el sketch de Alpha14 con el core de alpha.14 para saber si es el core o las placas.
 3. **Picos de latencia del ESP32:** buscar su origen; condicionan el tiempo de ciclo garantizado de cualquier bus.
 4. **Integración, con el OK de JB-D1..D5:**
+
    - esclavo JW-Bus en `JWPLC_Expansion`;
    - motor en el HAL;
    - opción del protocolo en el Backplane del editor.
