@@ -14,6 +14,10 @@ Bus_JW/
 
 Abrir cada `.ino` desde su carpeta. Si se cambia `jwbus_test_common.h`, copiarlo a la otra carpeta.
 
+Desde la PC, sin Arduino IDE: `pc/jwb_run.sh` (una corrida) y `pc/jwb_lote.sh` (las 6). Suben esclavo y maestro con
+la misma configuración por `-D` y capturan los dos monitores (requieren `pyserial`). Puertos por `JWB_MASTER_PORT` y
+`JWB_SLAVE_PORT`.
+
 ## Montaje
 
 - 1 JWPLC Basic de maestro con `JWBusTest_Master`.
@@ -71,4 +75,18 @@ A 500 kbps, JW-Bus gana entre 1,35 y 4 veces. La ganancia sale de una sola trama
 
 1. **AO escribe 2 registros, no 4.** Alpha14 R3 usó FC10 de 2 registros; con 4, la corrida RTU daba ~5,3 ms y fallaba la comprobación de comparabilidad. La trama OUT de JW-Bus en EXPMIX baja de 25 a 17 bytes, por eso bajan los esperados.
 2. **El maestro ya no pierde bytes entre respuestas.** `waitIn()` leía un lote, devolvía la primera trama válida y descartaba el resto. En CHAIN, el inicio de la respuesta siguiente podía venir en ese lote y la cadena se recuperaba a mano (`recov` > 0). Ahora lo que sobra queda guardado para la llamada siguiente y se descarta solo al empezar un ciclo.
+3. **Corte por silencio del parser: 5 ms** (`JWB_GAP_RESET_US`, antes 200 µs). El ESP32 entrega a veces los bytes
+   con más de 200 µs de retraso y el parser tiraba tramas buenas: POLL tenía ~70 % de ciclos malos.
+4. **CHAIN espera 3 ms antes de consultar a mano** (`CHAIN_SLOT_TIMEOUT_US`, antes 1,5 ms). Con 1,5 ms, los picos
+   de latencia disparaban la consulta mientras la respuesta ya salía y chocaban en el bus.
+5. Configurables para diagnóstico: `JWB_RX_FIFO` (1), `JWB_TURNAROUND_US` (0), `TEST_DURATION_S` (300).
 
+## Resultados del 2026-12-14 (1 maestro + 1 esclavo, sin GND común)
+
+| Perfil | RTU | JW-Bus POLL | JW-Bus CHAIN |
+|---|---|---|---|
+| EXPMIX | 5,689 ms | 5,123 ms (×1,11) | 2,671 ms (×2,13) |
+| DIDO | 11,268 ms | 4,661 ms (×2,42) | 2,455 ms (×4,59) |
+
+Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del ESP32 en cada pregunta-respuesta
+(~250 µs), no los bytes. Detalle y juego con GND en `docs/v2.1.0-alpha.21/A21_JW_BUS_BANCO_Y_PLAN_20261214.md` §4.4.

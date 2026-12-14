@@ -30,6 +30,22 @@
 #define NUM_DEVICES 2
 #endif
 
+// JW-Bus: espera antes de cada transmision (maestro y esclavos) para que el
+// transceptor del otro equipo suelte el bus. RTU ya la tiene implicita en su
+// gap de fin de trama (100 us).
+#ifndef JWB_TURNAROUND_US
+#define JWB_TURNAROUND_US 0
+#endif
+
+// JW-Bus: umbral del FIFO de recepcion de la UART (bytes) y silencio maximo
+// dentro de una trama antes de descartarla.
+#ifndef JWB_RX_FIFO
+#define JWB_RX_FIFO 1
+#endif
+#ifndef JWB_GAP_RESET_US
+#define JWB_GAP_RESET_US 5000 // 200 cortaba tramas buenas: el ESP32 entrega a rafagas (14/12)
+#endif
+
 static constexpr uint32_t TEST_BAUD = 500000UL;
 static constexpr uint32_t TEST_SERIAL_CONFIG = SERIAL_8N1;
 static constexpr uint8_t NUM_SLOTS = 8;
@@ -136,7 +152,7 @@ struct JwbParser
 
     void reset() { n = 0; }
 
-    bool feed(uint8_t c, uint32_t nowUs, uint32_t gapResetUs = 200)
+    bool feed(uint8_t c, uint32_t nowUs, uint32_t gapResetUs = JWB_GAP_RESET_US)
     {
         if (n && (uint32_t)(nowUs - lastByteUs) > gapResetUs)
         {

@@ -34,7 +34,9 @@
 #define TEST_DURATION_S 300
 #endif
 static constexpr uint32_t REPLY_TIMEOUT_US = 3000;  // POLL o RTU: espera de respuesta
-static constexpr uint32_t CHAIN_SLOT_TIMEOUT_US = 1500; // CHAIN: espera antes de consultar a mano
+#ifndef CHAIN_SLOT_TIMEOUT_US
+#define CHAIN_SLOT_TIMEOUT_US 3000 // CHAIN: espera antes de consultar a mano (1500 chocaba con picos del ESP32, 14/12)
+#endif
 
 // ---------------- Estadisticas ----------------
 static constexpr uint32_t HIST_BIN_US = 10;
@@ -183,6 +185,7 @@ static void sendFrame(uint8_t type, uint8_t addr, const uint8_t *p, uint8_t len)
 {
     uint8_t frame[6 + JWB_MAX_PAYLOAD];
     const size_t n = jwbBuild(frame, type, addr, p, len);
+    if (JWB_TURNAROUND_US) delayMicroseconds(JWB_TURNAROUND_US);
     JWPLC_RS485.write(frame, n); // bloqueante hasta el ultimo bit
 }
 
@@ -298,7 +301,7 @@ void setup()
         finished = true;
         return;
     }
-    JWPLC_RS485.serial().setRxFIFOFull(1);
+    JWPLC_RS485.serial().setRxFIFOFull(JWB_RX_FIFO);
     JWPLC_RS485.serial().setRxTimeout(1);
 #endif
 

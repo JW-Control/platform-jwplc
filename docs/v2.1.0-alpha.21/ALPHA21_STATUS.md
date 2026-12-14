@@ -40,7 +40,8 @@ autor antes del cierre:
 | Guía y manual de usuario (LaTeX, preparado para varios modelos) | `A21_GUIA_MODBUS_MAESTRO_JWPLC_20261214.md`, `docs/manual/` | PASS |
 
 En `…/feature/jw-bus` (salida de `…/feature/upstream-4.4.1`, todavía sin fusionar en ella): banco RTU vs JW-Bus v0
-del jefe en `tools/alpha21/jw_bus/` y plan en `A21_JW_BUS_BANCO_Y_PLAN_20261214.md`. Compila; falta la placa.
+del jefe en `tools/alpha21/jw_bus/` y plan en `A21_JW_BUS_BANCO_Y_PLAN_20261214.md`. En placa (1 maestro + 1 esclavo):
+JW-Bus CHAIN ×2,1 (EXPMIX) y ×4,6 (DIDO) sobre RTU; POLL ×1,1 y ×2,4. Juego oficial con GND en curso.
 
 Librerías en modo fuente durante la línea (cambiaron en A21): `JWPLC_Display`, que tiene `.a` viejo y se regenera en
 el cierre. `JWPLC_SysConfig`, `JWPLC_SysScreen` y `JWPLC_GlobalPeripherals` son nuevas o solo fuente: decidir si se
@@ -72,7 +73,7 @@ A21_EDITOR_CI=PENDING                     # tsc/eslint/prettier/jest completos e
 A21_BENCHMARK_PC_PROPIETARIO=PENDING      # tras regenerar el .a de JWPLC_Display
 A21_H4_CIERRE=IN_PROGRESS
 A21_JWB0_BANCO_COMPILA=PASS               # JW-Bus: 6 variantes x 2 cores
-A21_JWB1_BANCO_500K_EN_PLACA=PENDING      # 6 corridas de 300 s; luego decisiones JB-D1..D5 del jefe
+A21_JWB1_BANCO_500K_EN_PLACA=IN_PROGRESS  # juego A hecho; juego B con GND: anotar g3..g6 en el plan §4.4
 ```
 
 ## 4. Decisiones pendientes del jefe
@@ -118,7 +119,8 @@ Detalle en `A21_PENDIENTES_CARGA_MODBUS_TCP_20261210.md` §5 y en el plan de sen
    - fijar `PLATFORM_DESIGNER_SHA` al commit del Designer de A21;
    - si cambia el VPP, volver a firmar con permiso y mover `PLATFORM_VPP_SHA`.
 4. **Taller:** gates `PENDING` / `IN_PROGRESS` de §3 (B2 de F0, F5, S3 T6/T7, U1 T6). Prueba de la guía con un usuario
-   (U4, diferida). JW-Bus: las 6 corridas de JWB1 y llevarle al jefe JB-D1..D5 (plan de JW-Bus, §5).
+   (U4, diferida). JW-Bus: completar el juego B de JWB1 (logs en `OpenPlc/Bus_JW/resultados_20261214/`), luego 2 esclavos y
+   llevarle al jefe JB-D1..D5 (plan de JW-Bus, §4.4 y §5).
 5. **Publicación:** feature de cierre (README de versión, `PRE_RELEASE.md`) → `…/main` → `release/v2.1.x`, con
    autorización. Tag del editor `jwplc-editor-v4.4.1-jwplc.1` y PDF del manual como adjunto de la Release.
 6. **Modelos futuros (ESP32-S3):** separar por modelo lo que hoy es del JWPLC Basic, empezando por lo que ya existe

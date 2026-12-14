@@ -50,6 +50,7 @@ static void sendIn(uint8_t slot)
     memcpy(&p[2], slotMem[slot], d.inLen);
     uint8_t frame[6 + 2 + SLOT_MEM];
     const size_t n = jwbBuild(frame, JWB_IN, slot + 1, p, 2 + d.inLen);
+    if (JWB_TURNAROUND_US) delayMicroseconds(JWB_TURNAROUND_US);
     JWPLC_RS485.write(frame, n); // bloqueante: retorna cuando salio el ultimo byte
     outReceived[slot] = false;
     txFrames++;
@@ -157,7 +158,7 @@ void setup()
         return;
     }
     // Latencia minima de recepcion: interrupcion por cada byte y timeout de 1 simbolo.
-    JWPLC_RS485.serial().setRxFIFOFull(1);
+    JWPLC_RS485.serial().setRxFIFOFull(JWB_RX_FIFO);
     JWPLC_RS485.serial().setRxTimeout(1);
 #endif
 

@@ -12,7 +12,7 @@ con JW-Bus v0. Sirve para decidir si conviene reemplazar el Remote I/O v2 (Modbu
 
 ```text
 A21_JWB0_BANCO_COMPILA=PASS            # 6 variantes x 2 cores, sin errores ni avisos [ejecutado]
-A21_JWB1_BANCO_500K_EN_PLACA=PENDING   # 6 corridas de 300 s del README
+A21_JWB1_BANCO_500K_EN_PLACA=IN_PROGRESS # juego A (sin GND) hecho; juego B (con GND) en curso [ejecutado]
 A21_JWB2_ROBUSTEZ=PENDING
 A21_JWB3_DECISION_DEL_JEFE=PENDING
 ```
@@ -79,6 +79,13 @@ Los originales del jefe quedaron en `OpenPlc/Bus_JW/_original_jefe_20261214/` (f
    recuperaba a mano (`recov` > 0) sin que el protocolo tuviera la culpa. Ahora lo que sobra queda para la llamada
    siguiente y se descarta solo al empezar un ciclo.
 3. Archivos en carpetas de sketch: el `.h` llegó como `jwbus_test_common.h.txt`.
+4. **Corte por silencio del parser: 5 ms, no 200 µs** (`JWB_GAP_RESET_US`). El ESP32 entrega a veces los bytes al
+   programa con más de 200 µs de retraso y el parser tiraba tramas buenas. Con 200 µs, POLL tenía ~70 % de ciclos
+   malos; con 5 ms, ninguno (4.4). La trama ya se delimita por largo y CRC: el corte es solo una red de seguridad.
+5. **CHAIN espera 3 ms antes de consultar a mano, no 1,5 ms** (`CHAIN_SLOT_TIMEOUT_US`). Con 1,5 ms, los picos de
+   latencia del ESP32 disparaban la consulta mientras la respuesta ya salía. Chocaban en el bus y aparecían errores
+   de CRC (corridas 3 y 6 sin GND).
+6. Diagnóstico configurable: `JWB_RX_FIFO` (1), `JWB_TURNAROUND_US` (0) y `TEST_DURATION_S`.
 
 ### 4.2 JWB0 · compilación [ejecutado]
 
@@ -100,23 +107,73 @@ Las APIs que usa (`JWPLC_RS485.readAvailable/write/serial()`, `requestRead…/re
 | EXPMIX 2DI+2DO+2AI+2AO | 5,0–5,2 ms (Alpha14: 5,160) | ~3,8 ms | ~2,6 ms |
 | DIDO 8 × 8DI-8DO | ~9–10 ms | ~3,7 ms | ~2,4 ms |
 
-### 4.4 JWB1 · corridas en placa (pendiente)
+### 4.4 JWB1 · corridas en placa (14/12) [ejecutado]
 
-Montaje: 1 JWPLC Basic maestro + 2 o más esclavos (`MY_DEVICE` 0, 1…), bus A/B/GND como Alpha14, terminación en
-los extremos y bias solo en el maestro. Las 6 corridas del README, 300 s cada una. Anotar aquí la línea `FINAL` del
-maestro de cada una.
+Montaje: 1 JWPLC Basic maestro (COM3) y **1 esclavo** (COM7, `MY_DEVICE=0`, `NUM_DEVICES=1`), 500 kbps 8N1.
+Core `jwplc` 2.1.0-alpha.20 publicado: el código de `JWPLC_RS485`, `JW_RS485`, `JWPLC_ModbusRTU` y `JW_ModbusRTU` es
+idéntico al de alpha.21. Subida y captura con `arduino-cli` desde la PC; 300 s por corrida.
 
-| # | Corrida | FINAL | Limpia |
-|---|---|---|---|
-| 1 | RTU · EXPMIX | | |
-| 2 | JW-Bus POLL · EXPMIX | | |
-| 3 | JW-Bus CHAIN · EXPMIX | | |
-| 4 | RTU · DIDO | | |
-| 5 | JW-Bus POLL · DIDO | | |
-| 6 | JW-Bus CHAIN · DIDO | | |
+Con un solo esclavo, CHAIN es el **mejor caso**: el esclavo responde los 8 slots seguidos y falta el tiempo que, con
+varios módulos, cada uno tarda en reaccionar al anterior. RTU con un esclavo es igual que Alpha14 R3.
 
-Corrida limpia: `ok = cycles`, `timeouts = 0`, `verify = 0`, `seq = 0`, `crc = 0` y, en CHAIN, `recov = 0`. Si la 1
-no da 5,0–5,2 ms, el banco no es comparable con Alpha14 y no se sigue.
+**Juego A · solo A/B, sin GND común.** Corridas 2, 3 y 6 con el corte de 5 ms; 3 y 6 todavía con la espera de
+1,5 ms de CHAIN.
+
+| # | Corrida | Promedio | p99 | Máx | Ciclos/s | Errores | vs RTU |
+|---|---|---|---|---|---|---|---|
+| 1 | RTU · EXPMIX | 5,689 ms | 6,62 ms | 13,9 ms | 175,8 | 0 en 52 271 | — |
+| 2 | POLL · EXPMIX | 5,123 ms | 6,11 ms | 10,6 ms | 195,2 | 1 timeout en 57 978 | ×1,11 |
+| 3 | CHAIN · EXPMIX | 2,687 ms | 3,43 ms | 25,1 ms | 372,2 | 486 recov, 42 CRC, 97 verify, 184 seq | ×2,12 |
+| 4 | RTU · DIDO | 11,268 ms | 12,55 ms | 16,3 ms | 88,8 | 2 timeouts en 26 473 | — |
+| 5 | POLL · DIDO | 4,661 ms | 5,49 ms | 10,0 ms | 214,5 | 1 timeout en 63 207 | ×2,42 |
+| 6 | CHAIN · DIDO | 2,455 ms | 3,01 ms | 21,7 ms | 407,4 | 265 recov, 20 CRC, 83 verify, 126 seq | ×4,59 |
+
+Espera de CHAIN (EXPMIX, 120 s, sin GND): 3 ms → 2,671 ms, **44 021/44 021 ciclos buenos, 0 CRC**, 1 recov;
+5 ms → 2,667 ms, 3 verify y un pico de 37 ms. Queda 3 ms.
+
+Diagnóstico de POLL con el banco original (EXPMIX, 30 s, sin GND):
+
+| Ajuste | Ciclos buenos | Promedio |
+|---|---|---|
+| Original: FIFO 1, corte 200 µs | 503 / 1389 (en 10 s) | 7,156 ms |
+| + pausa de cambio de dirección 100 / 50 / 20 µs | 49 % / 52 % / 34 % | 7,4–8,1 ms |
+| FIFO 8, corte 200 µs | 5131 / 5635 | 5,278 ms |
+| FIFO 1, corte 5 ms | **5723 / 5723** | **5,190 ms** |
+| FIFO 8, corte 5 ms | 5614 / 5614 | 5,299 ms |
+
+El transceptor no necesita pausa de cambio de dirección; lo que fallaba era el corte de 200 µs.
+
+**Juego B · con GND común (oficial).** El usuario unió GND entre las placas a las 15:11. Banco con los ajustes 4 y
+5; mismas 6 corridas, lanzadas a las 15:15 con `tools/alpha21/jw_bus/pc/jwb_lote.sh g`. Los logs quedan en
+`OpenPlc/Bus_JW/resultados_20261214/` y las líneas `FINAL` en `RESUMEN_JUEGO_B_GND.txt` de esa carpeta.
+
+| # | Corrida | Promedio | p99 | Máx | Ciclos/s | Errores | vs RTU |
+|---|---|---|---|---|---|---|---|
+| 1 | RTU · EXPMIX | 5,693 ms | 6,67 ms | 10,2 ms | 175,7 | 8 timeouts en 52 235 | — |
+| 2 | POLL · EXPMIX | 5,113 ms (a 160 s) | 6,12 ms | 10,8 ms | 195,6 | 0 en 30 956 | ×1,11 |
+| 3 | CHAIN · EXPMIX | | | | | | |
+| 4 | RTU · DIDO | | | | | | — |
+| 5 | POLL · DIDO | | | | | | |
+| 6 | CHAIN · DIDO | | | | | | |
+
+Corrida limpia: `ok = cycles`, `timeouts = 0`, `verify = 0`, `seq = 0`, `crc = 0` y, en CHAIN, `recov = 0`.
+
+RTU da 5,689 ms y Alpha14 R3 dio 5,160 ms con el mismo perfil. El mínimo coincide (4,95 ms): lo que cambia son los
+picos de latencia (p99 6,6 ms, máx 13,9 ms). Puede ser el core actual o las placas [inferido]. No afecta la
+comparación, porque RTU y JW-Bus corrieron en el mismo montaje. Para separarlo: correr
+`tools/modbus-tcp-benchmark/firmware/a14_final_rtu_expmix_*` en estas placas.
+
+### 4.4.1 Lectura de los números
+
+- **CHAIN es el modo que vale:** ×2,1 en EXPMIX y ×4,6 en DIDO. La ganancia sale de no tener consultas y de una
+  sola trama para todas las salidas.
+- **POLL gana poco en EXPMIX (×1,1).** Lo que manda no son los bytes sino la latencia del ESP32 en cada
+  pregunta-respuesta: ~250 µs entre interrupción, driver, FreeRTOS y `loop()`. El cálculo (~3,8 ms) suponía ~55 µs.
+  En DIDO gana ×2,4 porque RTU necesita 16 transacciones contra 8 de POLL.
+- La misma latencia limita a CHAIN con varios esclavos: cada salto suma la reacción de un módulo. Hay que medirlo con
+  2 esclavos antes de prometer ×2.
+- Los picos de latencia (máx 10–25 ms con ciclos de 2,5–5 ms) aparecen con los dos protocolos. Para un bus de
+  expansión con tiempo de ciclo garantizado, hay que encontrar su origen.
 
 ### 4.5 JWB2 · robustez (propuesta)
 
@@ -150,6 +207,19 @@ El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrad
 (`channelsByFormat`, bytes de configuración por slot).
 
 ## 7. Bitácora
+
+### 14/12/2026 · JWB1 en placa: corridas, dos bugs del banco y juego con GND
+
+- Montaje: maestro COM3, esclavo COM7, 1 esclavo (`NUM_DEVICES=1`), core 2.1.0-alpha.20 publicado. Subida y captura
+  desde la PC (`tools/alpha21/jw_bus/pc/`).
+- Juego A (solo A/B): RTU limpio. POLL con el banco original fallaba (~70 % de ciclos malos): no era el
+  transceptor (una pausa de 20–100 µs no ayudó), era el corte de 200 µs del parser → 5 ms (4.1, punto 4). CHAIN rápido
+  pero con choques por la espera de 1,5 ms → 3 ms, que dejó 44 021/44 021 ciclos buenos (4.1, punto 5).
+- Resultado: CHAIN ×2,1 (EXPMIX) y ×4,6 (DIDO); POLL ×1,1 y ×2,4. El límite es la latencia del ESP32 por
+  pregunta-respuesta (~250 µs), no los bytes.
+- 15:11: GND común. Juego B (oficial) lanzado a las 15:15; a las 15:25 iba por la corrida 2. Unir GND no cambió los
+  tiempos.
+- Un corte de USB del maestro a mitad de corrida invalida la captura: no tocar las placas mientras corre un lote.
 
 ### 14/12/2026 · revisión, correcciones y JWB0
 
