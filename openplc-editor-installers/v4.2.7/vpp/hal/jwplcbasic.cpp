@@ -2648,6 +2648,7 @@ struct JWPLCBusSummary
     uint8_t total;
     uint8_t offline;
     uint8_t offlineSlot;
+    uint8_t offlineUnit;
     uint8_t offlineError;
     uint32_t roundUs;
 };
@@ -2671,6 +2672,7 @@ static JWPLCBusSummary jwplcBusSummary()
         if (!remote.online && summary.offline++ == 0)
         {
             summary.offlineSlot = remote.slot;
+            summary.offlineUnit = remote.slaveId;
             summary.offlineError = remote.lastError;
         }
     }
@@ -2683,12 +2685,13 @@ static JWPLCBusSummary jwplcBusSummary()
         if (jwplcGenericOffline(block) && summary.offline++ == 0)
         {
             summary.offlineSlot = block.slot;
+            summary.offlineUnit = block.slaveId;
             summary.offlineError = block.lastError;
         }
     }
 
 #if JWPLC_EXT_RTU
-    // Remote Devices RTU: cuentan como equipos; en la línea «Bus» un caído figura como S0.
+    // Remote Devices RTU: cuentan como equipos; en la línea «Bus» un caído figura con su Slave ID («ID3»).
     for (uint8_t i = 0; i < jwplcExtDeviceCount; ++i)
     {
         const JWPLCExtDevice &device = jwplcExtDevices[i];
@@ -2697,6 +2700,7 @@ static JWPLCBusSummary jwplcBusSummary()
         if (jwplcExtDeviceOffline(device) && summary.offline++ == 0)
         {
             summary.offlineSlot = 0;
+            summary.offlineUnit = device.unit;
             summary.offlineError = device.lastError;
         }
     }
@@ -2705,7 +2709,9 @@ static JWPLCBusSummary jwplcBusSummary()
         ++summary.total;
         if (summary.offline++ == 0)
         {
+            // Slot 0 e ID 0: la línea «Bus» lo muestra como «SER».
             summary.offlineSlot = 0;
+            summary.offlineUnit = 0;
             summary.offlineError = JWPLC_EXT_ERROR_LINE;
         }
     }
@@ -2749,6 +2755,7 @@ static void jwplcBusNoteSysScreen()
         (uint8_t)(summary.total - summary.offline),
         summary.total,
         summary.offlineSlot,
+        summary.offlineUnit,
         jwplcBusLoadPercent,
         (uint16_t)(roundMs > 0xFFFFUL ? 0xFFFFUL : roundMs));
 }

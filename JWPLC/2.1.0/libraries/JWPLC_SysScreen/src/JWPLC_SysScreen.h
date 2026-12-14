@@ -28,6 +28,10 @@ public:
     // Maestro RS-485 del Backplane: equipos en línea de total, primer slot fuera de línea (0 = ninguno), carga del
     // bus en % y ronda en ms (tiempo de bus para atender a todos una vez).
     void noteBus(uint8_t online, uint8_t total, uint8_t offlineSlot, uint8_t loadPercent, uint16_t roundMs);
+    // Igual, con el Slave ID del primer equipo fuera de línea: «S7 ID2» (slot del Backplane), «ID3» (Remote Device,
+    // slot 0) o «SER» (slot 0 e ID 0: un Remote Device con otro formato que el bus).
+    void noteBus(uint8_t online, uint8_t total, uint8_t offlineSlot, uint8_t offlineUnit, uint8_t loadPercent,
+                 uint16_t roundMs);
 };
 
 extern JWPLC_SysScreenClass JWPLC_SysScreen;

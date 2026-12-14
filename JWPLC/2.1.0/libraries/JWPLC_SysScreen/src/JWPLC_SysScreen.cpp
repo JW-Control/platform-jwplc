@@ -56,7 +56,7 @@ namespace
     char sIp[18] = "sin red";
     char sNet[22] = "";
     char sRtu[28] = "no usado";
-    char sBus[28] = "sin equipos";
+    char sBus[32] = "sin equipos";
     char macRouter[18] = "";
     char macChip[18] = "";
     // IP actual (la que dio el DHCP): se muestra, sin editar, cuando DHCP está en SÍ.
@@ -263,6 +263,9 @@ namespace
     uint8_t busOnline = 0;
     uint8_t busTotal = 0;
     uint8_t busOfflineSlot = 0;
+    // Slave ID del primer caído; BUS_UNIT_UNKNOWN si el HAL usa el noteBus sin ID (se muestra como antes).
+    static constexpr uint16_t BUS_UNIT_UNKNOWN = 0x100;
+    uint16_t busOfflineUnit = BUS_UNIT_UNKNOWN;
     uint8_t busLoad = 0;
     uint16_t busRoundMs = 0;
     uint32_t statusAt = 0;
@@ -292,12 +295,23 @@ namespace
         else
             strcpy(sRtu, "no usado");
 
-        // «5/5 30% 120ms» con todos en línea; «4/5 S4 30% 380ms» con el primer slot caído.
+        // «5/5 OK 30% 120ms» con todos en línea. Con alguno caído, el primero: «4/5 S4 ID1 …» (slot del Backplane),
+        // «4/5 ID3 …» (Remote Device) o «4/5 SER …» (Remote Device con otro formato que el bus).
+        char who[12];
+        if (busOfflineUnit == BUS_UNIT_UNKNOWN)
+            snprintf(who, sizeof(who), "S%u", (unsigned)busOfflineSlot);
+        else if (busOfflineSlot != 0)
+            snprintf(who, sizeof(who), "S%u ID%u", (unsigned)busOfflineSlot, (unsigned)busOfflineUnit);
+        else if (busOfflineUnit != 0)
+            snprintf(who, sizeof(who), "ID%u", (unsigned)busOfflineUnit);
+        else
+            strcpy(who, "SER");
+
         if (!busNoted || busTotal == 0)
             strcpy(sBus, "sin equipos");
         else if (busOnline < busTotal)
-            snprintf(sBus, sizeof(sBus), "%u/%u S%u %u%% %ums", (unsigned)busOnline, (unsigned)busTotal,
-                     (unsigned)busOfflineSlot, (unsigned)busLoad, (unsigned)busRoundMs);
+            snprintf(sBus, sizeof(sBus), "%u/%u %s %u%% %ums", (unsigned)busOnline, (unsigned)busTotal, who,
+                     (unsigned)busLoad, (unsigned)busRoundMs);
         else
             snprintf(sBus, sizeof(sBus), "%u/%u OK %u%% %ums", (unsigned)busOnline, (unsigned)busTotal,
                      (unsigned)busLoad, (unsigned)busRoundMs);
@@ -455,8 +469,16 @@ void JWPLC_SysScreenClass::noteBus(uint8_t online, uint8_t total, uint8_t offlin
     busOnline = online;
     busTotal = total;
     busOfflineSlot = offlineSlot;
+    busOfflineUnit = BUS_UNIT_UNKNOWN;
     busLoad = loadPercent;
     busRoundMs = roundMs;
+}
+
+void JWPLC_SysScreenClass::noteBus(uint8_t online, uint8_t total, uint8_t offlineSlot, uint8_t offlineUnit,
+                                   uint8_t loadPercent, uint16_t roundMs)
+{
+    noteBus(online, total, offlineSlot, loadPercent, roundMs);
+    busOfflineUnit = offlineUnit;
 }
 
 void JWPLC_SysScreenClass::noteProgram(const char *text)

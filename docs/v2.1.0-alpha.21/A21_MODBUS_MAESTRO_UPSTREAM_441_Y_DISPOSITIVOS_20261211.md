@@ -446,3 +446,28 @@ no tiene que ver con U2b.
 
 Límite `[visto]`: la comprobación corre en la compilación del editor de escritorio, igual que `validateExclusiveSerialPorts`; la CLI
 (`openplc-cli compile`) no pasa por `compiler-module.ts`.
+
+### U2c · la línea «Bus» muestra el Slave ID del equipo caído (14/12/2026)
+
+```text
+U2C_FIRMWARE=PASS             # [ejecutado] Test435 compila con el HAL y JWPLC_SysScreen nuevos: 586 237 B flash, 266 068 B RAM libre;
+                              # nm: JWPLC_SysScreenClass::noteBus de 6 argumentos enlazado
+U2C_VPP_FIRMADO=PASS          # [ejecutado] out/jwplc-basic-openplc-a21-u2c-bus-id.jwcontrol-signed.vpp, 16 archivos, verificación local OK
+U2C_PLACA=PASS_PHYSICAL       # [ejecutado por el usuario] casos 1-4, 14/12/2026
+```
+
+| Dónde | Qué |
+|---|---|
+| `JWPLC_SysScreen` (modo fuente, `.h`/`.cpp`) | `noteBus(online, total, offlineSlot, offlineUnit, load, roundMs)` nuevo. El primer caído se muestra como `S7 ID2` (slot del Backplane), `ID3` (Remote Device) o `SER` (Remote Device con otro formato que el bus). El `noteBus` de 5 argumentos sigue mostrando `S7` (VPP anterior). `sBus` pasa de 28 a 32 caracteres |
+| VPP `hal/jwplcbasic.cpp` | `JWPLCBusSummary.offlineUnit`: `slaveId` del Remote I/O o del bloque genérico, `unit` del Remote Device, 0 si el formato no coincide |
+
+Prueba `[ejecutado por el usuario]` con Test435 como en el caso D de U2b y el simulador abierto:
+
+| # | En el simulador | «Bus» |
+|---|---|---|
+| 1 | Todo normal | `7/7 OK` |
+| 2 | ID 3 quitado (`rtu_sensor`) | `6/7 ID3` (antes `6/7 S0`) |
+| 3 | ID 2 quitado (Remote I/O, slot 7) | `6/7 S7 ID2 51% 392ms` |
+| 4 | ID 1 quitado (5 bloques genéricos) | `2/7 S2 ID1 96% 1343ms` (el primero de los caídos es el slot 2; la ronda suma 5 timeouts) |
+
+El caso `SER` no se puede provocar desde el editor desde U2b (no compila); queda cubierto por R5 con el texto `S0`.
