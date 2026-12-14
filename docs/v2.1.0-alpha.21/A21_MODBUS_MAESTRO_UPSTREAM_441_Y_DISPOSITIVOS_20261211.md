@@ -471,3 +471,76 @@ Prueba `[ejecutado por el usuario]` con Test435 como en el caso D de U2b y el si
 | 4 | ID 1 quitado (5 bloques genéricos) | `2/7 S2 ID1 96% 1343ms` (el primero de los caídos es el slot 2; la ronda suma 5 timeouts) |
 
 El caso `SER` no se puede provocar desde el editor desde U2b (no compila); queda cubierto por R5 con el texto `S0`.
+
+### U3 · bloques JW_MB_READ / JW_MB_WRITE (librería `jw-modbus`, 14/12/2026)
+
+```text
+U3_HAL_COMPILA=PASS           # [ejecutado] Test435 con el HAL nuevo: 587 057 B flash (+820), 263 916 B RAM libre (-2 152, cola de 8 pedidos)
+U3_STLIB=PASS                 # [ejecutado] tools/alpha21/jw_modbus/build-stlib.sh -> out/jw_modbus/jw-modbus.stlib (STruC++ del editor)
+U3_CXX_ESP32=PASS             # [ejecutado] programa de prueba con los 2 bloques -> STruC++ -> xtensa g++ con y sin JWPLC_BASIC, sin avisos
+U3_ENLACE=PASS                # [ejecutado] Test435 + chunks del .stlib llamados desde hardwareInit(): enlaza; nm muestra
+                              # strucpp::JW_MB_READ::operator() y strucpp::jwplc_mb_job_submit en el ELF
+U3_VPP_FIRMADO=PASS           # [ejecutado] out/jwplc-basic-openplc-a21-u3-bloques.jwcontrol-signed.vpp, 16 archivos, verificación local OK
+U3_PLACA=PASS_PHYSICAL        # [ejecutado por el usuario] B1-B3 en ST, 14/12/2026
+U3_SIMULADOR_130=DEFERRED     # B4: Play en el simulador del editor (cambiar el destino de Test435); cubierto en compilación sin JWPLC_BASIC
+U3_LADDER=PENDING             # B5: los mismos bloques en un POU LD (pines ARRAY y celdas con índice)
+```
+
+Decisiones del usuario (14/12/2026): solo Serial2 por ahora (TCP después), datos del tamaño máximo de Modbus en vez de 32
+registros, y distribución como `.stlib` que se instala con el Library Manager.
+
+| Dónde | Qué |
+|---|---|
+| `tools/alpha21/jw_modbus/src/JW_MB_READ.st`, `JW_MB_WRITE.st` | Los dos bloques, con el cuerpo en `{external}` (C++). Sin `headers`: la librería sirve en cualquier build PLC |
+| `tools/alpha21/jw_modbus/build-stlib.sh` | Genera el `.stlib` con `--lib-name jw-modbus --lib-namespace jw_modbus` |
+| VPP `hal/jwplcbasic.cpp` | Cola de 8 pedidos (`JWPLCJob`, 125 palabras cada uno) con su turno en `jwplcServiceRemoteRtu()`, alternado con los bloques genéricos y los Remote Devices como ya se alternaban esos dos. API `strucpp::jwplc_mb_job_submit()` / `jwplc_mb_job_poll()` |
+
+Cómo llama el bloque al HAL `[visto]` + `[ejecutado]`: STruC++ emite el código `{external}` tal cual dentro del método del bloque, en
+`namespace strucpp`, y el editor lo compila en `src/` junto al HAL (`src/arduino.cpp`). El bloque declara las dos funciones dentro
+de su cuerpo (una declaración en un bloque nombra al espacio de nombres que lo contiene, `strucpp`) y el HAL las define en
+`namespace strucpp`, el mismo patrón que `strucpp::external_variable` del runtime de STruC++. Las llamadas van bajo
+`#if defined(JWPLC_BASIC)` (`-D` del `boards.txt`): en el simulador del editor u otra placa el bloque termina con `STATUS` 130.
+Los nombres ST llegan a C++ en mayúsculas (`id` → `ID`), por eso el cuerpo usa los nombres en mayúsculas.
+
+Bloques (estilo TIA: flanco de subida de `REQ`; `DONE` o `ERROR` duran un scan; un flanco con `BUSY` se ignora):
+
+| Bloque | Entradas | Salidas |
+|---|---|---|
+| `JW_MB_READ` | `REQ`, `UNIT` (1), `FC` (3), `ADDR`, `QTY` (1), `TIMEOUT_MS` (250) | `DONE`, `BUSY`, `ERROR`, `STATUS`, `DATA : ARRAY[0..124] OF WORD` |
+| `JW_MB_WRITE` | `REQ`, `UNIT` (1), `FC` (16), `ADDR`, `QTY` (1), `TIMEOUT_MS` (250), `DATA : ARRAY[0..124] OF WORD` | `DONE`, `BUSY`, `ERROR`, `STATUS` |
+
+| FC | Cantidad | `DATA` |
+|---|---|---|
+| 1, 2 | 1..2000 bits | bit i en `DATA[i / 16]`, bit `i MOD 16` |
+| 3, 4 | 1..125 registros | un registro por palabra |
+| 5 | 1 bobina | `DATA[0]` bit 0 |
+| 6 | 1 registro | `DATA[0]` |
+| 15 | 1..1968 bits | como FC 1 |
+| 16 | 1..123 registros | como FC 3 |
+
+| `STATUS` | Significado |
+|---|---|
+| 0 | OK |
+| 5 / 6 / 7 / 8 | sin respuesta / CRC / excepción del esclavo / respuesta inválida (`JWPLCModbusRTUError`) |
+| 128 | parámetros inválidos (Slave ID fuera de 1..247, FC o cantidad) |
+| 129 | RS-485 no disponible (el servidor Modbus RTU del proyecto usa Serial2) |
+| 130 | sin soporte en este equipo (simulador u otra placa) |
+| 132 | resultado perdido (no se recogió en 10 s) |
+
+Bus: si no hay módulos ni Remote Devices, el primer pedido abre Serial2 con el formato del Backplane (`backplane_rtu`). Con la cola
+llena (8 pedidos) el bloque sigue en `BUSY` y reintenta en el scan siguiente. Los esclavos de los bloques no cuentan en la línea
+«Bus» ni en el LED BUS: el diagnóstico es `ERROR`/`STATUS` del bloque `[decisión de diseño]`. Límite: sin módulos, si un Remote
+Device RTU abre el bus antes que el bloque, el bloque usa el formato de ese dispositivo.
+
+Banco `[ejecutado por el usuario]`, 14/12/2026: Test435 con el VPP `a21-u3-bloques`, la librería instalada con el Library Manager y,
+en `prueba_s2` (ST), una instancia `mb_rd` (`REQ := NOT mb_rd.BUSY`, ID 3, FC 3, HR0..HR9: lectura continua) y otra `mb_wr`
+(`REQ := mb_go_wr`, ID 3, FC 16, HR20 = `rtu_in0 + 100`), con contadores de `DONE`/`ERROR` y el último `STATUS` de error.
+
+| # | Prueba | Resultado |
+|---|---|---|
+| B1 | Lectura continua junto al Backplane (5 genéricos + Remote I/O + `rtu_sensor`) | PASS: `mb_ok_rd` sube sin parar, `mb_hr0` sigue al HR0 del ID 3; «Bus» `7/7 OK 90% 226ms` (R3: 88 % 220 ms) |
+| B2 | Escritura por flanco | PASS: cada flanco FALSE→TRUE de `mb_go_wr` escribe HR20 = HR0 + 100 (`rtu_in0` lee el HR0); con `mb_go_wr` fijo en TRUE no repite (flanco, como TIA) |
+| B3 | ID 3 quitado y vuelto a crear | PASS: LED BUS rojo `TMO`, «Bus» `6/7 ID3 96% 446ms` (por `rtu_sensor`; R4: 94 % 443 ms); al volver, sin errores: `mb_rd.STATUS` = 0 y `mb_err_rd` quieto en 129 (los timeouts del tiempo sin ID 3) |
+
+En B3 la variable del programa `mb_st_rd` quedó en 5 porque el programa la copia solo cuando hay `ERROR`; la salida `STATUS` del
+bloque vuelve a 0 con cada lectura buena.

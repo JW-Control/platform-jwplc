@@ -2102,6 +2102,8 @@ static bool jwplcRemoteAtSlotStart = true;
 static bool jwplcGenericTurnUsed = false;
 // A21 U2: lo mismo para el pedido de un Remote Device RTU (maestro del firmware).
 static bool jwplcExtTurnUsed = false;
+// A21 U3: lo mismo para el pedido de un bloque JW_MB_READ / JW_MB_WRITE.
+static bool jwplcJobTurnUsed = false;
 // A21 S3: ciclo del slot Remote I/O en curso, para medir su duración.
 static bool jwplcRemoteCycleOpen = false;
 static uint32_t jwplcRemoteCycleStartUs = 0;
@@ -2116,6 +2118,7 @@ static void jwplcRemoteTransactionStarted()
     jwplcRemoteAtSlotStart = false;
     jwplcGenericTurnUsed = false;
     jwplcExtTurnUsed = false;
+    jwplcJobTurnUsed = false;
 }
 
 // Pasa al siguiente slot en round-robin. Los slots en linea reciben su ciclo
@@ -2373,6 +2376,188 @@ static inline bool jwplcExtDeviceOffline(const JWPLCExtDevice &device)
 }
 #endif
 
+// ---------------------------------------------------------------------------
+// A21 U3: pedidos de los bloques JW_MB_READ / JW_MB_WRITE (librería JW_Modbus).
+//
+// El bloque deja su pedido en una cola; el bus lo envía en su turno, como un
+// bloque genérico, y el bloque recoge el resultado en un scan siguiente.
+// Datos en palabras: registros tal cual; bits empaquetados (bit i en la
+// palabra i/16, bit i%16), que en el ESP32 (little-endian) es el mismo orden
+// de bytes de la trama. Estados: 0 OK, 1..12 JWPLCModbusRTUError, 128+ propios.
+// ---------------------------------------------------------------------------
+static constexpr uint8_t JWPLC_JOB_SLOTS = 8;
+static constexpr uint16_t JWPLC_JOB_MAX_WORDS = 125;
+static constexpr uint32_t JWPLC_JOB_EXPIRE_MS = 10000UL;
+static constexpr uint16_t JWPLC_JOB_STATUS_PARAM = 128;
+static constexpr uint16_t JWPLC_JOB_STATUS_NO_BUS = 129;
+static constexpr uint16_t JWPLC_JOB_STATUS_LOST = 132;
+
+enum JWPLCJobState : uint8_t
+{
+    JWPLC_JOB_FREE = 0,
+    JWPLC_JOB_QUEUED,
+    JWPLC_JOB_BUSY,
+    JWPLC_JOB_DONE
+};
+
+struct JWPLCJob
+{
+    uint8_t state;
+    uint8_t unit;
+    uint8_t fc;
+    uint8_t status;
+    uint16_t generation;
+    uint16_t address;
+    uint16_t quantity;
+    uint16_t timeoutMs;
+    uint32_t doneMs;
+    uint16_t data[JWPLC_JOB_MAX_WORDS];
+};
+
+static JWPLCJob jwplcJobs[JWPLC_JOB_SLOTS] = {};
+static uint16_t jwplcJobGeneration = 0;
+static uint8_t jwplcJobNext = 0;       // próximo a enviar (FIFO por turnos)
+static int8_t jwplcJobInFlight = -1;  // pedido en el bus
+static bool jwplcJobPreferFirst = false;
+
+static inline uint16_t jwplcJobId(uint8_t index)
+{
+    return (uint16_t)((jwplcJobs[index].generation << 3) | index);
+}
+
+static JWPLCJob *jwplcJobFind(uint16_t id)
+{
+    const uint8_t index = (uint8_t)(id & 0x07);
+    JWPLCJob &job = jwplcJobs[index];
+    if (id == 0 || job.state == JWPLC_JOB_FREE || jwplcJobId(index) != id)
+    {
+        return NULL;
+    }
+    return &job;
+}
+
+static bool jwplcJobQuantityValid(uint8_t fc, uint16_t quantity)
+{
+    switch (fc)
+    {
+    case 1:
+    case 2: return quantity >= 1 && quantity <= 2000;
+    case 3:
+    case 4: return quantity >= 1 && quantity <= 125;
+    case 5:
+    case 6: return quantity == 1;
+    case 15: return quantity >= 1 && quantity <= 1968;
+    case 16: return quantity >= 1 && quantity <= 123;
+    default: return false;
+    }
+}
+
+static bool jwplcJobPending()
+{
+    for (uint8_t i = 0; i < JWPLC_JOB_SLOTS; ++i)
+    {
+        if (jwplcJobs[i].state == JWPLC_JOB_QUEUED)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Inicia el siguiente pedido en cola, en orden circular. true si el motor lo aceptó.
+static bool jwplcJobStart()
+{
+    for (uint8_t step = 0; step < JWPLC_JOB_SLOTS; ++step)
+    {
+        const uint8_t index = (uint8_t)((jwplcJobNext + step) % JWPLC_JOB_SLOTS);
+        JWPLCJob &job = jwplcJobs[index];
+        if (job.state != JWPLC_JOB_QUEUED)
+        {
+            continue;
+        }
+
+        uint8_t *bits = reinterpret_cast<uint8_t *>(job.data);
+        bool accepted = false;
+        switch (job.fc)
+        {
+        case 1:
+            memset(job.data, 0, sizeof(job.data));
+            accepted = JWPLC_ModbusRTU.readCoils(job.unit, job.address, job.quantity, bits, job.timeoutMs);
+            break;
+        case 2:
+            memset(job.data, 0, sizeof(job.data));
+            accepted = JWPLC_ModbusRTU.readDiscreteInputs(job.unit, job.address, job.quantity, bits, job.timeoutMs);
+            break;
+        case 3:
+            accepted = JWPLC_ModbusRTU.readHoldingRegisters(job.unit, job.address, job.quantity, job.data,
+                                                            job.timeoutMs);
+            break;
+        case 4:
+            accepted = JWPLC_ModbusRTU.readInputRegisters(job.unit, job.address, job.quantity, job.data,
+                                                          job.timeoutMs);
+            break;
+        case 5:
+            accepted = JWPLC_ModbusRTU.writeSingleCoil(job.unit, job.address, (job.data[0] & 1U) != 0,
+                                                       job.timeoutMs);
+            break;
+        case 6:
+            accepted = JWPLC_ModbusRTU.writeSingleRegister(job.unit, job.address, job.data[0], job.timeoutMs);
+            break;
+        case 15:
+            accepted = JWPLC_ModbusRTU.writeMultipleCoils(job.unit, job.address, job.quantity, bits, job.timeoutMs);
+            break;
+        case 16:
+            accepted = JWPLC_ModbusRTU.writeMultipleRegisters(job.unit, job.address, job.quantity, job.data,
+                                                              job.timeoutMs);
+            break;
+        default:
+            break;
+        }
+        if (!accepted)
+        {
+            return false;
+        }
+        job.state = JWPLC_JOB_BUSY;
+        jwplcJobInFlight = (int8_t)index;
+        jwplcJobNext = (uint8_t)((index + 1) % JWPLC_JOB_SLOTS);
+        return true;
+    }
+    return false;
+}
+
+static void jwplcJobFinish()
+{
+    const bool succeeded = JWPLC_ModbusRTU.masterSucceeded();
+    const uint8_t error = (uint8_t)JWPLC_ModbusRTU.masterResult();
+    JWPLC_ModbusRTU.clearMasterResult();
+
+    JWPLCJob &job = jwplcJobs[jwplcJobInFlight];
+    jwplcJobInFlight = -1;
+    job.status = succeeded ? (uint8_t)JWPLC_MODBUS_OK
+                           : (error != JWPLC_MODBUS_OK ? error : (uint8_t)JWPLC_MODBUS_TIMEOUT);
+    job.state = JWPLC_JOB_DONE;
+    job.doneMs = millis();
+    // Bits de relleno de la última palabra en 0.
+    if (succeeded && (job.fc == 1 || job.fc == 2) && (job.quantity % 16) != 0)
+    {
+        job.data[job.quantity / 16] &= (uint16_t)((1U << (job.quantity % 16)) - 1U);
+    }
+}
+
+// Libera los resultados que ningún bloque recogió (instancia que ya no se ejecuta).
+static void jwplcJobExpire()
+{
+    const uint32_t nowMs = millis();
+    for (uint8_t i = 0; i < JWPLC_JOB_SLOTS; ++i)
+    {
+        JWPLCJob &job = jwplcJobs[i];
+        if (job.state == JWPLC_JOB_DONE && (uint32_t)(nowMs - job.doneMs) >= JWPLC_JOB_EXPIRE_MS)
+        {
+            job.state = JWPLC_JOB_FREE;
+        }
+    }
+}
+
 static void jwplcBusLoadSample();
 
 static void jwplcServiceRemoteRtu()
@@ -2405,13 +2590,34 @@ static void jwplcServiceRemoteRtu()
         }
         return;
     }
-    // En reposo (sin Remote I/O) genéricos y Remote Devices se alternan el primer intento.
+#endif
+    // A21 U3: pedido de un bloque JW_MB_* en vuelo.
+    if (jwplcJobInFlight >= 0)
+    {
+        if (JWPLC_ModbusRTU.masterDone())
+        {
+            jwplcJobFinish();
+        }
+        return;
+    }
+    jwplcJobExpire();
+    // En reposo (sin Remote I/O) genéricos, Remote Devices y bloques JW_MB_* se alternan el primer intento.
+    const bool jobTurn = jwplcRemoteAtSlotStart && (!jwplcJobTurnUsed || jwplcRemotePhase == JWPLC_REMOTE_IDLE) &&
+                         jwplcJobPending();
+    if (jobTurn && jwplcJobPreferFirst && jwplcJobStart())
+    {
+        jwplcJobTurnUsed = true;
+        jwplcJobPreferFirst = false;
+        return;
+    }
+#if JWPLC_EXT_RTU
     const bool extTurn = jwplcExtState == JWPLC_EXT_QUEUED && jwplcRemoteAtSlotStart &&
                          (!jwplcExtTurnUsed || jwplcRemotePhase == JWPLC_REMOTE_IDLE);
     if (extTurn && jwplcExtPreferFirst && jwplcExtStart())
     {
         jwplcExtTurnUsed = true;
         jwplcExtPreferFirst = false;
+        jwplcJobPreferFirst = true;
         return;
     }
 #endif
@@ -2423,6 +2629,7 @@ static void jwplcServiceRemoteRtu()
 #if JWPLC_EXT_RTU
         jwplcExtPreferFirst = true;
 #endif
+        jwplcJobPreferFirst = true;
         return;
     }
 #if JWPLC_EXT_RTU
@@ -2430,9 +2637,19 @@ static void jwplcServiceRemoteRtu()
     {
         jwplcExtTurnUsed = true;
         jwplcExtPreferFirst = false;
+        jwplcJobPreferFirst = true;
         return;
     }
 #endif
+    if (jobTurn && jwplcJobStart())
+    {
+        jwplcJobTurnUsed = true;
+        jwplcJobPreferFirst = false;
+#if JWPLC_EXT_RTU
+        jwplcExtPreferFirst = true;
+#endif
+        return;
+    }
 
     JWPLCRemoteSlot &remote = jwplcRemoteSlots[jwplcRemoteCurrent];
     // El probe de timing solo sigue al primer slot para conservar sus metricas.
@@ -2978,6 +3195,112 @@ extern "C" void hardwareMbRtuCancel(void)
     jwplcExtState = JWPLC_EXT_IDLE;
 }
 #endif
+
+// A21 U3: API de los bloques JW_MB_READ / JW_MB_WRITE. El código {external} de
+// la librería JW_Modbus se emite dentro de namespace strucpp y las declara ahí.
+static uint16_t jwplcJobWords(uint8_t fc, uint16_t quantity)
+{
+    switch (fc)
+    {
+    case 1:
+    case 2:
+    case 15: return (uint16_t)((quantity + 15) / 16);
+    case 3:
+    case 4:
+    case 16: return quantity;
+    case 5:
+    case 6: return 1;
+    default: return 0;
+    }
+}
+
+namespace strucpp
+{
+// Encola un pedido. Devuelve su id (distinto de 0) o 0 con *status:
+// 0 = cola llena (reintentar en otro scan), 128 = parámetros inválidos, 129 = RS-485 no disponible.
+uint16_t jwplc_mb_job_submit(uint8_t unit, uint8_t fc, uint16_t address, uint16_t quantity, const uint16_t *data,
+                             uint16_t timeoutMs, uint16_t *status)
+{
+    uint16_t ignored = 0;
+    uint16_t &result = status != NULL ? *status : ignored;
+    result = 0;
+    const bool write = fc == 5 || fc == 6 || fc == 15 || fc == 16;
+    if (unit < 1 || unit > 247 || !jwplcJobQuantityValid(fc, quantity) || (write && data == NULL))
+    {
+        result = JWPLC_JOB_STATUS_PARAM;
+        return 0;
+    }
+    if (!jwplcRemoteEnabled)
+    {
+#if defined(MBSERIAL) && defined(MBSERIAL_IFACE_IS_SERIAL2)
+        // El servidor Modbus RTU del proyecto ocupa Serial2.
+        result = JWPLC_JOB_STATUS_NO_BUS;
+        return 0;
+#else
+        // Sin módulos ni Remote Devices el bus aún no está abierto: se abre con el formato del Backplane.
+        if (!jwplcBeginBusMaster(JWPLC_MODBUS_BAUD, JWPLC_MODBUS_CONFIG, false))
+        {
+            result = JWPLC_JOB_STATUS_NO_BUS;
+            return 0;
+        }
+#endif
+    }
+
+    for (uint8_t i = 0; i < JWPLC_JOB_SLOTS; ++i)
+    {
+        JWPLCJob &job = jwplcJobs[i];
+        if (job.state != JWPLC_JOB_FREE)
+        {
+            continue;
+        }
+        jwplcJobGeneration = (uint16_t)((jwplcJobGeneration + 1) & 0x1FFF);
+        if (jwplcJobGeneration == 0)
+        {
+            jwplcJobGeneration = 1;
+        }
+        job.generation = jwplcJobGeneration;
+        job.unit = unit;
+        job.fc = fc;
+        job.address = address;
+        job.quantity = quantity;
+        job.timeoutMs = (uint16_t)(timeoutMs > 0 ? timeoutMs : JWPLC_MODBUS_TIMEOUT_MS);
+        job.status = JWPLC_MODBUS_OK;
+        if (write)
+        {
+            memcpy(job.data, data, (size_t)jwplcJobWords(fc, quantity) * sizeof(uint16_t));
+        }
+        job.state = JWPLC_JOB_QUEUED;
+        return jwplcJobId(i);
+    }
+    return 0;
+}
+
+// Estado del pedido: 0 en curso; 1 terminado (*status y, en lecturas, data); 2 id desconocido (*status = 132).
+// Al devolver 1 o 2 el pedido queda libre.
+uint8_t jwplc_mb_job_poll(uint16_t id, uint16_t *data, uint16_t cap, uint16_t *status)
+{
+    uint16_t ignored = 0;
+    uint16_t &result = status != NULL ? *status : ignored;
+    JWPLCJob *job = jwplcJobFind(id);
+    if (job == NULL)
+    {
+        result = JWPLC_JOB_STATUS_LOST;
+        return 2;
+    }
+    if (job->state != JWPLC_JOB_DONE)
+    {
+        return 0;
+    }
+    result = job->status;
+    if (job->status == JWPLC_MODBUS_OK && job->fc <= 4 && data != NULL)
+    {
+        const uint16_t words = jwplcJobWords(job->fc, job->quantity);
+        memcpy(data, job->data, (size_t)(words < cap ? words : cap) * sizeof(uint16_t));
+    }
+    job->state = JWPLC_JOB_FREE;
+    return 1;
+}
+}  // namespace strucpp
 
 void hardwareInit()
 {

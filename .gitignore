@@ -33,3 +33,6 @@
 # mBlock PoC - extensión generada por tools/mblock-poc/extension/build-extension.cjs
 /tools/mblock-poc/extension/dist/
 /tools/mblock-poc/install/dist/
+
+# A21 U3: salida de tools/alpha21/jw_modbus/build-stlib.sh (jw-modbus.stlib)
+/out/
