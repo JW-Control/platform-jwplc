@@ -224,7 +224,8 @@ U1_SIMBOLOS=PASS              # [ejecutado] nm: Connection::advance (modo JWPLC)
 U1_E5_GUARDA=PASS             # [ejecutado] jest modbus-master-profile 232/232 (2 tests nuevos del JWPLC)
 U1_MANIFEST=PASS              # [ejecutado] modbusTcpMaster: true, networkSockets: 3; JSON válido, EOL LF
 U1_VPP_FIRMADO=PASS           # [ejecutado] out/jwplc-basic-openplc-a21-u1-tcp.jwcontrol-signed.vpp, 16 archivos, verificación local OK
-U1_PLACA=PASS_PHYSICAL        # [ejecutado] T1, T2, T3 y depurador a la vez (11/12/2026); T4-T5 pendientes
+U1_PLACA=PASS_PHYSICAL        # [ejecutado] T1, T2, T3 y depurador a la vez (11/12/2026); T4-T5 (14/12/2026)
+U1_SOCKETS_DEPURADOR_TCP=PENDING  # networkSockets: 3 sin confirmar con el depurador por TCP (en el banco iba por USB)
 ```
 
 Cambios:
@@ -256,9 +257,9 @@ Banco U1:
 | T1 | Lectura: cambiar HR0 en el JW Modbus Tool → cambia en el depurador | PASS_PHYSICAL (HR0 = 10 y 50 se ven en `tcp_in0` del depurador) |
 | T2 | Escritura: HR10 del JW Modbus Tool = HR0 + 1 | PASS_PHYSICAL (HR0 = 10 → HR10 = 11; HR0 = 50 → HR10 = 51) |
 | T3 | Servidor detenido → las entradas según `errorHandling`; reconecta solo al volver | PASS_PHYSICAL (reconecta solo; no se miró el valor de las entradas durante el corte) |
-| T4 | Cable del JWPLC desconectado y reconectado → reconecta solo | Pendiente |
-| T5 | El ciclo no se frena: Backplane (BUS, «Bus»), botonera y TFT normales mientras el servidor está caído | Pendiente |
-| T6 | Depurador por TCP abierto a la vez que el maestro (sockets) | PASS_PHYSICAL con el depurador conectado a la vez; transporte del depurador (TCP o USB) no anotado |
+| T4 | Cable del JWPLC desconectado y reconectado → reconecta solo | PASS_PHYSICAL (14/12): ~10 s sin cable; al reconectar `tcp_slave` vuelve solo y acepta lecturas y escrituras nuevas |
+| T5 | El ciclo no se frena: Backplane (BUS, «Bus»), botonera y TFT normales mientras el servidor está caído | PASS_PHYSICAL (14/12): servidor TCP detenido → «Bus» sigue `7/7 OK 89% 218ms`, Q0_3–Q0_5 encendidas; botonera no anotada |
+| T6 | Depurador por TCP abierto a la vez que el maestro (sockets) | PASS_PHYSICAL con el depurador conectado a la vez, **por USB** (14/12, R7). Pendiente repetir con el depurador por TCP para confirmar `networkSockets: 3` |
 
 Resultado del banco (11/12/2026) `[ejecutado]`:
 
@@ -285,7 +286,8 @@ U2_FIRMWARE=PASS              # [ejecutado] Test435 + Remote Device TCP y RTU de
 U2_SIMBOLOS=PASS              # [ejecutado] nm: hardwareMbRtuBegin/Submit/Result/Cancel fuertes (T) del HAL; sin begin_bus de upstream
 U2_PERFIL=PASS                # [ejecutado] jest modbus-master-profile 231/231: el JWPLC ofrece TCP y RTU en Serial2
 U2_VPP_FIRMADO=PASS           # [ejecutado] out/jwplc-basic-openplc-a21-u2-rtu.jwcontrol-signed.vpp, 16 archivos, verificación local OK
-U2_PLACA=IN_PROGRESS          # [ejecutado] R1-R2 PASS_PHYSICAL, R3 parcial (11/12/2026); R4-R7 pendientes
+U2_PLACA=PASS_PHYSICAL        # [ejecutado] R1-R2 (11/12/2026); R3, R4, R5 y R7 (14/12/2026)
+U2_R6_SIN_BACKPLANE=DEFERRED  # proyecto sin módulos en el Backplane: se deja para después (usuario, 14/12/2026)
 ```
 
 Cómo queda (un solo maestro en el RS-485, regla E5):
@@ -321,11 +323,11 @@ Banco U2 (JW Modbus Tool como esclavo RTU por el adaptador USB-RS485, igual que 
 |---|---|---|
 | R1 | Lectura FC03: HR0 del simulador → `rtu_in0` en el depurador | PASS_PHYSICAL (HR0 = 10 llega y se usa en la suma) |
 | R2 | Escritura FC16: HR10 = HR0 + 2 | PASS_PHYSICAL (HR10 = 12) |
-| R3 | Bus mixto: módulos genéricos de `prueba_s2` + Remote Device RTU + Remote Device TCP a la vez; ninguno se frena | Parcial: genéricos y Remote Device RTU se turnan en el bus; los genéricos (ID 1) no tenían esclavo. Falta repetir con el ID 1 en el simulador |
-| R4 | Simulador detenido → LED BUS rojo «TMO», entradas según «Al perder comunicación»; vuelve solo | Pendiente |
-| R5 | Remote Device con 1 bit de parada (distinto del Backplane) → no sondea, LED BUS «SER» | Pendiente |
-| R6 | Proyecto sin módulos en el Backplane: el Remote Device solo inicia Serial2 con su formato | Pendiente |
-| R7 | Depurador y maestro TCP sin cambios mientras el RTU sondea (regla E5) | Pendiente |
+| R3 | Bus mixto: módulos genéricos de `prueba_s2` + Remote Device RTU + Remote Device TCP a la vez; ninguno se frena | PASS_PHYSICAL (14/12): Remote I/O + 5 genéricos + `rtu_sensor` + `tcp_slave`, todo «Respondida»; «Bus» `7/7 OK 88% 220ms`; períodos de 500 ms `[no verificado]` en el tráfico |
+| R4 | Equipo RTU caído (ID 3 quitado del simulador) → LED BUS rojo «TMO», entradas según «Al perder comunicación»; vuelve solo | PASS_PHYSICAL (14/12): rojo `TMO` en ~1 s, `6/7 S0`, `rtu_in0` conserva el último valor, los demás siguen; al recrear el ID 3 vuelve solo y la escritura se reanuda |
+| R5 | Remote Device con 1 bit de parada (distinto del Backplane) → no sondea, LED BUS «SER» | PASS_PHYSICAL (14/12): LED BUS rojo `SER`, «Bus» `6/7 S0 88% 188ms`; de vuelta a 2 bits, todo normal |
+| R6 | Proyecto sin módulos en el Backplane: el Remote Device solo inicia Serial2 con su formato | DEFERRED (se deja para después) |
+| R7 | Depurador y maestro TCP sin cambios mientras el RTU sondea (regla E5) | PASS_PHYSICAL (14/12): depurador por USB, valores al día sin cortes, con RTU y TCP sondeando |
 
 Resultado del banco (11/12/2026) `[ejecutado]`, tráfico del simulador del JW Modbus Tool (solo el dispositivo virtual ID 2):
 
@@ -338,3 +340,109 @@ Resultado del banco (11/12/2026) `[ejecutado]`, tráfico del simulador del JW Mo
   cargado por esos timeouts, el FC03 del ID 2 sale cada 829–840 ms (configurado 500 ms) y el FC16 cada 277–554 ms. `[inferido]`
   Es el comportamiento esperado del turno compartido (§4.4 del plan de sensores): los equipos sin respuesta consumen bus; con el ID 1
   respondiendo, el período se acerca al configurado. Se confirma al repetir R3.
+
+Banco R3-R7 (14/12/2026). Cambios en Test435 respecto del banco anterior, hechos por el usuario en el editor:
+
+- `rtu_sensor` pasa a **Slave ID 3**: el Remote I/O del Backplane (slot 7 en la pantalla, índice 6 en `slots`) también usa el
+  ID 2. Los 5 bloques genéricos siguen con el ID 1 (su campo es `deviceId`; el `slaveId` que aparece en sus `slotsConfig` es un
+  resto sin efecto).
+- Grupo `escribir_hr` de `rtu_sensor`: ciclo de 100 ms → **500 ms** (diálogo del lápiz del grupo, «Cycle Time (ms)»).
+- `prueba_s2`: se descomenta `tcp_out := tcp_in0 + 1`.
+- El editor reasignó las direcciones de los Remote Devices (`rtu_sensor` quedó en `%IW6–%IW7` y `%QW2`). El programa no cambia:
+  declara las variables por alias (`rtu_in0 : INT AT rtu_in0`).
+- JW Modbus Tool: los dispositivos virtuales responden a la vez por el COM y por TCP. COM7 9600 8N2 + «Servidor Modbus TCP» en el
+  puerto 502, con ID 1 Genérico (bloques genéricos por RTU y `tcp_slave` por TCP), ID 2 «REMOTE IO» e ID 3 Genérico (`rtu_sensor`).
+
+Resultado R3 `[ejecutado]`, tráfico del simulador (unos 110 ms, todo «Respondida»):
+
+| Hora | ID | Quién | Trama |
+|---|---|---|---|
+| .955 | 2 | Remote I/O | FC0F `02 0F 00 00 00 08 01 00 BE 80` |
+| .962 | 1 | `tcp_slave` (TCP, MBAP tx `025E`) | FC10 HR10 = `000B` (11 = HR0 10 + 1) |
+| .978 / .999 | 2 | Remote I/O | FC01, FC02 |
+| .023 | 3 | `rtu_sensor` | FC10 `03 10 00 0A 00 01 02 00 06 3F 98` (HR10 = 6 = HR0 4 + 2) |
+| .044 | 1 | bloque genérico (slot 5) | FC02 DI 0–3 |
+| .067 | 2 | Remote I/O | FC0F (siguiente ronda) |
+
+- Un solo maestro en Serial2: en cada ronda del Remote I/O (FC0F → FC01 → FC02) el HAL intercala un turno del Remote Device y uno
+  de un bloque genérico. FC0F al Remote I/O cada ~112 ms (fail-safe del esclavo: 1000 ms). Transacción RTU: 21–23 ms a 9600 8N2.
+- La trama TCP cae entre las del serie sin frenarlas.
+- Placa: «Bus» `7/7 OK 88% 220ms` (5 genéricos + Remote I/O + `rtu_sensor`; S3 T1 daba 181–190 ms con 6 equipos, +~30 ms = una
+  transacción de `rtu_sensor`). Q0_3, Q0_4 y Q0_5 (`COM_OK` de los genéricos) encendidas. Q0_6 apagada porque la DI0 del ID 2
+  estaba en 0 (FC02 del ID 2 responde `00`). En el depurador y en el simulador: `rtu_out` = HR0 + 2 y `tcp_out` = HR0 + 1.
+- `RTU: no usado` en la pantalla de sistema es la línea del **servidor** Modbus RTU del proyecto (`JWPLC_SysScreen.cpp`), que Test435
+  no tiene; no habla del maestro. Mejora opcional: mostrar «RS-485: maestro del Backplane» (§4.2 del plan de sensores, no hecho).
+- `[no verificado]`: períodos de 500 ms del ID 3 y del ID 1 medidos en un tramo largo del tráfico.
+
+Resultado R4 `[ejecutado]` (en vez de detener el simulador, que tumba a todos, se quitó solo el ID 3):
+
+- LED BUS de verde a rojo fijo `TMO` en ~1 s. «Bus» `6/7 S0 94% 443ms`: el caído figura como `S0` (un Remote Device no tiene slot)
+  y la ronda suma su timeout de 250 ms, como en S3 T3.
+- `[inferido]` ~1 s porque los dos grupos de `rtu_sensor` (500 ms cada uno) suman fallos al mismo Slave ID y caen tras 3 seguidos (D10).
+- `rtu_in0` se queda con su último valor (4), como pide «keep-last-value». Q0_3, Q0_4 y Q0_5 siguen encendidas; `tcp_slave`
+  sigue respondiendo.
+- ID 3 recreado: responde solo, LED BUS verde, «Bus» `7/7 OK 87% 211ms`. Con HR0 = 30, HR10 = 32: la escritura se reanuda sola.
+  Tiempo de vuelta no medido.
+
+Resultado R5 `[ejecutado]`: `rtu_sensor` con 1 bit de parada (Backplane en 8N2). El HAL no lo atiende (`hardwareMbRtuBegin` compara
+velocidad y formato con el Backplane y marca `jwplcExtLineMismatch`) y lo cuenta como caído con el código `0xFE`: LED BUS rojo **`SER`**
+(confirma lo que en U2 estaba `[inferido]`), «Bus» `6/7 S0 88% 188ms` (la ronda vuelve a la de S3, ~185 ms, porque `rtu_sensor` no
+ocupa el bus). El editor compiló sin avisar: es lo que cubre U2b. Vuelto a 2 bits de parada y subido, todo normal.
+
+Resultado R7 `[ejecutado]`: depurador del editor **por USB** conectado mientras sondean los genéricos, el Remote I/O, `rtu_sensor` y
+`tcp_slave`: valores al día y sin cortes (regla E5).
+
+Resultado U1 T4 y T5 `[ejecutado]` (14/12/2026), con el bus mixto de R3 en marcha:
+
+- T4: cable Ethernet del JWPLC fuera ~10 s y reconectado → `tcp_slave` reconecta solo; cambiar HR0 en el simulador se refleja en
+  HR10. Lo RTU no se ve afectado.
+- T5: «Detener servidor TCP» → «Bus» sigue `7/7 OK 89% 218ms` y Q0_3–Q0_5 encendidas: el maestro TCP caído no frena el ciclo ni el
+  bus RS-485. Botonera no anotada.
+
+Pendientes del banco U1/U2: R6 (proyecto sin módulos en el Backplane, para después), T6 con el depurador por TCP (`networkSockets: 3`),
+períodos de 500 ms en un tramo largo del tráfico y tiempo de vuelta en R4.
+
+### U2b · el editor avisa antes de compilar (14/12/2026)
+
+```text
+U2B_JEST=PASS                 # [ejecutado] backplane-bus-devices 15/15, backplane-bus-messages 2/2, generate-vendor-plugin-config sin cambios
+U2B_TSC_LINT_FORMAT=PASS      # [ejecutado] tsc --noEmit exit 0; eslint y prettier --check en los archivos tocados
+U2B_ARCH=PASS_CON_PREEXISTENTES  # [ejecutado] 11 violaciones, las mismas de U0; ninguna de los archivos nuevos
+U2B_I18N=PASS                 # [ejecutado] 1472/1472 traducidos; 28 entradas sin uso (igual que antes)
+U2B_VPP_FIRMADO=PASS          # [ejecutado] out/jwplc-basic-openplc-a21-u2b-avisos.jwcontrol-signed.vpp, 16 archivos, verificación local OK
+                              # (con permiso del usuario, 14/12); sin este VPP el editor no comprueba nada
+U2B_EDITOR_MANUAL=PASS        # [ejecutado por el usuario] casos A-D en el editor (npm run dev) con el VPP u2b instalado, 14/12/2026
+```
+
+Decisiones del usuario (14/12): formato distinto del bus = **error** (el dispositivo nunca se sondearía, R5); Slave ID repetido =
+**aviso**. Lo que el editor necesita saber lo **declara el VPP**, no se escribe en el código del editor.
+
+| Dónde | Qué |
+|---|---|
+| VPP `manifest.json` | `moduleSystem.busLine`: `section` `backplane_rtu`, `baudField` `baud_rate`, `formatField` `serial_format`, `defaultBaud` 115200 y `defaultFormat` `8N1` (lo que usa el HAL si el proyecto no guardó nada) |
+| VPP `screens/jwplc-basic-remote-io.json` y los 4 `modbus-rtu-*.json` | `"busUnitId": true` en el campo del Slave ID (`slaveId` y `deviceId`) |
+| editor `backend/shared/utils/vpp/backplane-bus-devices.ts` (nuevo) | `backplaneBusDeviceIssues`: por cada Remote Device RTU en un UART que un módulo del Backplane ocupa (`exclusiveSerialPort`): velocidad o formato distinto de `busLine` → error `line-mismatch`; Slave ID igual al de un módulo → aviso `unit-id-exclusive` (campo con `uniqueAcrossSlots`, el Remote I/O) o `unit-id-shared` (bloque genérico: puede ser el mismo equipo). Sin módulos en ese UART no revisa nada (R6). Sin `busLine` en el manifest solo revisa el Slave ID |
+| editor `generate-vendor-plugin-config.ts` | `resolvedSlotFields`: campos del slot con el valor que se codifica (guardado o por defecto), para leer el Slave ID igual que el firmware |
+| editor `main/modules/backplane-bus-messages.ts` (nuevo) | Textos con `tr()`. Los mensajes de la consola de compilación no se traducían en ningún lado; el backend del editor no puede importar `locales` (capa `assets`) pero sí `main`, que sí puede |
+| editor `compiler-module.ts` | `buildVppArduinoModuleConfig` recibe los Remote Devices: errores junto a los de `validateExclusiveSerialPorts` (detienen la compilación) y avisos a la consola |
+| editor `locales/es/ui.json` | 3 textos traducidos |
+
+Ejemplo (Test435 con `rtu_sensor` en 1 bit de parada): *El dispositivo remoto "rtu_sensor" usa 9600 8N1 en Serial2, pero el bus del
+Backplane en ese puerto está en 9600 8N2. El dispositivo nunca se sondearía. Pon la misma velocidad y el mismo formato en el dispositivo y
+en el bus del Backplane.*
+
+Prueba manual `[ejecutado por el usuario]` (14/12/2026), Test435 compilado desde el editor con el VPP
+`out/jwplc-basic-openplc-a21-u2b-avisos.jwcontrol-signed.vpp` instalado:
+
+| Caso | `rtu_sensor` | Resultado |
+|---|---|---|
+| A | 1 bit de parada | PASS: error en español («usa 9600 8N1 en Serial2, pero el bus del Backplane en ese puerto está en 9600 8N2…») y «Invalid backplane module configuration. Stopping compilation process.» |
+| B | Slave ID 2 | PASS: aviso «…el mismo que el slot 7 del Backplane (JWPLC Basic Remote I/O). Sus pedidos llegarían a ese módulo…»; compila y sube |
+| C | Slave ID 1 | PASS: 5 avisos, uno por slot genérico (2 a 6) con el nombre de cada módulo; compila y sube |
+| D | Slave ID 3, 2 bits de parada | PASS: sin avisos; compila, sube y el bus queda como en R3 |
+
+En B y C el LED BUS quedó rojo `TMO` con «Bus» `0/7 S7 99% ~1750ms` porque el simulador estaba cerrado (7 timeouts de 250 ms por ronda);
+no tiene que ver con U2b.
+
+Límite `[visto]`: la comprobación corre en la compilación del editor de escritorio, igual que `validateExclusiveSerialPorts`; la CLI
+(`openplc-cli compile`) no pasa por `compiler-module.ts`.

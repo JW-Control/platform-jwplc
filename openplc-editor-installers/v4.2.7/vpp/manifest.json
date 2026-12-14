@@ -179,6 +179,13 @@
             "moduleSystem": {
                 "enabled": true,
                 "maxSlots": 8,
+                "busLine": {
+                    "section": "backplane_rtu",
+                    "baudField": "baud_rate",
+                    "formatField": "serial_format",
+                    "defaultBaud": 115200,
+                    "defaultFormat": "8N1"
+                },
                 "modules": [
                     {
                         "id": "jwplc-basic-controller",

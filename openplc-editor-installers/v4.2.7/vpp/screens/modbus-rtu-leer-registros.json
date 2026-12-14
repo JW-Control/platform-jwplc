@@ -11,6 +11,7 @@
           "label": "Slave ID del equipo",
           "type": "number",
           "default": 1,
+          "busUnitId": true,
           "min": 1,
           "max": 247,
           "step": 1,
