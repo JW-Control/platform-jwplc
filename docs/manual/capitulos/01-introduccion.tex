@@ -1,0 +1,53 @@
+\chapter{Introducción}
+
+El \JWmodelo{} es un PLC de JW Control basado en el \JWmcu. Se programa con \textbf{OpenPLC Editor, JWPLC Edition},
+en los lenguajes de la norma IEC 61131-3: texto estructurado (ST), Ladder (LD), diagrama de bloques (FBD) y los demás
+que ofrece el editor.
+
+Este manual explica cómo instalar el editor, configurar el equipo, cargar el programa por USB o por Ethernet y
+comunicarse con otros equipos por Modbus. Crece con cada versión: el apéndice~\ref{ap:historial} dice qué se agregó
+en cada edición.
+
+\section{Qué trae el equipo}
+
+\begin{center}
+\begin{tabularx}{0.9\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Parte} & \textbf{\JWmodelo} \\
+\midrule
+Microcontrolador & \JWmcu, \JWflash{} de flash \\
+Ethernet & \JWethernet \\
+Pantalla & \JWpantalla \\
+Memoria & \JWmemoria \\
+Botonera & \JWbotonera \\
+Puerto de programación & \JWpuertoUSB \\
+\ifJWrsCuatro Bus de campo & \JWpuertoRS: Backplane y equipos Modbus RTU \\ \fi
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Las piezas del software}
+
+\begin{description}
+  \item[El editor] OpenPLC Editor, JWPLC Edition. Es el OpenPLC Editor con lo propio del JWPLC: carga por la red,
+    configuración de la placa, diseñador de pantallas (HMI) y avisos del bus.
+  \item[El paquete del equipo (VPP)] \codigo{\JWvppId}. Le dice al editor qué tiene la placa: sus pantallas de
+    configuración, el Backplane y el código que maneja el hardware. Va firmado por JW Control: el editor no instala un
+    paquete modificado.
+  \item[Librerías] Bloques de función que se instalan aparte, como \codigo{\JWlibModbus} (capítulo~\ref{cap:modbus}).
+\end{description}
+
+\section{Cómo leer este manual}
+
+\begin{itemize}
+  \item Los nombres de botones, campos y pantallas van así: \ui{Configuración de la placa}. Son los que se ven en el
+    editor en español o en la pantalla del JWPLC.
+  \item Las teclas de la botonera van así: \tecla{OK}, \tecla{ESC}, \teclaArriba.
+  \item Las variables, archivos y valores van así: \codigo{rtu\_in0}.
+\end{itemize}
+
+\begin{nota}
+Este manual corresponde al \JWmodelo{} con \JWmcu. Los modelos futuros, por ejemplo con ESP32-S3, tendrán su propia
+edición, porque cambian la memoria, los puertos y los límites. El apéndice~\ref{ap:compatibilidad} indica qué manual
+corresponde a cada modelo.
+\end{nota}

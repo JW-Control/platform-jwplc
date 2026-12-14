@@ -40,3 +40,6 @@
 # Claves: ninguna clave privada entra al repo (el firmador del VPP recibe la ruta de la clave, guardada fuera).
 *.pem
 *.key
+
+# Manual LaTeX: salida de latexmk (el PDF se adjunta a la publicación).
+/docs/manual/build/

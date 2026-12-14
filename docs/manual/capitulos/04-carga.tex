@@ -1,0 +1,90 @@
+\chapter{Cargar el programa}
+\label{cap:carga}
+
+El programa se carga por USB o, si el equipo tiene la recuperación, por Ethernet. En \ui{Configuración}, el campo
+\ui{Interfaz de carga} elige el camino. Después se usa \ui{Compilar y subir} como siempre.
+
+\section{Por USB}
+
+\begin{enumerate}
+  \item Conecta el JWPLC a la PC por USB.
+  \item En \ui{Interfaz de carga}, elige USB y el puerto del JWPLC.
+  \item Compila y sube.
+\end{enumerate}
+
+\ifJWrecuperacion
+Con el esquema por defecto (\ui{\JWesquemaRecuperacion}), cada carga por USB graba también la recuperación. Así una
+sola carga por USB deja el equipo listo para cargar por la red. Esto suma unos 5 segundos a la carga.
+\fi
+
+\ifJWrecuperacion
+\section{Por Ethernet (Modbus TCP)}
+
+\subsection*{Antes de la primera vez}
+
+\begin{itemize}
+  \item Carga el programa \textbf{una vez por USB} con esta versión del editor y del paquete. Así el JWPLC queda con
+    la recuperación y sabe recibir un programa por la red.
+  \item Activa la red del proyecto (\ui{Enable Network}, capítulo~\ref{cap:configuracion}) y conecta el JWPLC a la red
+    por cable.
+\end{itemize}
+
+\subsection*{Pasos}
+
+\begin{enumerate}
+  \item En \ui{Interfaz de carga}, elige \ui{Ethernet (Modbus TCP)}.
+  \item En \ui{Acceso por red (Ethernet)}, usa \ui{Buscar en la red} o escribe la \ui{IP del JWPLC}.
+  \item Compila y sube. La consola muestra:
+    \begin{itemize}
+      \item el paso a recuperación;
+      \item el avance, cada 10\,\%;
+      \item el final de la escritura y, con microSD, el guardado en el historial;
+      \item que el programa nuevo está corriendo.
+    \end{itemize}
+\end{enumerate}
+
+Durante la carga el programa \textbf{no corre} y las salidas quedan en reposo. Si la carga falla a medias, el JWPLC se
+queda en la recuperación esperando: vuelve a subir.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.42\linewidth}X@{}}
+\toprule
+\textbf{Mensaje} & \textbf{Qué hacer} \\
+\midrule
+\codigo{No JWPLC answers on <ip>:502} & Revisa la IP y el cable de red \\
+\codigo{... cannot be updated over the network yet} & El programa del JWPLC es de una versión anterior: cárgalo una
+  vez por USB \\
+\codigo{... did not come back in recovery mode} & Falta la recuperación: carga una vez por USB \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{importante}
+La carga por la red \textbf{no pide confirmación en la placa}. Cualquier equipo de la misma red que hable Modbus TCP
+puede reemplazar el programa. Conecta el JWPLC a una red de planta separada de la red de oficina o de internet.
+\end{importante}
+
+\section{Si el programa nuevo falla}
+
+Un programa nuevo tiene unos segundos para arrancar bien. Si se reinicia antes (por un error del programa), el JWPLC
+vuelve solo a la recuperación y no queda en un ciclo de reinicios. Desde ahí puedes cargar otra vez o restaurar una
+versión anterior.
+\fi
+
+\ifJWhistorialSD
+\section{Historial en la microSD}
+
+Con una microSD puesta, cada programa cargado por la red se guarda en el historial (hasta \JWhistorialVersiones{}
+versiones). Para volver a una versión anterior desde la placa:
+
+\begin{enumerate}
+  \item Mantén \tecla{ESC} y \tecla{OK} unos 3 segundos y escribe el PIN.
+  \item Ve a \ui{Programas} y elige \ui{Historial de la microSD}. Confirma: el PLC se detiene y reinicia en la
+    recuperación con la lista de versiones.
+  \item Elige la versión con \teclaArriba{} y \teclaAbajo, pulsa \tecla{OK} y confirma con \tecla{OK}. La restauración
+    tarda unos 10 segundos y el programa arranca solo.
+\end{enumerate}
+
+\tecla{ESC} en la lista vuelve al programa sin cambiar nada. El mismo PIN protege el historial cuando se consulta por
+la red.
+\fi

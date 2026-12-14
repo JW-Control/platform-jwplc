@@ -1,0 +1,29 @@
+\chapter{Modelos y versiones}
+\label{ap:compatibilidad}
+
+Cada modelo de JWPLC tiene su propia edición de este manual, porque cambian la memoria, los puertos y los límites.
+Los capítulos son los mismos; los datos del modelo salen de \codigo{docs/manual/modelos/}.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{0.26\linewidth}X@{}}
+\toprule
+\textbf{Modelo} & \textbf{Microcontrolador} & \textbf{Manual} \\
+\midrule
+JWPLC Basic & ESP32, 4\,MB & \codigo{manual-jwplc-basic.pdf} (este) \\
+Modelos con ESP32-S3 & ESP32-S3 & En desarrollo: tendrá su propio manual \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section*{Con qué se probó esta edición}
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Editor & \JWeditor \\
+Paquete del equipo (VPP) & \codigo{\JWvppId} \JWvppVersion \\
+Placa en el editor & \codigo{\JWplacaArduino} \\
+Librería Modbus & \codigo{\JWlibModbus} \\
+\bottomrule
+\end{tabular}
+\end{center}

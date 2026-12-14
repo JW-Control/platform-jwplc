@@ -1,0 +1,60 @@
+\chapter{Instalación}
+
+\section{El editor}
+
+\begin{enumerate}
+  \item Descarga el instalador de Windows de \textbf{OpenPLC Editor, JWPLC Edition} desde las publicaciones de
+    JW Control y ejecútalo.
+  \item Si el editor ya está abierto, el instalador pide cerrarlo: ciérralo y sigue.
+  \item Al abrir el editor por primera vez, instala solo el paquete del equipo, versión \JWvppVersion. No hay que
+    hacer nada más.
+\end{enumerate}
+
+\begin{nota}
+El editor instala el paquete que trae cuando falta o cuando el instalado es más viejo. Nunca reemplaza un paquete más
+nuevo que hayas instalado a mano.
+\end{nota}
+
+\section{Un proyecto nuevo para el \JWmodelo}
+
+\begin{enumerate}
+  \item Crea un proyecto nuevo.
+  \item En el explorador del proyecto, abre \ui{Configuración} y elige el dispositivo \ui{\JWmodelo}.
+  \item El editor muestra la foto y los datos del equipo, y debajo la configuración: red, puertos serie, Backplane y
+    pantalla (HMI).
+\end{enumerate}
+
+\section{Memoria del programa}
+
+La flash del \JWmodelo{} (\JWflash) se reparte en particiones. El esquema por defecto es
+\ui{\JWesquemaRecuperacion}:
+
+\begin{center}
+\begin{tabularx}{0.9\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Partición} & \textbf{Para qué} \\
+\midrule
+Programa (\JWparticionPrograma) & El programa que haces en el editor \\
+\ifJWrecuperacion Recuperación (\JWparticionRecuperacion) & Recibe un programa nuevo por la red y restaura versiones
+  de la microSD (capítulo~\ref{cap:carga}) \\ \fi
+Configuración (NVS) & Red, Modbus RTU y PIN de la placa. No se borra al cargar un programa \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+El esquema \ui{\JWesquemaMaximo} deja \JWparticionMaxima{} para el programa, pero sin recuperación: no se puede cargar
+por la red. Es para programas de Arduino que no caben en \JWparticionPrograma.
+
+\section{Librerías}
+
+Una librería agrega bloques de función al editor. Se instala una vez en la PC y luego se activa en cada proyecto que la
+use:
+
+\begin{enumerate}
+  \item Abre el \ui{Gestor de librerías}.
+  \item En \ui{Librerías del sistema}, usa \ui{Instalar librería} y elige el archivo \codigo{.stlib}.
+  \item En \ui{Librerías del proyecto}, agrégala al proyecto.
+\end{enumerate}
+
+Las librerías de JW Control vienen con un archivo \codigo{SHA256SUMS}. Antes de instalar una, puedes comprobar que no
+fue modificada comparando su huella SHA-256 con la de ese archivo.

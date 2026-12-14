@@ -1,0 +1,180 @@
+\chapter{Conectar sensores y equipos Modbus}
+\label{cap:modbus}
+
+El \JWmodelo{} lee y escribe equipos Modbus (sensores, variadores, medidores, otros PLC):
+\begin{itemize}
+  \ifJWrsCuatro\item por \textbf{RS-485} (Modbus RTU);\fi
+  \ifJWethernet\item por \textbf{Ethernet} (Modbus TCP).\fi
+\end{itemize}
+
+\section{Qué opción usar}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.38\linewidth}>{\raggedright\arraybackslash}p{0.27\linewidth}X@{}}
+\toprule
+\textbf{Necesito\ldots} & \textbf{Uso} & \textbf{Programar} \\
+\midrule
+Leer o escribir un equipo \textbf{siempre}, cada cierto tiempo (temperatura, caudal, consigna) &
+  \textbf{Dispositivo remoto} (\S\ref{sec:rtu}, \S\ref{sec:tcp}) & No: se configura en una pantalla \\
+Un pedido \textbf{puntual}: una consigna al cambiar de receta, cambiar la dirección de un sensor, leer un dato una vez &
+  Bloques \codigo{JW\_MB\_READ} y \codigo{JW\_MB\_WRITE} (\S\ref{sec:bloques}) & Sí: un bloque en ST o Ladder \\
+Un proyecto hecho con los módulos \codigo{modbus-rtu-*} del Backplane & Los mismos módulos & Igual que antes \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\ifJWrsCuatro
+Las tres opciones conviven en el RS-485. El JWPLC es el único maestro del bus y reparte los turnos entre el Backplane,
+los dispositivos remotos y los bloques. Ninguno frena a los demás.
+
+\section{Reglas del bus RS-485}
+
+\begin{itemize}
+  \item Todos los equipos del bus usan \textbf{la misma velocidad y el mismo formato}, los de
+    \ui{RS-485 (Serial2) · Backplane} (capítulo~\ref{cap:configuracion}).
+  \item Cada equipo tiene su propio \textbf{Slave ID} (1 a 247). No repitas el de un módulo del Backplane.
+  \item El editor revisa las dos reglas al compilar. Un formato distinto del bus es un \textbf{error}: la compilación
+    se detiene, porque ese equipo nunca recibiría pedidos. Un Slave ID repetido es un \textbf{aviso}.
+\end{itemize}
+
+\section{Sensor por RS-485 como dispositivo remoto}
+\label{sec:rtu}
+
+Ejemplo: un sensor con Slave ID 3, a 9600 8N2. Se leen sus registros HR0 y HR1 cada 500\,ms y se escribe su HR10.
+
+\begin{enumerate}
+  \item Crea un elemento nuevo de tipo \ui{Dispositivo remoto}, protocolo Modbus, y ponle un nombre (por ejemplo,
+    \codigo{rtu\_sensor}).
+  \item En su pantalla, completa:
+    \begin{itemize}
+      \item \ui{Transporte}: Modbus RTU;
+      \item \ui{Puerto serie}: \codigo{Serial2};
+      \item \ui{Velocidad (baudios)}, \ui{Paridad}, \ui{Bits de datos}, \ui{Bits de parada}: los del bus (9600,
+        ninguna, 8, 2);
+      \item \ui{ID de esclavo}: 3;
+      \item \ui{Tiempo de espera (ms)}: 250 alcanza a 9600 baudios. Súbelo si el equipo tarda en responder.
+    \end{itemize}
+  \item Agrega un \textbf{grupo de E/S} por cada pedido, con su \ui{Código de función}, \ui{Dirección},
+    \ui{Longitud}, \ui{Tiempo de ciclo (ms)} y \ui{Manejo de errores}. El manejo de errores dice qué pasa con las
+    entradas si el equipo deja de responder: conservar el último valor o ponerlas a cero.
+
+    \begin{center}
+    \begin{tabular}{@{}lllll@{}}
+    \toprule
+    \textbf{Grupo} & \textbf{Función} & \textbf{Dirección} & \textbf{Longitud} & \textbf{Ciclo} \\
+    \midrule
+    \codigo{leer\_hr} & FC03 & 0 & 2 & 500\,ms \\
+    \codigo{escribir\_hr} & FC16 & 10 & 1 & 500\,ms \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+  \item En \ui{Mapeo de tags de E/S}, dale un \ui{Alias} a cada punto (\codigo{rtu\_in0}, \codigo{rtu\_in1},
+    \codigo{rtu\_out}). El editor asigna las direcciones \codigo{\%IW} y \codigo{\%QW}.
+  \item En el programa, declara las variables con el alias como ubicación. Así siguen bien aunque el editor cambie las
+    direcciones:
+\begin{lstlisting}[language=ST]
+VAR
+  rtu_in0 : INT AT rtu_in0;
+  rtu_in1 : INT AT rtu_in1;
+  rtu_out : INT AT rtu_out;
+END_VAR
+
+rtu_out := rtu_in0 + 2;
+\end{lstlisting}
+  \item Compila y sube. Si la consola muestra el error de formato o el aviso de Slave ID, corrígelo.
+\end{enumerate}
+\fi
+
+\ifJWethernet
+\section{Equipo por Ethernet (Modbus TCP)}
+\label{sec:tcp}
+
+Igual que por RS-485, con estos cambios:
+\begin{itemize}
+  \item \ui{Transporte}: Modbus TCP;
+  \item \ui{Dirección IP} y \ui{Puerto} del equipo (502 es el habitual);
+  \item \ui{ID de esclavo}: el Unit ID que pida el equipo (muchos aceptan 1);
+  \item \ui{Tiempo de espera (ms)}: 1000 es un buen comienzo en una red local.
+\end{itemize}
+
+El JWPLC necesita la red activa (capítulo~\ref{cap:configuracion}). Si se corta el cable o el equipo se apaga, el JWPLC
+reconecta solo cuando vuelve. El RS-485 y el programa siguen normales durante el corte.
+
+El JWPLC mantiene hasta \JWconexionesMaestroTCP{} conexiones de maestro a la vez, una por cada IP y puerto distintos.
+Con más, el editor avisa al compilar.
+\fi
+
+\ifJWrsCuatro
+\section{Bloques JW\_MB\_READ y JW\_MB\_WRITE}
+\label{sec:bloques}
+
+Vienen en la librería \codigo{\JWlibModbus}. Instálala como dice el capítulo de instalación; el archivo es
+\codigo{jw-modbus-1.0.0.stlib}. En esta versión los bloques usan el RS-485 (\codigo{Serial2}). Modbus TCP vendrá
+en otra versión.
+
+\subsection{Entradas y salidas}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{0.24\linewidth}X@{}}
+\toprule
+\textbf{Pin} & \textbf{Tipo} & \textbf{Qué es} \\
+\midrule
+\codigo{REQ} & BOOL & Un \textbf{flanco de subida} pide la operación. Dejarlo en TRUE no la repite \\
+\codigo{UNIT} & USINT & Slave ID del equipo (por defecto 1) \\
+\codigo{FC} & USINT & Función. Lectura: 1, 2, 3 o 4 (por defecto 3). Escritura: 5, 6, 15 o 16 (por defecto 16) \\
+\codigo{ADDR} & UINT & Dirección de inicio, desde 0 \\
+\codigo{QTY} & UINT & Cantidad de registros o de bits \\
+\codigo{TIMEOUT\_MS} & UINT & Tiempo de espera de la respuesta (por defecto 250) \\
+\codigo{DATA} & ARRAY[0..124] OF WORD & Lo leído (\codigo{JW\_MB\_READ}) o lo que se escribe (\codigo{JW\_MB\_WRITE}) \\
+\codigo{DONE} & BOOL & TRUE durante \textbf{un ciclo} cuando terminó bien \\
+\codigo{BUSY} & BOOL & TRUE mientras el pedido espera turno o respuesta \\
+\codigo{ERROR} & BOOL & TRUE durante \textbf{un ciclo} cuando terminó mal \\
+\codigo{STATUS} & WORD & Resultado del último pedido (apéndice~\ref{ap:status}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Cantidades máximas: 125 registros en FC3 y FC4, 123 en FC16, 2000 bits en FC1 y FC2, 1968 en FC15. Los registros van
+uno por elemento de \codigo{DATA}. El bit \textit{i} va en \codigo{DATA[i / 16]}, bit \codigo{i MOD 16}.
+
+Los pedidos entran en una cola. Si el bus está ocupado, el bloque espera su turno con \codigo{BUSY} en TRUE.
+
+\subsection{Ejemplo en ST}
+
+Lee sin parar los registros HR0 a HR9 del equipo 3. Con cada pulso de \codigo{escribir}, escribe HR0 + 100 en su
+HR21:
+
+\begin{lstlisting}[language=ST]
+VAR
+  lectura : JW_MB_READ;
+  escritura : JW_MB_WRITE;
+  escribir : BOOL;
+  hr0 : WORD;
+  lecturas_ok : UDINT;
+  lecturas_mal : UDINT;
+END_VAR
+
+lectura(REQ := NOT lectura.BUSY, UNIT := 3, FC := 3, ADDR := 0, QTY := 10);
+IF lectura.DONE THEN
+  hr0 := lectura.DATA[0];
+  lecturas_ok := lecturas_ok + 1;
+END_IF;
+IF lectura.ERROR THEN
+  lecturas_mal := lecturas_mal + 1;
+END_IF;
+
+(* WORD no admite sumas en IEC: se pasa a INT y se vuelve a WORD *)
+escritura.DATA[0] := INT_TO_WORD(WORD_TO_INT(hr0) + 100);
+escritura(REQ := escribir, UNIT := 3, FC := 16, ADDR := 21, QTY := 1);
+\end{lstlisting}
+
+\subsection{En Ladder}
+
+\begin{itemize}
+  \item Pon el bloque en un rung con un contacto en \codigo{REQ}. Para leer sin parar, usa el contacto negado de su
+    propio \codigo{BUSY} (por ejemplo \codigo{ld\_rd.BUSY}).
+  \item Conecta \codigo{DATA} a una variable \codigo{ARRAY[0..124] OF WORD}. Un elemento, como
+    \codigo{ld\_rd\_data[0]}, se usa en la celda de otro bloque, por ejemplo \codigo{MOVE}.
+  \item Para contar lecturas buenas o con error, conecta un \codigo{CTU} a \codigo{DONE} o a \codigo{ERROR}.
+\end{itemize}
+\fi
