@@ -81,12 +81,13 @@ A 500 kbps, JW-Bus gana entre 1,35 y 4 veces. La ganancia sale de una sola trama
    de latencia disparaban la consulta mientras la respuesta ya salía y chocaban en el bus.
 5. Configurables para diagnóstico: `JWB_RX_FIFO` (1), `JWB_TURNAROUND_US` (0), `TEST_DURATION_S` (300).
 
-## Resultados del 2026-12-14 (1 maestro + 1 esclavo, sin GND común)
+## Resultados del 2026-12-14 (1 maestro + 1 esclavo, A/B/GND, 300 s)
 
 | Perfil | RTU | JW-Bus POLL | JW-Bus CHAIN |
 |---|---|---|---|
-| EXPMIX | 5,689 ms | 5,123 ms (×1,11) | 2,671 ms (×2,13) |
-| DIDO | 11,268 ms | 4,661 ms (×2,42) | 2,455 ms (×4,59) |
+| EXPMIX | 5,693 ms | 5,098 ms (×1,12) | 2,675 ms (×2,13) |
+| DIDO | 11,211 ms | 4,640 ms (×2,42) | 2,461 ms (×4,56) |
 
 Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del ESP32 en cada pregunta-respuesta
-(~250 µs), no los bytes. Detalle y juego con GND en `docs/v2.1.0-alpha.21/A21_JW_BUS_BANCO_Y_PLAN_20261214.md` §4.4.
+(~250 µs), no los bytes. Detalle en `docs/v2.1.0-alpha.21/A21_JW_BUS_BANCO_Y_PLAN_20261214.md` §4.4 y reporte en
+`A21_JW_BUS_REPORTE_JEFE_20261214.md`.

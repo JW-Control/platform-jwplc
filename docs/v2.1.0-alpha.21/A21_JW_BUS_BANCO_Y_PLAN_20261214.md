@@ -12,7 +12,7 @@ con JW-Bus v0. Sirve para decidir si conviene reemplazar el Remote I/O v2 (Modbu
 
 ```text
 A21_JWB0_BANCO_COMPILA=PASS            # 6 variantes x 2 cores, sin errores ni avisos [ejecutado]
-A21_JWB1_BANCO_500K_EN_PLACA=IN_PROGRESS # juego A (sin GND) hecho; juego B (con GND) en curso [ejecutado]
+A21_JWB1_BANCO_500K_EN_PLACA=PASS_PHYSICAL # juego B con GND: CHAIN x2,13 / x4,56; EXPMIX limpio, DIDO con eventos sueltos [ejecutado]
 A21_JWB2_ROBUSTEZ=PENDING
 A21_JWB3_DECISION_DEL_JEFE=PENDING
 ```
@@ -150,18 +150,29 @@ El transceptor no necesita pausa de cambio de dirección; lo que fallaba era el 
 | # | Corrida | Promedio | p99 | Máx | Ciclos/s | Errores | vs RTU |
 |---|---|---|---|---|---|---|---|
 | 1 | RTU · EXPMIX | 5,693 ms | 6,67 ms | 10,2 ms | 175,7 | 8 timeouts en 52 235 | — |
-| 2 | POLL · EXPMIX | 5,113 ms (a 160 s) | 6,12 ms | 10,8 ms | 195,6 | 0 en 30 956 | ×1,11 |
-| 3 | CHAIN · EXPMIX | | | | | | |
-| 4 | RTU · DIDO | | | | | | — |
-| 5 | POLL · DIDO | | | | | | |
-| 6 | CHAIN · DIDO | | | | | | |
+| 2 | POLL · EXPMIX | 5,098 ms | 6,08 ms | 10,8 ms | 196,2 | **0** en 58 276 | ×1,12 |
+| 3 | CHAIN · EXPMIX | 2,675 ms | 3,38 ms | 6,9 ms | 373,8 | **0** en 109 910 (0 recov) | ×2,13 |
+| 4 | RTU · DIDO | 11,211 ms | 12,49 ms | 20,1 ms | 89,2 | 10 timeouts, 1 verify en 26 601 | — |
+| 5 | POLL · DIDO | 4,640 ms | 5,49 ms | 10,0 ms | 215,5 | 2 timeouts en 63 439 | ×2,42 |
+| 6 | CHAIN · DIDO | 2,461 ms | 2,97 ms | 24,6 ms | 406,4 | 2 ciclos malos en 119 926 (10 recov, 0 CRC) | ×4,56 |
+
+g3–g6 se repitieron a las 16:00–16:27, porque el primer lote se cortó al cerrar la sesión tras g2. Líneas `FINAL` en
+`OpenPlc/Bus_JW/resultados_20261214/RESUMEN_JUEGO_B_GND.txt`.
+
+EXPMIX sale limpio en POLL y CHAIN. En DIDO quedan eventos sueltos, siempre menos que RTU en el mismo montaje. En
+CHAIN, cada rescate viene de un pico de latencia del ESP32 de más de 3 ms. El rescate cuenta además un `verify`, porque
+el módulo ya había respondido y la segunda respuesta lleva el bit de «OUT recibido» en 0.
 
 Corrida limpia: `ok = cycles`, `timeouts = 0`, `verify = 0`, `seq = 0`, `crc = 0` y, en CHAIN, `recov = 0`.
 
 RTU da 5,689 ms y Alpha14 R3 dio 5,160 ms con el mismo perfil. El mínimo coincide (4,95 ms): lo que cambia son los
 picos de latencia (p99 6,6 ms, máx 13,9 ms). Puede ser el core actual o las placas [inferido]. No afecta la
-comparación, porque RTU y JW-Bus corrieron en el mismo montaje. Para separarlo: correr
-`tools/modbus-tcp-benchmark/firmware/a14_final_rtu_expmix_*` en estas placas.
+comparación, porque RTU y JW-Bus corrieron en el mismo montaje.
+
+Contraprueba (16:30, con GND): `tools/modbus-tcp-benchmark/firmware/a14_final_rtu_expmix_*` en estas placas y con
+el core 2.1.0-alpha.20, patrón `B` (2-2-2-2), 120 s: **5,699 ms/scan**, 21 059 scans y 0 errores (CRC, timeout,
+verify, rejected), transacción máxima de 2624 µs. Log: `Bus_JW/resultados_20261214/a14_check_master.log`. El banco
+coincide con Alpha14; los 5,160 ms de entonces no se repiten hoy. Queda por ver si es el core o las placas.
 
 ### 4.4.1 Lectura de los números
 
