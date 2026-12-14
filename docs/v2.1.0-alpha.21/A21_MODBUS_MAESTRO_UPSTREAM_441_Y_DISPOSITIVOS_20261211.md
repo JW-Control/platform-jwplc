@@ -483,7 +483,9 @@ U3_ENLACE=PASS                # [ejecutado] Test435 + chunks del .stlib llamados
 U3_VPP_FIRMADO=PASS           # [ejecutado] out/jwplc-basic-openplc-a21-u3-bloques.jwcontrol-signed.vpp, 16 archivos, verificación local OK
 U3_PLACA=PASS_PHYSICAL        # [ejecutado por el usuario] B1-B3 en ST, 14/12/2026
 U3_SIMULADOR_130=DEFERRED     # B4: Play en el simulador del editor (cambiar el destino de Test435); cubierto en compilación sin JWPLC_BASIC
-U3_LADDER=PENDING             # B5: los mismos bloques en un POU LD (pines ARRAY y celdas con índice)
+U3_LADDER=PASS_PHYSICAL       # [ejecutado por el usuario] B5: POU LD prueba_mb_ld (pines ARRAY y celdas con índice), 14/12/2026
+U3_LD_ERRORES=PASS_PHYSICAL   # B5c: 0 errores nuevos en régimen (5 min y 5 escrituras); los TMO solo al arrancar (causa por medir)
+U3_LD_PINES_ARRAY=PASS_PHYSICAL  # pines DATA ya no salen en rojo (editor, 14/12/2026)
 ```
 
 Decisiones del usuario (14/12/2026): solo Serial2 por ahora (TCP después), datos del tamaño máximo de Modbus en vez de 32
@@ -544,3 +546,38 @@ en `prueba_s2` (ST), una instancia `mb_rd` (`REQ := NOT mb_rd.BUSY`, ID 3, FC 3,
 
 En B3 la variable del programa `mb_st_rd` quedó en 5 porque el programa la copia solo cuando hay `ERROR`; la salida `STATUS` del
 bloque vuelve a 0 con cada lectura buena.
+
+B5 · los mismos bloques en Ladder (14/12/2026). El POU `prueba_mb_ld` se generó con el código del editor (`buildBlockNode`,
+`relayoutRung`, `serializePouToText`) desde un script de Jest del scratchpad, porque el editor no crea Ladder por CLI. Antes de
+copiarlo a Test435 `[ejecutado]`: el transpilador del editor lo pasa a ST sin errores (`ld_rd_data := ld_rd.DATA`,
+`DATA := ld_wr_data`, `ld_rd_data[0]`), ese ST compila en STruC++ con la librería y en el g++ del ESP32, y el parser del editor
+relee el archivo (7 rungs, 17 variables, sin avisos).
+
+| # | Prueba | Resultado |
+|---|---|---|
+| B5a | Lectura continua en LD (`┤/├ ld_rd.BUSY` → `JW_MB_READ`, `DATA` → `ld_rd_data`) junto a la del ST | PASS: `ld_cnt_ok.CV` sube sin parar, `ld_hr0` = HR0 del ID 3; «Bus» `7/7 OK 90% 210ms` |
+| B5b | Escritura en LD (`TO_INT` → `ADD 100` → `TO_WORD` → `ld_wr_data[0]`, `JW_MB_WRITE` a HR21) | PASS: HR21 = HR0 + 100 con cada pulso de `ld_go_wr` |
+| B5c | Errores de lectura | `ld_cnt_err.CV` = 17 contra 1183 buenas (1,4 %), los 17 TMO (`ld_cnt_tmo`), CRC/EXC/INV/otros en 0; 5 pulsos de `ld_go_wr` no los cambian: el 5 = 5 de antes fue casualidad. JW Modbus Tool: Ignoradas 0, Err CRC 0, Fallas 0, Excepciones 0. Segunda corrida: `ld_cnt_tmo` = `ld_cnt_err` = 12 y `mb_err_rd` (ST) = 12; 5 min sin escribir y luego 5 escrituras buenas: siguen en 12. PASS en régimen: los TMO ocurren al arrancar, no después |
+
+Contadores por tipo (pedido del jefe, 14/12/2026): `prueba_mb_ld` regenerado con 19 rungs y 29 variables `[ejecutado]` (transpila
+sin errores, compila en STruC++ y g++, el parser lo relee): `ld_ult_err_rd` / `ld_ult_err_wr` (último código), `EQ` de `ld_st_rd`
+con 5/6/7/8 y un `CTU` por tipo (`ld_cnt_tmo`, `ld_cnt_crc`, `ld_cnt_exc`, `ld_cnt_inv`, `ld_cnt_otro`) más `ld_cnt_wr_err`.
+
+Depurador del editor (visto en B5): la gráfica de una variable BOOL no mostraba TRUE/FALSE y la línea no caía en las guías.
+`line-chart.tsx` volvió a tener el eje −0.2..1.2 del upstream (marcas en −0.2, 0.5 y 1.2, ninguna con etiqueta); la corrección del
+fork (`db3d05506`, eje 0..1) se perdió en las fusiones. Se repone, y la lista de variables gana un margen derecho (`pr-2`) para que
+el valor no quede pegado a la barra de scroll. Jest `variables-panel` 8/8, ESLint y Prettier OK `[ejecutado]`; falta verlo en el editor.
+
+En el editor (capturas del 14/12/2026): los pines `DATA` (`ld_rd_data`, `ld_wr_data`) se ven en rojo aunque compila y funciona.
+Gráfica BOOL con TRUE/FALSE y valores completos: PASS (confirmado por el usuario).
+
+Causa de los pines rojos `[visto]`: el pin de la librería tiene el tipo `__INLINE_ARRAY_WORD` (nombre que STruC++ da a un array
+inline en el manifiesto del `.stlib`); el LSP describe la variable como `ARRAY [0..124] OF WORD`, y `parseScopedCompletionType`
+se quedaba con `ARRAY`. `validateVariableType` compara con igualdad exacta, así que no casaban y el pin salía en rojo.
+Corrección en el editor (sin commit):
+
+- `completion-type.ts` conserva el array completo (`ARRAY[0..124] OF WORD`).
+- `validate-variable-type.ts` compara dos arrays por tipo de elemento, y también por rangos cuando los dos los tienen. Un
+  `__INLINE_ARRAY_<T>` solo aporta el elemento.
+- Verificación `[ejecutado]`: Jest de 4 suites (61 pruebas, con las nuevas), ESLint, Prettier y `tsc --noEmit`, todo OK.
+- Visto en el editor por el usuario: los pines `DATA` ya no salen en rojo (PASS).
