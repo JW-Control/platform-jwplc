@@ -34,8 +34,8 @@ Tiempo de un ciclo completo de E/S de 8 módulos (escribir salidas y leer entrad
   tiempo de RTU con 8 módulos, JW-Bus atendería ~34 (estimado). Detalle en el plan §6.2f.
 - **Con el maestro haciendo todo** (16/12, JWC12, igual que Alpha14 R4–R6: Modbus TCP + FRAM + SD + pantalla + SPI):
   cada vuelta del programa tarda 1,525 ms sin TCP y ~2,37 ms con 500–1000 pedidos TCP/s, contra 7,5 y ~12,4 ms con
-  RTU (×4,9 a ×5,2); sin errores. El tope de ~350–380 pedidos TCP/s es del servidor TCP del core, igual con los dos
-  protocolos. Detalle en el plan §6.2g.
+  RTU (×4,9 a ×5,2); sin errores. El tope de ~350–380 pedidos TCP/s, igual con los dos protocolos, venía del Wi-Fi
+  de la PC del banco (ping ~2 ms), no de la placa; falta confirmarlo con la PC por cable. Detalle en el plan §6.2g.
 - **El bus en su propia tarea** (16/12, JWC13, con TCP 250 como el contrato de Alpha14): en el núcleo 0 el ciclo es
   1,319 ms y el peor 1,41 ms (×5,7 sobre Alpha14); a ritmo fijo de 10 ms y de 2 ms no saltó ningún periodo, aun con
   1000 pedidos TCP/s. En el mismo núcleo que el programa, con más prioridad, lo deja sin CPU. Al integrar, el motor va

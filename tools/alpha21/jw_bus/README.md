@@ -145,6 +145,10 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    `JWB_PERIODO_MS=N` (con tarea) hace un ciclo cada N ms e imprime `PERIODO |` con los periodos saltados. Script
    `pc/jwb_jwc13.sh <prefijo> a|b`. Resultado con TCP 250: núcleo 0 = 1,319 ms, peor 1,41 ms; ritmo de 10 y 2 ms sin
    saltos; `JWB_TAREA=1` deja sin CPU a `loop()` (descartado).
+16. **Librerías en modo fuente y techo de TCP** (16/12): `pc/jwb_libs_fuente.sh <destino> <librería>...` copia
+   librerías del paquete instalado sin `precompiled=full`, para usarlas con `JWB_LIBRARIES=<destino>` (RTU como Alpha14:
+   `JW_RS485 JWPLC_RS485 JW_ModbusRTU JWPLC_ModbusRTU`). El techo de ~350 req/s de TCP venía del Wi-Fi de la PC (ping
+   ~2 ms), no de la placa: `pc/jwb_jwc14.sh` lo repite con la PC por cable (`ping` a la placa debe dar < 1 ms).
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

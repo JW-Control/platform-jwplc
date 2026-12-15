@@ -550,10 +550,9 @@ que el cliente de Alpha14). Script `pc/jwb_jwc12.sh r` (usa `pc/jwb_full.sh`), l
 - **El ciclo del bus no se entera de TCP con JW-Bus:** promedio 1,351 → 1,364 ms (740 → 733 ciclos/s). Con RTU,
   7,24 → 11,76 ms (138 → 85 ciclos/s).
 - **Techo TCP de ~350–380 req/s en los dos protocolos** (r4 356, r6 351, r3 380, r5 370), con latencia 2,6–2,8 ms por
-  pedido (Alpha14: ~0,95 ms). No lo pone el bus: lo pone el servidor `JWPLC_ModbusTCP` del core alpha.20, que gasta
-  ~1,0 ms de CPU/SPI por FC03/125 [inferido: JW-Bus (2,379 − 1,525) ms por vuelta / 0,85 pedidos por vuelta; RTU
-  4,93 ms / 4,73 ≈ 1,04 ms]. Alpha14 usaba su firmware de benchmark (W5500 en polling a 26 MHz). Investigarlo es una
-  prueba aparte del bus.
+  pedido (Alpha14: ~0,95 ms). No lo pone el bus. **Corrección del 16/12 (t1, §6.2i): lo pone el Wi-Fi de la PC del
+  banco** (ping a la placa ~2 ms); la placa gasta ~1,0 ms por FC03/125 [inferido: JW-Bus (2,379 − 1,525) ms por vuelta
+  / 0,85 pedidos por vuelta; RTU 4,93 ms / 4,73 ≈ 1,04 ms], como en Alpha14. Antes se atribuyó al servidor TCP del core.
 - **Huecos del lazo de 18–31 ms** (`loop_gap_max`) en todas las corridas, con espera SPI de hasta 20 ms en r2
   (pantalla/SD reteniendo el mutex). El bus no pierde nada (solo se retrasa un ciclo), pero confirma lo de JWC10: al
   integrar, el motor del bus va en tarea o núcleo propio (JWB4–JWB7).
@@ -589,8 +588,25 @@ de la UART lo despierta (`jwmisr::waitData`). Script `pc/jwb_jwc13.sh s a|b`, lo
 - **A ritmo fijo es determinista:** 0 periodos saltados y arranques dentro de ±15 µs del tick, a 10 ms (el contrato de
   Alpha14, donde RTU saltaba 0,38 %) y a 2 ms (500 ciclos/s) incluso con TCP 1000.
 - **TCP ya no toca al bus** (1,318 ms con 0, 500 o 1000 pedidos/s). El techo de ~350 pedidos/s y los ~2,9 ms por
-  pedido son iguales con RTU, con JW-Bus en `loop()` y en tarea: los pone el servidor TCP del paquete, no el bus.
+  pedido son iguales con RTU, con JW-Bus en `loop()` y en tarea: no los pone el bus sino el Wi-Fi de la PC (§6.2i).
 - 0 errores de JW-Bus en todas las corridas; runtime sin fallas salvo s3.
+
+### 6.2i t1 · de dónde sale el techo de TCP (16/12) [ejecutado; falta confirmar por cable]
+
+En JWC12 y JWC13 TCP no pasó de ~350 req/s (~2,9 ms por pedido, un pedido en vuelo) con RTU, con JW-Bus en `loop()` y
+en tarea; Alpha14 R6 llegaba a 974 req/s (~1,0 ms) con la **misma** librería `JWPLC_ModbusTCP`, el mismo cliente y los
+mismos ajustes del W5500 (26 MHz, reúso de FIFO, caché DLEN y copia de 64 bytes, todos presentes en el paquete alpha.20).
+
+- **t1, librerías desde fuente** (la configuración de s8 con `JWPLC_Ethernet`, `SPI` y `JWPLC_ModbusTCP` compiladas
+  desde el código, como Alpha14; hoy el paquete las trae `precompiled=full`): 318,9 req/s y 3,13 ms por pedido, sin
+  mejora sobre s8 (346,3 y 2,88). **Las precompiladas no son la causa.**
+- **La red de la PC:** la laptop del banco llega a la placa por **Wi-Fi** (Intel AX211). `ping -n 30` a la placa: media
+  2 ms (1 a 5 ms); el ping lo contesta el W5500 por hardware, así que es solo red. De los ~2,9 ms por pedido, ~2 ms
+  son el Wi-Fi y ~0,9 ms la placa: con un pedido en vuelo, ~345 req/s, lo medido. Alpha14 cuadra con PC por cable.
+- **Conclusión [inferido]:** el techo es del Wi-Fi de la PC, no del bus ni de la placa. Se confirma con JWC14
+  (`pc/jwb_jwc14.sh`) con la PC por cable. Logs en `Bus_JW/resultados_20261216_tcp_fuente/` (`RESUMEN_T1_TECHO_TCP.txt`).
+- Herramienta nueva: `pc/jwb_libs_fuente.sh <destino> <librería>...` arma las copias en modo fuente desde el paquete
+  instalado (antes se armaban a mano en una carpeta temporal).
 
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
@@ -677,6 +693,11 @@ en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 
 ## 8. Bitácora
 
+### 16/12/2026 · t1: el techo de TCP es el Wi-Fi de la PC
+
+- TCP desde fuente no mejora (319 req/s). La PC del banco va por Wi-Fi (ping ~2 ms): explica los ~350 req/s. Se corrige
+  lo dicho en JWC12/JWC13 (no era el servidor TCP del core). Falta JWC14 con la PC por cable (§6.2i).
+
 ### 16/12/2026 · JWC13: TCP 250 y el bus en su propia tarea
 
 - Con TCP 250 (contrato de Alpha14) y el runtime completo, el bus en una tarea propia en el núcleo 0 da 1,319 ms por
@@ -687,7 +708,7 @@ en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 
 - Réplica de Alpha14 R4–R6 con TCP + FRAM + SD + pantalla + SPI: JW-Bus 1,525 / 2,379 / 2,369 ms por vuelta con
   TCP 0 / 500 / 1000 req/s, contra RTU 7,501 / 12,433 / 12,342 (×4,9–×5,2) y Alpha14 6,236 / 8,889 / 11,322. JW-Bus sin
-  errores; el techo TCP (~350–380 req/s) es del servidor TCP del core, igual con los dos protocolos (§6.2g).
+  errores; el techo TCP (~350–380 req/s) es igual con los dos protocolos (§6.2g; causa: Wi-Fi de la PC, §6.2i).
 
 ### 16/12/2026 · comparativo con Alpha14 (JWC11)
 

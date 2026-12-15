@@ -101,8 +101,8 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
 
   JW-Bus no tuvo un solo error (~180 000 ciclos) y los periféricos tampoco. Con JW-Bus, TCP casi no mueve el ciclo del
   bus (1,351 → 1,364 ms); con RTU lo infla de 7,2 a 11,8 ms. Los dos protocolos atienden como máximo ~350–380 pedidos
-  TCP por segundo (Alpha14 llegaba a ~974): el límite es el servidor Modbus TCP del core actual (~1 ms por pedido de
-  125 registros), no el bus. Revisarlo es tarea aparte.
+  TCP por segundo (Alpha14 llegaba a ~974). No es el bus: la laptop del banco iba por **Wi-Fi** (ping a la placa ~2 ms);
+  la placa responde en ~0,9 ms como en Alpha14. Falta repetir con la PC por cable (JWC14) para confirmarlo.
 
 - **El bus en su propia tarea, con TCP 250 como en el contrato de Alpha14 (JWC13, 16/12).** Con el runtime completo:
 
@@ -392,6 +392,7 @@ slots (~3 ms cada uno) y ese ciclo llegaba a 25–38 ms. Ahora es un rescate por
 | q1–q8 | JWC11: comparativo con Alpha14 (1 esclavo, RTU desde fuente) y carga mayor (AI/AO de 8 canales, 16 módulos) | `jwb_alpha14.sh q` | `resultados_20261216_alpha14/` |
 | r1–r6 | JWC12: maestro con el runtime completo (TCP + FRAM + SD + pantalla + SPI), RTU y JW-Bus con TCP 0, 500 y 1000 pedidos/s | `jwb_jwc12.sh r` | `resultados_20261216_jwc12/` |
 | s1–s9 | JWC13: TCP 250 (contrato de Alpha14) con el bus en `loop()`, en tarea en cada núcleo, a ritmo fijo de 10 y 2 ms y con TCP 500/1000 | `jwb_jwc13.sh s a` y `s b` | `resultados_20261216_jwc13/` |
+| t1 | Techo TCP: s8 con Ethernet, SPI y Modbus TCP desde fuente (no mejora: la causa es el Wi-Fi de la PC) | `jwb_full.sh` + `jwb_libs_fuente.sh` | `resultados_20261216_tcp_fuente/` |
 | p1–p2 | JWC5: 1 Mbps (p2 cortada a los 20 s por la decisión de quedarse en 500 kbps) | `jwb_jwc5.sh p` | `resultados_20261215_jwc5/` |
 
 Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común.
@@ -434,7 +435,7 @@ Decisiones del 15/12 (tarde):
    | JWC9 | Maestro por interrupción propia, sin el driver de Arduino | **Hecho:** −0,11 ms; mixtos ×4,30, DI/DO ×9,85 |
    | JWC10 | Medir cuánto le quita al bus la tarea del sistema JWPLC | **Hecho:** explica todos los picos; sin ella, peor ciclo 1,504 ms. Al integrar, el bus va en su propia tarea o núcleo |
    | JWC5 | Velocidad tope del transceptor actual (informativo) | **Hecho a 1 Mbps:** 0,724 ms sin errores. **Decisión: se queda en 500 kbps** (ficha) |
-   | JWC12 | Rendimiento real con el maestro atendiendo TCP, FRAM, SD, pantalla y SPI | **Hecho:** ×4,9 a ×5,2 contra RTU, 0 errores. El techo TCP (~350–380/s) es del servidor TCP del core |
+   | JWC12 | Rendimiento real con el maestro atendiendo TCP, FRAM, SD, pantalla y SPI | **Hecho:** ×4,9 a ×5,2 contra RTU, 0 errores. El techo TCP (~350–380/s) es del Wi-Fi de la PC (falta confirmar por cable, JWC14) |
    | JWC13 | Bus en su propia tarea y TCP 250 (contrato de Alpha14) | **Hecho:** núcleo 0 = 1,319 ms, peor 1,41 ms; ritmo fijo 10 y 2 ms sin saltos. Mismo núcleo con prioridad: descartado |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 

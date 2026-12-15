@@ -125,7 +125,7 @@ Detalle en `A21_PENDIENTES_CARGA_MODBUS_TCP_20261210.md` §5 y en el plan de sen
    - fijar `PLATFORM_DESIGNER_SHA` al commit del Designer de A21;
    - si cambia el VPP, volver a firmar con permiso y mover `PLATFORM_VPP_SHA`.
 4. **Taller:** gates `PENDING` / `IN_PROGRESS` de §3 (B2 de F0, F5, S3 T6/T7, U1 T6). Prueba de la guía con un usuario
-   (U4, diferida). JW-Bus: el jefe revisa `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md` (JB-D6 formato v1, JB-D9 configuración de módulos, JB-D10 selección del protocolo); el motor del bus va en el núcleo 0 al integrar (JWC10, JWC12, JWC13; en el núcleo de loop() lo deja sin CPU); el servidor TCP del core tarda ~1 ms por FC03/125 (techo ~370 req/s, JWC12); JWC6 (desconectar un esclavo); placas COM3, COM7 y COM4.
+   (U4, diferida). JW-Bus: el jefe revisa `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md` (JB-D6 formato v1, JB-D9 configuración de módulos, JB-D10 selección del protocolo); el motor del bus va en el núcleo 0 al integrar (JWC10, JWC12, JWC13; en el núcleo de loop() lo deja sin CPU); techo TCP ~350 req/s = Wi-Fi de la PC del banco (t1; confirmar con PC por cable: `pc/jwb_jwc14.sh`, plan §6.2i); JWC6 (desconectar un esclavo); placas COM3, COM7 y COM4.
 5. **Publicación:** feature de cierre (README de versión, `PRE_RELEASE.md`) → `…/main` → `release/v2.1.x`, con
    autorización. Tag del editor `jwplc-editor-v4.4.1-jwplc.1` y PDF del manual como adjunto de la Release.
 6. **Modelos futuros (ESP32-S3):** separar por modelo lo que hoy es del JWPLC Basic, empezando por lo que ya existe
