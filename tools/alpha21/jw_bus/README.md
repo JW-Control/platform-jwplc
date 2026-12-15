@@ -10,6 +10,7 @@ Estado (2026-12-14): compilan para ESP32 (JWPLC Basic, core 2.1.0-alpha.20 y lib
 Bus_JW/
   JWBusTest_Master/JWBusTest_Master.ino + jwbus_test_common.h
   JWBusTest_Slave/JWBusTest_Slave.ino   + jwbus_test_common.h   (copia idéntica)
+  JWBusTest_TcpSolo/JWBusTest_TcpSolo.ino   maestro con solo el servidor Modbus TCP (JWC14-B)
 ```
 
 Abrir cada `.ino` desde su carpeta. Si se cambia `jwbus_test_common.h`, copiarlo a la otra carpeta.
@@ -151,6 +152,11 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    ~2 ms), no de la placa: `pc/jwb_jwc14.sh` lo repite con la PC por cable (`ping` a la placa debe dar < 1 ms).
    Resultado (15/12, JWC14): por cable 752 req/s (JW-Bus en el núcleo 0), 795 (a ritmo de 2 ms) y 679 (RTU), latencia
    ~1,3 ms; Alpha14 llegaba a 974 (~1,0 ms): quedan ~0,3 ms por pedido que no pone el bus.
+17. **Firmware solo TCP y los ~0,3 ms** (15/12, JWC14-B): `JWBusTest_TcpSolo/` es el maestro con solo el servidor
+   Modbus TCP (mismos 1000 registros, sin bus ni runtime). `pc/jwb_jwc14b.sh <prefijo>` corre u1 de 60 s, u1 con la pila
+   TCP desde fuente (si se da `JWB_LIBRARIES`) y el firmware solo TCP; `pc/jwb_ip_serial.py` lee su IP del monitor.
+   Medir TCP con la PC en «Máximo rendimiento» y el adaptador sin moderación de interrupciones ni EEE. Resultado:
+   PC afinada 852 req/s (1,168 ms), desde fuente 720, solo TCP 627 (1,586 ms).
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

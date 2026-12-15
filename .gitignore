@@ -43,3 +43,6 @@
 
 # Manual LaTeX: salida de latexmk (el PDF se adjunta a la publicación).
 /docs/manual/build/
+
+# caché de Python de los scripts del banco JW-Bus
+tools/alpha21/jw_bus/pc/__pycache__/
