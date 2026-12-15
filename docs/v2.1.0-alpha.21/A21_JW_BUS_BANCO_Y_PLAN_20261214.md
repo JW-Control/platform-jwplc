@@ -20,8 +20,9 @@ A21_JWC1_DESGLOSE=PASS_PHYSICAL       # 15/12: reaccion al OUT ~260 us, salto en
 A21_JWC2_PICOS=PASS_PHYSICAL          # 15/12: no son las lineas PARCIAL; los maximos de 25-38 ms eran rescates en cascada
 A21_JWC6_RESCATE_SIN_CASCADA=PASS_PHYSICAL # 15/12: 1 rescate por falla (antes ~4); max 8,3 ms sin fallas (antes 37,9)
 A21_JWC3_TRAMA_IN_CORTA=PENDING
-A21_JWC4_ISR_PROPIA=IN_PROGRESS       # 15/12: esclavo por interrupcion propia compilado (JWB_ISR=1); falta medir en placa (pc/jwb_jwc4.sh)
+A21_JWC4_ISR_PROPIA=PASS_PHYSICAL     # 15/12: esclavo por interrupcion propia: CHAIN EXPMIX 2,186 ms (x2,67), DIDO 1,977 ms (x5,56)
 A21_JWC5_BAUD_TOPE=PENDING
+A21_JWC8_COEXISTENCIA_MODBUS=PENDING  # version ESP32-S3: sensores Modbus y expansiones JW-Bus en el mismo par (§6.4)
 ```
 
 En alpha.13 regía `DO_NOT_IMPLEMENT_JW_BUSIO_YET`. Este banco es el paso previo para levantarla o no.
@@ -349,7 +350,7 @@ Sin fallas, con el arreglo:
 El arreglo no frena el caso normal y quita los máximos de 25–38 ms. Una trama perdida cuesta ahora ~3–4 ms (la
 espera de 3 ms más el rescate). Bajar esa espera requiere primero bajar la variación de los huecos (JWC4).
 
-### 6.2 JWC4 · esclavo por interrupción propia (15/12) [compilado; sin corrida en placa]
+### 6.2 JWC4 · esclavo por interrupción propia (15/12) [ejecutado]
 
 `JWBusTest_Slave/jwbus_slave_isr.h`, activado con `-DJWB_ISR=1` (solo el esclavo). Configura la UART2 (pines 16/17
 del RS-485) con `uart_param_config` y `uart_set_pin` sin instalar el driver, y registra una interrupción de nivel 3
@@ -359,9 +360,24 @@ quedan en IRAM y los datos en DRAM [visto con `nm`]. `loop()` solo imprime conta
 interrupción. Misma lógica que el esclavo normal: CHAIN, POLL, rescate con `seq`, estado por ciclo y fallas
 simuladas.
 
-Esperado [inferido]: la reacción al OUT y los huecos entre placas pasan de ~260 y ~165 µs a decenas de µs. El maestro
-sigue con el driver, así que su propio costo (envío del OUT ~115 µs y recepción) no cambia. Medición propuesta:
-`pc/jwb_jwc4.sh` (5 corridas, ~15 min) contra h3, h4, e2 y h1.
+Resultados (`pc/jwb_jwc4.sh`, 2 esclavos, logs en `Bus_JW/resultados_20261215_jwc4/`):
+
+| Corrida | Esclavo con `loop()` | Esclavo por interrupción | Mejora | vs RTU (2 placas) |
+|---|---|---|---|---|
+| CHAIN EXPMIX, 120 s | h3: 3,240 ms | **i1: 2,186 ms** (p99 2,75; máx 7,2; 52 783/52 783 buenos) | −1,05 ms | **×2,67** |
+| CHAIN DIDO, 120 s | h4: 2,967 ms | **i2: 1,977 ms** (p99 2,48; máx 7,2; 59 899/59 900) | −0,99 ms | **×5,56** |
+| POLL EXPMIX, 60 s | e2: 4,965 ms | i3: 4,061 ms | −0,90 ms | ×1,44 |
+| CHAIN EXPMIX, falla sin OUT cada 500 | h1: 3,249 ms | i4: 2,193 ms (53 rescates, ~1 por falla) | −1,06 ms | — |
+
+- La interrupción del esclavo dura 1,9 µs en promedio y 10–11 µs como máximo; ~5 % de la CPU del esclavo a 500 kbps.
+  Sin desbordes del FIFO, sin falta de lugar en TX y sin errores de CRC en las 4 corridas.
+- Con 2 placas, CHAIN ya es más rápido que el CHAIN de 1 placa con el esclavo anterior (2,675 ms).
+- Desglose (i5, con `JWB_DESGLOSE`, 2,259 ms): los huecos entre placas bajan de ~165 µs a **0–20 µs** (p50 10–40 µs).
+  La reacción al OUT medida en el maestro baja de ~260 a ~123 µs y es casi toda del maestro (su driver tarda en
+  entregar la primera IN). El envío del OUT sigue con ~123 µs de extra, también del maestro.
+- **El ciclo ya es casi todo cable:** EXPMIX tiene 1,98 ms de bytes y ~0,2–0,25 ms de costo del maestro. Lo que queda
+  por ganar: menos bytes (JWC3, −0,64 ms), maestro por interrupción (~−0,2 ms) y más velocidad (JWC5).
+- Los pocos máximos de 7–11 ms son un solo rescate (3 ms de silencio + consulta) o el ciclo de arranque.
 
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
@@ -382,14 +398,39 @@ El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU 
   silencio + POLL + 3 ms): hay que sacarla del ciclo y consultarla cada tanto (JWC6, con JB-D3).
 - **Multidrop real pendiente** también aquí: terminación de 120 Ω, polarización y largo del cable a 500 kbps.
 
-### 6.4 Nueva indicación del jefe (15/12, por confirmar)
+### 6.4 Indicación del jefe: sensores y expansiones en el mismo conector (15/12)
 
-Para una versión futura con **ESP32-S3** («para mucho más después»), el jefe plantea tener Modbus RTU y JW-Bus en la
-misma placa, con JW-Bus especializado en los módulos de expansión. Falta confirmar si es **un solo par A/B
-compartido** o **dos puertos RS-485** (uno por protocolo). Si es el mismo cable, choca con JB-D1: los sensores
-Modbus suelen ir a 9600–115200 (todo el bus tendría que bajar a esa velocidad), necesitan 3,5 caracteres de silencio
-entre tramas (CHAIN no los deja) y verían `A5` como la dirección Modbus 165. Por ahora el banco sigue validando el
-concepto en el RS-485 actual (§5).
+Aclarado por el jefe (vía el usuario):
+
+- **Versión con ESP32-S3:** un solo conector RS-485 (el mismo par A/B) para **sensores Modbus RTU y módulos de
+  expansión JW-Bus a la vez**.
+- **Versión posterior:** un puerto solo Modbus RTU y otro solo JW-Bus (lo que hoy dice JB-D1).
+
+Para la versión S3, JB-D1 («segmento propio») deja de valer. Lo que hace falta para que convivan en un mismo par
+[inferido; a medir]:
+
+1. **Que los sensores ignoren las tramas JW-Bus.** Hoy una trama JW-Bus empieza con `A5 10 …`: un equipo Modbus la lee
+   como dirección 165 y función 16 (escribir registros). La descarta por CRC, pero si hubiera un equipo con ID 165 la
+   miraría. Propuesta para JWC3: que cada trama JW-Bus sea una trama Modbus RTU válida dirigida a una **dirección
+   reservada** (248–255, que ningún equipo Modbus atiende), con una función de usuario (65–72 o 100–110) y el CRC
+   Modbus sobre toda la trama. Los sensores la ignoran limpio y un analizador Modbus la ve bien formada.
+2. **Silencio antes de cada consulta Modbus.** Un sensor necesita 3,5 caracteres de silencio para reconocer el inicio
+   de una trama (por encima de 19200 baudios, 1,75 ms fijos). En CHAIN las respuestas van pegadas: para el sensor son
+   una sola trama larga con CRC malo y la descarta. El maestro debe intercalar: ciclo JW-Bus → silencio → consultas
+   Modbus → silencio → ciclo JW-Bus. Los sensores suelen consultarse cada 50–500 ms; las expansiones, cada ciclo.
+3. **Velocidad.** Los sensores suelen ir a 9600–115200 baudios y las expansiones a 500 kbps. Dos caminos:
+   - **una sola velocidad** para todo el bus (la del sensor más lento que la soporte): simple, pero JW-Bus pierde casi
+     toda su ventaja a 115200 (bytes 4,3 veces más lentos);
+   - **cambiar la velocidad en cada turno**: el ciclo JW-Bus a 500 kbps y cada consulta Modbus a la velocidad de su
+     sensor. Los sensores oirían los 500 kbps como ruido (errores de trama) y las expansiones oirían el tráfico lento
+     como ruido. Es viable en teoría, pero hay que probarlo con sensores reales: algún firmware de sensor podría
+     trabarse con ruido continuo.
+4. **Eléctrico:** un solo par con más nodos: terminación de 120 Ω en los extremos, polarización y carga por nodo.
+
+Propuesta de prueba (JWC8, coexistencia): en este banco, una placa hace de sensor Modbus RTU (o un sensor real si hay
+uno a mano) en el mismo par que el maestro y un esclavo JW-Bus. Medir los errores del sensor y de JW-Bus con una
+sola velocidad y con cambio de velocidad por turno. Decisión del jefe pendiente: JB-D6 (formato con dirección
+reservada) y JB-D7 (una velocidad o cambio por turno).
 
 ## 7. Plan de integración (aprobado; va después de §6)
 
@@ -408,8 +449,9 @@ El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrad
 ### 15/12/2026 · JWC4 en código, reporte de Alpha14 y ESP32-S3
 
 - JWC4: esclavo por interrupción propia compilado en todas sus variantes; falta la corrida en placa (§6.2).
-- Revisado el reporte de Alpha14 que envió el jefe (§6.3) y anotada su indicación sobre la versión con ESP32-S3,
-  pendiente de aclarar (§6.4).
+- Revisado el reporte de Alpha14 que envió el jefe (§6.3).
+- El jefe aclara que la versión con ESP32-S3 lleva sensores Modbus y expansiones JW-Bus en el mismo conector; la
+  posterior, puertos separados. Requisitos y propuesta de prueba de coexistencia (JWC8) en §6.4.
 
 ### 15/12/2026 · JWC1, JWC2 y rescate sin cascada
 

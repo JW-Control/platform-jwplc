@@ -37,6 +37,17 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   ESP32: eran un defecto del rescate (una trama perdida obligaba a rescatar varios módulos seguidos). Corregido: ahora
   una trama perdida cuesta un solo rescate (~3–4 ms) y el peor ciclo en 2 minutos bajó de 37,9 a 8,3 ms.
 
+- **Esclavo por interrupción propia (JWC4, 15/12): la mejora más grande.** El módulo responde desde la interrupción
+  de la UART, sin el driver de Arduino. Con 2 placas:
+
+  | Perfil | Modbus RTU | JW-Bus CHAIN antes | JW-Bus CHAIN con JWC4 | Ganancia |
+  |---|---|---|---|---|
+  | Módulos mixtos | 5,838 ms | 3,240 ms | **2,186 ms** | **×2,67** |
+  | 8 módulos DI/DO | 10,994 ms | 2,967 ms | **1,977 ms** | **×5,56** |
+
+  El hueco entre respuestas de placas distintas bajó de ~165 µs a 0–20 µs y todos los ciclos salieron buenos. El
+  ciclo ya es casi todo tiempo de bytes en el cable.
+
 - **Hallazgo aparte:** Modbus RTU es hoy ~9 % más lento que en Alpha14. La causa son las librerías RS-485 y
   Modbus RTU precompiladas desde el 27/11: desde fuente vuelve a 5,22 ms (§7).
 - **El banco original no daba corridas limpias en este hardware.** Se corrigieron dos valores de tiempo, sin tocar el
@@ -288,12 +299,16 @@ Aclaraciones del 15/12:
    | JWC1 | Desglose del ciclo: tiempo de cada trama, cada salto y la cola entre ciclos | **Hecho (15/12):** reacción al OUT ~260 µs, salto entre placas ~165 µs, misma placa ~65 µs |
    | JWC2 | Picos: correr sin los mensajes por USB y ver si bajan el máximo y los rescates | **Hecho:** los mensajes no influyen; los picos eran rescates en cascada |
    | JWC3 | Trama de respuesta corta (4 bytes de sobrecarga en vez de 8). Cambia el formato: se trae al jefe | Pendiente. −0,64 ms: mixtos ×2,3, DI/DO ×4,7 |
-   | JWC4 | Reacción por interrupción propia en el esclavo, sin el driver de Arduino | Pendiente. −0,8 a −1,2 ms (revisado con JWC1) |
+   | JWC4 | Reacción por interrupción propia en el esclavo, sin el driver de Arduino | **Hecho:** −1,0 ms; mixtos ×2,67, DI/DO ×5,56 |
    | JWC5 | Velocidad tope del transceptor actual (1–2 Mbps, informativo) | Pendiente |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 
-   Con JWC3 y JWC4, CHAIN con módulos mixtos podría bajar de ~3,2 ms a ~1,6–2,0 ms (×3 a ×3,6 sobre RTU)
-   [estimado]. Detalle de JWC1, JWC2 y el rescate en el plan §6.1.
+   Con JWC3 sobre JWC4, CHAIN con módulos mixtos bajaría de 2,19 ms a ~1,55 ms (×3,8 sobre RTU) [estimado].
+   Detalle de JWC1, JWC2 y el rescate en el plan §6.1; JWC4 en §6.2.
+
+   **Sensores y expansiones en el mismo conector (versión ESP32-S3):** requisitos y propuesta en el plan §6.4. Hay que
+   decidir el formato (JB-D6: tramas JW-Bus como tramas Modbus a una dirección reservada, para que los sensores las
+   ignoren) y la velocidad (JB-D7: una sola para todo el bus o cambio por turno), y probarlo con un sensor (JWC8).
 
 2. **Precompiladas más lentas (§7):** probar las funciones críticas en IRAM y medir RTU y JW-Bus otra vez; si no
    alcanza, volver esas cuatro librerías a fuente.
