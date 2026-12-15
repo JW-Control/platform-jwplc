@@ -568,15 +568,21 @@ El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrad
 (`channelsByFormat`, bytes de configuración por slot).
 
 **Selección del protocolo del puerto (JB-D8, 15/12).** Un puerto es Modbus RTU o JW-Bus, elegido en un solo lugar.
-Antes de JWB4–JWB6 se define y se lleva al jefe [propuesta, a revisar con él]:
+Propuesta completa para el jefe (JB-D10), con lo revisado en el código y la pregunta de cómo se configuran los módulos
+en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`. En resumen:
 
-- **Arduino:** qué librería u objeto abre el puerto en cada modo (hoy `JWPLC_ModbusRTU` y `JWPLC_RS485` sobre Serial2)
-  y que abrir uno impida abrir el otro (error claro en lugar de dos dueños de la UART).
+- **Arduino:** cada modo con su librería (`JWPLC_ModbusRTU` / futura `JWPLC_JWBus`); si un sketch incluye las dos, no
+  compila y el error sale en la consola al verificar o subir (`#error` en los headers y símbolo repetido al enlazar).
 - **OpenPLC:** una opción del Backplane (protocolo del bus) que el HAL lee al arrancar; con JW-Bus se ocultan o
   bloquean los sensores Modbus, Remote Devices y `JW_MB_*` de ese puerto (JWB6).
 - **Velocidad:** 500 kbps fijos para JW-Bus (JWC5).
 
 ## 8. Bitácora
+
+### 15/12/2026 · estado para el jefe y propuesta de selección de protocolo
+
+- `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`: qué se logró, qué falta, decisiones tomadas y pendientes (JB-D6, JB-D9, JB-D10) y la propuesta
+  Arduino (error al compilar si se mezclan librerías) + OpenPLC (campo «Protocolo del bus» en el Backplane).
 
 ### 15/12/2026 · JWC5 y decisiones del jefe (500 kbps, un protocolo por puerto)
 

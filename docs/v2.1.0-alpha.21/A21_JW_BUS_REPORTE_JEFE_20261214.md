@@ -397,7 +397,8 @@ Decisiones del 15/12 (tarde):
 
    **Un protocolo por puerto (JB-D8):** Modbus RTU y JW-Bus no conviven en el mismo par; la coexistencia (JWC8) queda
    descartada. Siguiente paso: definir cómo se elige el protocolo del puerto en la librería (Arduino) y en la
-   configuración (Backplane de OpenPLC), con una propuesta en el plan §7. Sigue pendiente aprobar el formato v1 (JB-D6).
+   configuración (Backplane de OpenPLC). La propuesta, el resumen de lo logrado y las decisiones pendientes (JB-D6,
+   JB-D9 y JB-D10) están en `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 
 2. **Precompiladas más lentas (§7):** probar las funciones críticas en IRAM y medir RTU y JW-Bus otra vez; si no
    alcanza, volver esas cuatro librerías a fuente.
