@@ -95,6 +95,55 @@ static void printStats(const char *tag, uint32_t elapsedMs)
 static uint32_t seq = 0;
 static uint8_t outBuf[NUM_SLOTS][SLOT_MEM];
 
+#if JWB_DESGLOSE && TEST_PROTOCOL == PROTO_JWBUS
+// JWC1. "extra" = tiempo medido menos el tiempo de los bytes en el cable.
+//  OUT: write()+flush() del broadcast menos su cable (costo de transmitir).
+//  slot k: desde el evento anterior (fin del OUT o IN anterior recibida) hasta
+//  tener la IN del slot k, menos el cable de esa IN (y del POLL si lo hubo).
+//  En CHAIN es la reaccion del equipo (slot 1) o el salto entre tramas.
+static JwbAcc accOut, accSlot[NUM_SLOTS];
+static int32_t curOut, curSlot[NUM_SLOTS];
+static uint32_t worstDt = 0;
+static int32_t worstOut, worstSlot[NUM_SLOTS];
+static constexpr uint32_t SPIKE_US = 8000;
+static constexpr uint8_t MAX_SPIKES = 24;
+struct Spike
+{
+    uint32_t tMs, dt, sincePrintMs;
+    uint8_t slot; // slot con el mayor extra
+    int32_t extra;
+    bool recov;
+};
+static Spike spikes[MAX_SPIKES];
+static uint32_t nSpikes = 0;
+
+static void printDesglose()
+{
+    Serial.printf("DESGLOSE | OUT | extra prom=%.0fus p50=%ldus p99=%ldus max=%ldus\n",
+                  accOut.avg(), (long)accOut.pct(0.5f), (long)accOut.pct(0.99f), (long)accOut.max);
+    for (uint8_t s = 0; s < NUM_SLOTS; s++)
+    {
+        const bool hop = s > 0 && slotDef(s).device != slotDef(s - 1).device;
+#if JWBUS_MODE == JWBUS_MODE_CHAIN
+        const char *kind = s == 0 ? "reaccion-OUT" : (hop ? "salto-equipo" : "mismo-equipo");
+#else
+        const char *kind = "consulta"; // POLL: POLL del maestro + reaccion del esclavo
+#endif
+        Serial.printf("DESGLOSE | slot %u dev%u %s | extra prom=%.0fus p50=%ldus p99=%ldus max=%ldus\n",
+                      s + 1, slotDef(s).device, kind,
+                      accSlot[s].avg(), (long)accSlot[s].pct(0.5f), (long)accSlot[s].pct(0.99f), (long)accSlot[s].max);
+    }
+    Serial.printf("DESGLOSE | peor ciclo %luus | OUT %ld", (unsigned long)worstDt, (long)worstOut);
+    for (uint8_t s = 0; s < NUM_SLOTS; s++) Serial.printf(" s%u %ld", s + 1, (long)worstSlot[s]);
+    Serial.println();
+    Serial.printf("PICOS | >%lums: %lu\n", (unsigned long)(SPIKE_US / 1000), (unsigned long)nSpikes);
+    for (uint32_t i = 0; i < nSpikes && i < MAX_SPIKES; i++)
+        Serial.printf("PICO | t=%lums dt=%luus desde_print=%lums slot=%u extra=%ldus recov=%d\n",
+                      (unsigned long)spikes[i].tMs, (unsigned long)spikes[i].dt, (unsigned long)spikes[i].sincePrintMs,
+                      spikes[i].slot + 1, (long)spikes[i].extra, spikes[i].recov ? 1 : 0);
+}
+#endif
+
 static void prepareOutputs()
 {
     for (uint8_t s = 0; s < NUM_SLOTS; s++)
@@ -202,12 +251,21 @@ static void dropRx()
     parser.reset();
 }
 
-// Espera una trama IN del slot 'want' (o cualquiera si want = 0xFF).
-// Devuelve el addr recibido o 0 si vence el tiempo.
-static uint8_t waitIn(uint8_t want, uint32_t timeoutUs, bool &ok)
+// Respuestas IN del ciclo en curso. Se guarda toda IN que llega, aunque sea de
+// un slot posterior al que se espera: en CHAIN, si se pierde la IN del slot k,
+// las de k+1.. siguen llegando y no hay que volver a pedirlas (antes del 15/12
+// se descartaban y una trama perdida obligaba a rescatar todos los slots
+// siguientes, ~3 ms cada uno).
+static bool gotIn[NUM_SLOTS], okIn[NUM_SLOTS];
+static uint32_t arriveUs[NUM_SLOTS];
+
+// Espera la IN del slot 'want' (0..7) guardando las demas que lleguen.
+// En CHAIN (quietRestart = true) el plazo se reinicia con cada IN de otro slot:
+// solo vence con el bus en silencio, para no consultar a mano encima de la cadena.
+static bool waitSlot(uint8_t want, uint32_t timeoutUs, bool quietRestart)
 {
-    const uint32_t t0 = micros();
-    while (rxPos < rxLen || (uint32_t)(micros() - t0) < timeoutUs)
+    uint32_t t0 = micros();
+    while (!gotIn[want] && (rxPos < rxLen || (uint32_t)(micros() - t0) < timeoutUs))
     {
         if (rxPos >= rxLen)
         {
@@ -215,24 +273,27 @@ static uint8_t waitIn(uint8_t want, uint32_t timeoutUs, bool &ok)
             rxPos = 0;
             rxBatchUs = micros();
         }
-        while (rxPos < rxLen)
+        while (rxPos < rxLen && !gotIn[want])
         {
             if (!parser.feed(rxBuf[rxPos++], rxBatchUs)) continue;
             if (parser.type != JWB_IN) continue; // eco propio de OUT/POLL
-            if (want != 0xFF && parser.addr != want) continue;
+            if (parser.addr < 1 || parser.addr > NUM_SLOTS) continue;
             const uint8_t s = parser.addr - 1;
+            if (gotIn[s]) continue; // repetida
             const SlotDef d = slotDef(s);
-            ok = true;
+            bool ok = true;
             if (parser.len != 2 + d.inLen) ok = false;
             else if (parser.payload[0] != (uint8_t)seq) { st.seqFails++; ok = false; }
             else if (d.outLen && !(parser.payload[1] & 0x01)) { st.verifyFails++; ok = false; }
             else if (!verifyInputs(s, &parser.payload[2], d.inLen)) { st.verifyFails++; ok = false; }
-            return parser.addr;
+            gotIn[s] = true;
+            okIn[s] = ok;
+            arriveUs[s] = micros();
+            if (quietRestart && s != want) t0 = micros();
         }
     }
-    st.timeouts++;
-    ok = false;
-    return 0;
+    if (!gotIn[want]) arriveUs[want] = micros();
+    return gotIn[want];
 }
 
 static bool runCycle()
@@ -248,27 +309,48 @@ static bool runCycle()
         len += d.outLen;
     }
     dropRx(); // lo que quede del ciclo anterior ya no sirve
+#if JWB_DESGLOSE
+    uint32_t tMark = micros();
+#endif
     sendFrame(JWB_OUT, 0, p, len);
+#if JWB_DESGLOSE
+    const uint32_t tNow = micros();
+    curOut = (int32_t)(tNow - tMark) - (int32_t)((6 + len) * BYTE_US);
+    tMark = tNow;
+#endif
 
+    memset(gotIn, 0, sizeof(gotIn));
+    memset(okIn, 0, sizeof(okIn));
     bool allOk = true;
     for (uint8_t s = 0; s < NUM_SLOTS; s++)
     {
-        bool ok = false;
+        uint32_t wireUs = (8 + slotDef(s).inLen) * BYTE_US;
 #if JWBUS_MODE == JWBUS_MODE_CHAIN
-        // 2b) Respuestas encadenadas; si un slot no llega, se consulta a mano.
-        if (waitIn(s + 1, CHAIN_SLOT_TIMEOUT_US, ok) == 0)
+        // 2b) Respuestas encadenadas; si un slot falta con el bus en silencio, se
+        // consulta a mano. El POLL de rescate lleva seq: el esclavo que perdio el
+        // OUT lo detecta y vuelve a la cadena con sus slots siguientes.
+        if (!waitSlot(s, CHAIN_SLOT_TIMEOUT_US, true))
         {
-            st.timeouts--; // no es timeout todavia: se intenta recuperar
             st.recoveries++;
-            sendFrame(JWB_POLL, s + 1, nullptr, 0);
-            waitIn(s + 1, REPLY_TIMEOUT_US, ok);
+            const uint8_t seq8 = (uint8_t)seq;
+            sendFrame(JWB_POLL, s + 1, &seq8, 1);
+            if (!waitSlot(s, REPLY_TIMEOUT_US, false)) st.timeouts++;
+            wireUs += 7 * BYTE_US;
         }
 #else
         // 2a) Consulta slot por slot.
         sendFrame(JWB_POLL, s + 1, nullptr, 0);
-        waitIn(s + 1, REPLY_TIMEOUT_US, ok);
+        if (!waitSlot(s, REPLY_TIMEOUT_US, false)) st.timeouts++;
+        wireUs += 6 * BYTE_US;
 #endif
-        allOk &= ok;
+#if JWB_DESGLOSE
+        // Desde el evento anterior (fin del OUT o llegada de la IN anterior).
+        curSlot[s] = (int32_t)(arriveUs[s] - tMark) - (int32_t)wireUs;
+        tMark = arriveUs[s];
+#else
+        (void)wireUs;
+#endif
+        allOk &= gotIn[s] && okIn[s];
     }
     return allOk;
 }
@@ -317,6 +399,9 @@ void loop()
 
     seq++;
     prepareOutputs();
+#if JWB_DESGLOSE && TEST_PROTOCOL == PROTO_JWBUS
+    const uint32_t recovBefore = st.recoveries;
+#endif
     const uint32_t t0 = micros();
     const bool ok = runCycle();
     const uint32_t dt = micros() - t0;
@@ -324,13 +409,37 @@ void loop()
     if (ok) st.cyclesOk++;
 
     const uint32_t now = millis();
-    if (now - lastPrintMs >= 10000)
+#if JWB_DESGLOSE && TEST_PROTOCOL == PROTO_JWBUS
+    accOut.add(curOut);
+    uint8_t wSlot = 0;
+    for (uint8_t s = 0; s < NUM_SLOTS; s++)
+    {
+        accSlot[s].add(curSlot[s]);
+        if (curSlot[s] > curSlot[wSlot]) wSlot = s;
+    }
+    if (dt > worstDt)
+    {
+        worstDt = dt;
+        worstOut = curOut;
+        memcpy(worstSlot, curSlot, sizeof(worstSlot));
+    }
+    if (dt > SPIKE_US)
+    {
+        if (nSpikes < MAX_SPIKES)
+            spikes[nSpikes] = {now - startMs, dt, now - lastPrintMs, wSlot, curSlot[wSlot], st.recoveries != recovBefore};
+        nSpikes++;
+    }
+#endif
+    if (!JWB_QUIET && now - lastPrintMs >= 10000)
     {
         lastPrintMs = now;
         printStats("PARCIAL", now - startMs);
     }
     if (now - startMs >= (uint32_t)TEST_DURATION_S * 1000UL)
     {
+#if JWB_DESGLOSE && TEST_PROTOCOL == PROTO_JWBUS
+        printDesglose(); // antes de FINAL: la captura de PC corta en FINAL
+#endif
         printStats("FINAL", now - startMs);
         finished = true;
     }

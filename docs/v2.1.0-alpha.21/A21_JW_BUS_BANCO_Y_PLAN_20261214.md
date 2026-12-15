@@ -15,7 +15,13 @@ A21_JWB0_BANCO_COMPILA=PASS            # 6 variantes x 2 cores, sin errores ni a
 A21_JWB1_BANCO_500K_EN_PLACA=PASS_PHYSICAL # juego B con GND: CHAIN x2,13 / x4,56; EXPMIX limpio, DIDO con eventos sueltos [ejecutado]
 A21_JWB2_ROBUSTEZ=IN_PROGRESS         # 15/12: 2 esclavos PASS_PHYSICAL (CHAIN x1,82 / x3,68); falta desconectar uno en marcha
 A21_JWB3_DECISION_DEL_JEFE=PASS       # 15/12: JB-D1..D5 aprobadas; JB-D4 (CHAIN) confirmada por JWB2
-A21_JWC_CARACTERIZACION=PENDING       # 15/12: el jefe pide caracterizar y mejorar JW-Bus antes de integrar (§6)
+A21_JWC_CARACTERIZACION=IN_PROGRESS   # el jefe pide caracterizar y mejorar JW-Bus antes de integrar (§6)
+A21_JWC1_DESGLOSE=PASS_PHYSICAL       # 15/12: reaccion al OUT ~260 us, salto entre placas ~165 us, misma placa ~65 us (§6.1)
+A21_JWC2_PICOS=PASS_PHYSICAL          # 15/12: no son las lineas PARCIAL; los maximos de 25-38 ms eran rescates en cascada
+A21_JWC6_RESCATE_SIN_CASCADA=PASS_PHYSICAL # 15/12: 1 rescate por falla (antes ~4); max 8,3 ms sin fallas (antes 37,9)
+A21_JWC3_TRAMA_IN_CORTA=PENDING
+A21_JWC4_ISR_PROPIA=PENDING
+A21_JWC5_BAUD_TOPE=PENDING
 ```
 
 En alpha.13 regía `DO_NOT_IMPLEMENT_JW_BUSIO_YET`. Este banco es el paso previo para levantarla o no.
@@ -27,7 +33,7 @@ Trama: `A5 | tipo | addr | len | payload | CRC16` (CRC Modbus, byte bajo primero
 | Tipo | addr | Payload | Uso |
 |---|---|---|---|
 | `0x10` OUT | 0 (broadcast) | `seq` + salidas de todos los slots en orden | Instante común: los módulos aplican salidas y congelan entradas |
-| `0x20` POLL | slot | — | El maestro pide la respuesta de un slot |
+| `0x20` POLL | slot | — (rescate de CHAIN: `seq`, desde el 15/12) | El maestro pide la respuesta de un slot |
 | `0x21` IN | slot | `seq`, estado (bit0 = recibió OUT de este ciclo), entradas | Respuesta del módulo |
 
 Modos:
@@ -254,7 +260,7 @@ Consecuencias:
 - Bajar la reacción del ESP32 por trama pasa a ser trabajo propio: mejora CHAIN con varios módulos y es requisito de
   JB-D5.
 
-## 6. Caracterización y mejoras de JW-Bus (propuesta, antes de integrar)
+## 6. Caracterización y mejoras de JW-Bus (antes de integrar)
 
 Dónde se va el tiempo de un ciclo CHAIN con 2 placas [cálculo, 20 µs por byte]:
 
@@ -274,13 +280,74 @@ más barata a la más cara:
 | JWC1 | Desglose del ciclo: el maestro marca el tiempo de cada trama (reacción al OUT, cada salto, cola entre ciclos) e histograma de saltos | Saber dónde está cada µs antes de cambiar nada | — (información) |
 | JWC2 | Picos: correr sin las líneas `PARCIAL` (Serial a 115200 bloquea ~10–20 ms) y ver si bajan el máximo y los rescates | Separar picos del banco de picos del ESP32 | Máx. y rescates |
 | JWC3 | Trama IN corta: `A5 \| addr+estado \| datos \| CRC` (4 B de sobrecarga en vez de 8; largo implícito por slot; `seq` solo en el OUT) | Quitar bytes que no aportan | −0,64 ms (EXPMIX ~2,6 ms, ×2,3; DIDO ~2,3 ms, ×4,7) |
-| JWC4 | Reacción por interrupción propia en el esclavo (UART en IRAM, sin el driver de Arduino/IDF) | Bajar la reacción de ~250 µs y los saltos de ~75 µs | −0,4 a −0,8 ms |
+| JWC4 | Reacción por interrupción propia en el esclavo (UART en IRAM, sin el driver de Arduino/IDF) | Bajar la reacción (~260 µs) y los huecos entre tramas (~165 µs) | −0,8 a −1,2 ms (revisado con JWC1) |
 | JWC5 | Velocidad tope con el transceptor actual (1 y 2 Mbps en banco, informativo) | Ver cuánto margen hay antes de la v3 (JB-D5) | Según resultado |
 | JWC6 | Robustez (§4.6): desconectar un esclavo en marcha, ruido, cable largo | Tiempo de recuperación y conteo de fallas | — |
 
 JWC3 cambia el formato de trama: se prueba en el banco como v1 y se lleva al jefe antes de adoptarlo. El MAX13487E
 de la placa es un transceptor de 500 kbps según su ficha [no verificado contra el esquemático]: por eso JWC5 es
 informativo.
+
+### 6.1 JWC1, JWC2 y rescate sin cascada (15/12) [ejecutado]
+
+Logs en `Bus_JW/resultados_20261215_jwc12/` (`c1..c5`, `e1..e2`) y `Bus_JW/resultados_20261215_cascada/` (`g1..g2`,
+`h1..h4`). Scripts `pc/jwb_jwc12.sh` y `pc/jwb_cascada.sh`. Opciones nuevas del banco en su README.
+
+**JWC1 · desglose (EXPMIX).** "Extra" = tiempo medido menos el de los bytes en el cable. Promedio / p50 / p99:
+
+| Hueco | c1: 2 placas (CHAIN) | c2: 1 placa (CHAIN) | c3: 2 placas (POLL) |
+|---|---|---|---|
+| Envío del OUT en el maestro | 115 / 80 / 670 µs | 125 / 90 / 740 µs | 92 / 70 / 580 µs |
+| Reacción al OUT (slot 1) | 256 / 190 / 920 µs | 262 / 210 / 1020 µs | 348 / 270 / 970 µs (con POLL) |
+| Slots 2–8 | **salto entre placas: 134–178 / 100–150 / 700–1000 µs** | misma placa: 59–80 / 30–50 / 600–840 µs | consulta: 315–335 / 220–250 / 960–1140 µs |
+| Envío en el esclavo (`write`+`flush`) | 65 / 50 / 490 µs | 64 / 40 / 490 µs | 60 / 50 / 470 µs |
+| Ciclo medio | 3,489 ms | 2,830 ms | 5,655 ms |
+
+- Cambiar de placa cuesta **~95 µs más** que seguir en la misma (c1 − c2 = 0,66 ms en 7 saltos). Dentro de una
+  placa ya hay ~60 µs por trama: lo que tarda `write()`+`flush()` en el esclavo.
+- La reacción al OUT (~260 µs) es el costo fijo más grande después de los bytes.
+- Hay mucha variación (p99 de 0,6–1 ms en cada hueco). Los esclavos no se congelan (nunca más de 5 ms fuera de
+  `loop()`), pero pierden ~440 µs en el 1 % de las vueltas [causa no aislada; sospecha: el driver de la UART
+  interrumpe por cada byte de todo el tráfico].
+- **El desglose cambia lo que mide:** sin él, CHAIN da 3,272 ms (e1) y POLL 4,965 ms (e2); con él, 3,489 y 5,655 ms.
+  Unas pocas instrucciones en el camino del esclavo (o el cambio de ubicación del código en la flash, como con las
+  librerías precompiladas, §8 del 15/12) mueven la reacción decenas de µs [inferido]. Es otro argumento para JWC4:
+  el camino crítico en IRAM y sin driver.
+
+**JWC2 · picos.** CHAIN DIDO 300 s con líneas `PARCIAL` (c4: 3,177 ms, 6 rescates) y sin ellas (c5: 3,238 ms, 6
+rescates): igual. En las dos, el único ciclo de más de 8 ms fue **el primero tras el arranque** (31,6 y 25,2 ms), con
+todos los slots desde el 3 o 4 rescatados uno por uno. Las impresiones no causan picos (el maestro ya excluía su
+tiempo del ciclo).
+
+**Rescate en cascada (parte de JWC6).** Causa [visto en código]: el maestro, al esperar el slot k, descartaba las IN
+de los slots siguientes que ya llegaban; y un esclavo que perdía el OUT no volvía a la cadena al ser consultado a
+mano. Una trama perdida obligaba a rescatar los slots restantes, ~3 ms cada uno. Arreglo:
+
+1. El maestro guarda toda IN válida del ciclo, llegue cuando llegue, y consulta a mano solo un slot que falta tras
+   3 ms de bus en silencio (el plazo se reinicia con cada IN de otro slot, para no hablar encima de la cadena).
+2. El POLL de rescate lleva `seq`. Si no coincide con el del esclavo, ese esclavo perdió el OUT: toma el `seq`,
+   responde con el estado "salidas no recibidas" y vuelve a la cadena con sus slots siguientes.
+3. El estado de la IN se calcula por ciclo (`seq` del último OUT aplicado), no se borra al enviar: una IN reenviada
+   por rescate ya no dice que las salidas no llegaron. [compilado; sin corrida en placa todavía]
+
+Fallas simuladas en el equipo 1 cada 500 ciclos (CHAIN EXPMIX, 2 placas, 60 s):
+
+| Caso | Rescates | Ciclo medio | Máx | Lectura |
+|---|---|---|---|---|
+| g1 · no recibe el OUT, antes | 148 (~4 por falla) | 3,312 ms | 26,1 ms | cascada |
+| h1 · no recibe el OUT, después | **40 (~1,1 por falla)** | **3,249 ms** | **14,8 ms** | un rescate por falla |
+| g2 · IN con CRC malo, antes | 44 | 3,308 ms | 35,2 ms | ya era 1 por falla (la cadena se detiene y sigue) |
+| h2 · IN con CRC malo, después | 40 | 3,275 ms | 17,9 ms | igual, sin la cascada del arranque |
+
+Sin fallas, con el arreglo:
+
+| Corrida | Antes | Después |
+|---|---|---|
+| CHAIN EXPMIX 2 placas, 120 s | e1: 3,272 ms, máx 37,9 ms, 8 rescates | **h3: 3,240 ms, máx 8,3 ms, 2 rescates** |
+| CHAIN DIDO 2 placas | d6 (300 s): 2,986 ms, máx 33,8 ms, 9 rescates | **h4 (120 s): 2,967 ms, máx 13,8 ms, 6 rescates** |
+
+El arreglo no frena el caso normal y quita los máximos de 25–38 ms. Una trama perdida cuesta ahora ~3–4 ms (la
+espera de 3 ms más el rescate). Bajar esa espera requiere primero bajar la variación de los huecos (JWC4).
 
 ## 7. Plan de integración (aprobado; va después de §6)
 
@@ -295,6 +362,17 @@ El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrad
 (`channelsByFormat`, bytes de configuración por slot).
 
 ## 8. Bitácora
+
+### 15/12/2026 · JWC1, JWC2 y rescate sin cascada
+
+- Banco: opciones `JWB_DESGLOSE`, `JWB_QUIET` y fallas simuladas (`JWB_FALLA_*`), apagadas por defecto. El banco
+  normal no cambia, salvo el arreglo del rescate y el estado de la IN por ciclo (§6.1).
+- JWC1 y JWC2 en placa (§6.1). Los máximos de 25–38 ms de todas las corridas anteriores eran la cascada del
+  rescate en el primer ciclo, no picos del ESP32 ni de las impresiones.
+- Rescate sin cascada: medido antes y después con fallas simuladas; 1 rescate por falla y máximo de 8,3 ms en
+  CHAIN EXPMIX sin fallas.
+- La tercera placa (COM4) muestra el RTC en guiones: su reloj no tiene hora válida (marca de oscilador detenido o
+  sin respuesta por I²C). No afecta al banco; revisar pila y poner la hora.
 
 ### 15/12/2026 · JWB2 con dos esclavos y orden de trabajo
 

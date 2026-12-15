@@ -37,22 +37,61 @@ static uint16_t rtuRegs[NUM_SLOTS * 4];
 #else
 static JwbParser parser;
 static uint8_t lastSeq = 0;
-static bool outReceived[NUM_SLOTS];
+// Ciclo (seq) del ultimo OUT aplicado por slot. El estado de la IN dice si las
+// salidas de ESTE ciclo llegaron; asi una IN reenviada por rescate lo informa
+// bien (antes se borraba al enviar y el reenvio decia que no llego, 15/12).
+static uint8_t outSeqOf[NUM_SLOTS];
+static bool outValid[NUM_SLOTS];
 static uint8_t turnIdx = NUM_SLOTS; // modo CHAIN: slot al que le toca responder
 static uint32_t txFrames = 0, rxOut = 0, rxPoll = 0;
+
+// JWC6: fallas simuladas para medir el rescate. Cada JWB_FALLA_CADA OUT, el
+// equipo JWB_FALLA_EQUIPO hace como si no hubiera recibido el OUT (tipo 1) o
+// manda su primera IN del ciclo con el CRC malo (tipo 2). 0 = sin fallas.
+#ifndef JWB_FALLA_CADA
+#define JWB_FALLA_CADA 0
+#endif
+#ifndef JWB_FALLA_TIPO
+#define JWB_FALLA_TIPO 1
+#endif
+#ifndef JWB_FALLA_EQUIPO
+#define JWB_FALLA_EQUIPO 1
+#endif
+static constexpr bool FALLAS_AQUI = JWB_FALLA_CADA > 0 && MY_DEVICE == JWB_FALLA_EQUIPO;
+static uint32_t fallas = 0;
+static bool corruptNext = false;
+static uint32_t lastFrameMs = 0;
+
+#if JWB_DESGLOSE
+// JWC1: extra de cada envio (write()+flush() menos el cable) y tiempo fuera de
+// loop() (lo que el ESP32 hace entre dos vueltas: tareas, interrupciones).
+static JwbAcc accTx, accOutLoop;
+static uint32_t outLoopOver1ms = 0, outLoopOver5ms = 0;
+#endif
 
 static void sendIn(uint8_t slot)
 {
     const SlotDef d = slotDef(slot);
     uint8_t p[2 + SLOT_MEM];
     p[0] = lastSeq;
-    p[1] = outReceived[slot] ? 0x01 : 0x00;
+    p[1] = (outValid[slot] && outSeqOf[slot] == lastSeq) ? 0x01 : 0x00;
     memcpy(&p[2], slotMem[slot], d.inLen);
     uint8_t frame[6 + 2 + SLOT_MEM];
     const size_t n = jwbBuild(frame, JWB_IN, slot + 1, p, 2 + d.inLen);
+    if (corruptNext)
+    {
+        frame[n - 1] ^= 0xFF; // CRC malo: nadie la acepta
+        corruptNext = false;
+        fallas++;
+    }
     if (JWB_TURNAROUND_US) delayMicroseconds(JWB_TURNAROUND_US);
+#if JWB_DESGLOSE
+    const uint32_t t0 = micros();
+#endif
     JWPLC_RS485.write(frame, n); // bloqueante: retorna cuando salio el ultimo byte
-    outReceived[slot] = false;
+#if JWB_DESGLOSE
+    accTx.add((int32_t)(micros() - t0) - (int32_t)(n * BYTE_US));
+#endif
     txFrames++;
 }
 
@@ -72,6 +111,15 @@ static void onFrame(const JwbParser &f)
     if (f.type == JWB_OUT && f.addr == 0 && f.len >= 1)
     {
         rxOut++;
+        if (FALLAS_AQUI && rxOut % (JWB_FALLA_CADA ? JWB_FALLA_CADA : 1) == 0)
+        {
+            if (JWB_FALLA_TIPO == 1)
+            {
+                fallas++;
+                return; // como si el OUT no hubiera llegado
+            }
+            corruptNext = true;
+        }
         lastSeq = f.payload[0];
         for (uint8_t s = 0; s < NUM_SLOTS; s++)
         {
@@ -81,7 +129,8 @@ static void onFrame(const JwbParser &f)
             if (off + d.outLen <= f.len)
             {
                 memcpy(slotMem[s], &f.payload[off], d.outLen);
-                outReceived[s] = true;
+                outSeqOf[s] = lastSeq;
+                outValid[s] = true;
             }
         }
         // Aqui un modulo real congelaria entradas y aplicaria salidas (SYNC).
@@ -97,10 +146,21 @@ static void onFrame(const JwbParser &f)
         const uint8_t s = f.addr - 1;
         if (slotDef(s).device != MY_DEVICE) return;
         rxPoll++;
+#if JWBUS_MODE == JWBUS_MODE_CHAIN
+        // POLL de rescate con seq: si no coincide, este equipo perdio el OUT del
+        // ciclo (sus salidas no se aplicaron: el estado lo dice). Toma el seq y
+        // vuelve a la cadena para no obligar a rescatar sus slots siguientes.
+        bool missedOut = false;
+        if (f.len >= 1 && f.payload[0] != lastSeq)
+        {
+            lastSeq = f.payload[0];
+            missedOut = true;
+        }
+#endif
         sendIn(s);
 #if JWBUS_MODE == JWBUS_MODE_CHAIN
         // Recuperacion: el maestro consulto este slot a mano; la cadena sigue.
-        if (turnIdx <= s) { turnIdx = s + 1; serveChainTurns(); }
+        if (missedOut || turnIdx <= s) { turnIdx = s + 1; serveChainTurns(); }
 #endif
         return;
     }
@@ -166,24 +226,71 @@ void setup()
                   MY_DEVICE, protocolName(), profileName(), (unsigned long)TEST_BAUD, NUM_DEVICES);
 }
 
+#if TEST_PROTOCOL != PROTO_RTU
+static void printSlave()
+{
+    Serial.printf("SLAVE rxOut=%lu rxPoll=%lu tx=%lu crcErr=%lu gapResets=%lu fallas=%lu\n",
+                  (unsigned long)rxOut, (unsigned long)rxPoll, (unsigned long)txFrames,
+                  (unsigned long)parser.crcErrors, (unsigned long)parser.gapResets, (unsigned long)fallas);
+}
+#endif
+
 void loop()
 {
 #if TEST_PROTOCOL == PROTO_RTU
     JWPLC_ModbusRTU.task();
 #else
+#if JWB_DESGLOSE
+    static uint32_t loopEndUs = 0;
+    const uint32_t loopStartUs = micros();
+    if (loopEndUs && rxOut) // solo con el bus en marcha
+    {
+        const uint32_t outUs = loopStartUs - loopEndUs;
+        accOutLoop.add((int32_t)outUs);
+        if (outUs > 1000) outLoopOver1ms++;
+        if (outUs > 5000) outLoopOver5ms++;
+    }
+#endif
     uint8_t rx[64];
     const size_t n = JWPLC_RS485.readAvailable(rx, sizeof(rx));
     const uint32_t now = micros();
     for (size_t i = 0; i < n; i++)
-        if (parser.feed(rx[i], now)) onFrame(parser);
+        if (parser.feed(rx[i], now)) { lastFrameMs = millis(); onFrame(parser); }
+
+    // Resumen al quedar el bus en silencio 2 s (fin de la corrida del maestro).
+    static bool idleReported = false;
+    if (rxOut && millis() - lastFrameMs >= 2000)
+    {
+        if (!idleReported)
+        {
+            idleReported = true;
+            printSlave();
+#if JWB_DESGLOSE
+            Serial.printf("DESGLOSE_ESCLAVO dev%d", MY_DEVICE);
+            if (accTx.n)
+                Serial.printf(" | tx extra prom=%.0fus p50=%ldus p99=%ldus max=%ldus", accTx.avg(),
+                              (long)accTx.pct(0.5f), (long)accTx.pct(0.99f), (long)accTx.max);
+            else
+                Serial.print(" | sin envios");
+            Serial.printf(" | fuera de loop prom=%.1fus p99=%ldus max=%ldus >1ms=%lu >5ms=%lu\n",
+                          accOutLoop.avg(), (long)accOutLoop.pct(0.99f), (long)accOutLoop.max,
+                          (unsigned long)outLoopOver1ms, (unsigned long)outLoopOver5ms);
+#endif
+        }
+    }
+    else
+    {
+        idleReported = false;
+    }
 
     static uint32_t lastPrintMs = 0;
-    if (millis() - lastPrintMs >= 10000)
+    if (!JWB_QUIET && millis() - lastPrintMs >= 10000)
     {
         lastPrintMs = millis();
-        Serial.printf("SLAVE rxOut=%lu rxPoll=%lu tx=%lu crcErr=%lu gapResets=%lu\n",
-                      (unsigned long)rxOut, (unsigned long)rxPoll, (unsigned long)txFrames,
-                      (unsigned long)parser.crcErrors, (unsigned long)parser.gapResets);
+        printSlave();
     }
+#if JWB_DESGLOSE
+    loopEndUs = micros();
+#endif
 #endif
 }

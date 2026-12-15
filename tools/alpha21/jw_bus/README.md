@@ -61,9 +61,9 @@ A 500 kbps, JW-Bus gana entre 1,35 y 4 veces. La ganancia sale de una sola trama
 `A5 | tipo | addr | len | payload | CRC16 (Modbus, lo hi)`
 
 - `0x10` OUT, addr 0: `seq` + salidas de los slots en orden. Es el instante común en que se aplican salidas y se congelan entradas.
-- `0x20` POLL, addr = slot: sin payload.
+- `0x20` POLL, addr = slot: sin payload. El POLL de rescate de CHAIN lleva `seq` (1 byte, desde el 15/12).
 - `0x21` IN, addr = slot: `seq`, `estado` (bit0 = salidas recibidas en este ciclo) y entradas.
-- CHAIN: el slot k responde cuando ve la respuesta del slot k−1. Si un slot no responde en 1,5 ms, el maestro lo consulta a mano y la cadena sigue.
+- CHAIN: el slot k responde cuando ve la respuesta del slot k−1. Si un slot falta tras 3 ms de bus en silencio, el maestro lo consulta a mano y la cadena sigue.
 
 ## Notas
 
@@ -91,3 +91,21 @@ A 500 kbps, JW-Bus gana entre 1,35 y 4 veces. La ganancia sale de una sola trama
 Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del ESP32 en cada pregunta-respuesta
 (~250 µs), no los bytes. Detalle en `docs/v2.1.0-alpha.21/A21_JW_BUS_BANCO_Y_PLAN_20261214.md` §4.4 y reporte en
 `A21_JW_BUS_REPORTE_JEFE_20261214.md`.
+
+## Cambios del 2026-12-15
+
+1. **Segundo esclavo** en los scripts: `JWB_SLAVE2_PORT` (se sube con `MY_DEVICE=1`). Con 2 esclavos los slots van
+   intercalados y CHAIN cambia de placa en cada slot (7 saltos, como 8 placas).
+2. **Desglose del ciclo** (`JWB_DESGLOSE=1`, JWC1): el maestro imprime antes de `FINAL` el extra de cada trama sobre su
+   tiempo en el cable, el peor ciclo y los picos de más de 8 ms. El esclavo imprime, con el bus 2 s en silencio, el
+   extra de sus envíos y el tiempo fuera de `loop()`. Ojo: el desglose sube el ciclo (~0,2 ms en CHAIN, ~0,7 ms en
+   POLL); sus números se comparan entre sí, no con corridas sin desglose.
+3. **Sin líneas periódicas** (`JWB_QUIET=1`, JWC2).
+4. **Rescate sin cascada.** El maestro guarda las IN que llegan antes de su turno y solo consulta a mano tras 3 ms de
+   bus en silencio. El POLL de rescate lleva `seq`: el esclavo que perdió el OUT lo detecta y vuelve a la cadena.
+   Antes, un equipo que perdía el OUT obligaba a rescatar todos sus slots (~3 ms cada uno).
+5. **Estado de la IN por ciclo:** bit0 = las salidas de este `seq` llegaron. Una IN reenviada por rescate ya no dice
+   que no llegaron.
+6. **Fallas simuladas** (JWC6): `JWB_FALLA_CADA=N` (cada N OUT), `JWB_FALLA_TIPO` (1 = el equipo no recibe el OUT;
+   2 = su primera IN del ciclo con CRC malo) y `JWB_FALLA_EQUIPO` (1). Scripts: `pc/jwb_jwc12.sh` y
+   `pc/jwb_cascada.sh`.

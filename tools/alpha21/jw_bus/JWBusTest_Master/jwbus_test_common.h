@@ -46,7 +46,50 @@
 #define JWB_GAP_RESET_US 5000 // 200 cortaba tramas buenas: el ESP32 entrega a rafagas (14/12)
 #endif
 
+// JWC1: desglose del ciclo (maestro: tiempo de cada trama y lista de picos;
+// esclavo: tiempo fuera de loop() y extra de cada envio). Apagado = banco normal.
+#ifndef JWB_DESGLOSE
+#define JWB_DESGLOSE 0
+#endif
+// JWC2: sin lineas PARCIAL del maestro ni periodicas del esclavo; el esclavo
+// imprime su resumen cuando el bus queda en silencio (fin de la corrida).
+#ifndef JWB_QUIET
+#define JWB_QUIET 0
+#endif
+
 static constexpr uint32_t TEST_BAUD = 500000UL;
+static constexpr uint32_t BYTE_US = 10000000UL / TEST_BAUD; // 8N1 = 10 bits por byte (20 us a 500 kbps)
+
+// Acumulador simple (promedio y maximo) con histograma de 10 us para p50/p99.
+struct JwbAcc
+{
+    static constexpr uint16_t BINS = 300; // 0..3 ms
+    int64_t sum = 0;
+    uint32_t n = 0;
+    int32_t max = INT32_MIN;
+    uint32_t hist[BINS] = {0};
+    void add(int32_t v)
+    {
+        sum += v;
+        n++;
+        if (v > max) max = v;
+        int32_t b = v < 0 ? 0 : v / 10;
+        if (b >= BINS) b = BINS - 1;
+        hist[b]++;
+    }
+    float avg() const { return n ? (float)sum / n : 0.0f; }
+    int32_t pct(float p) const
+    {
+        const uint32_t target = (uint32_t)(n * p);
+        uint32_t acc = 0;
+        for (uint16_t b = 0; b < BINS; b++)
+        {
+            acc += hist[b];
+            if (acc > target) return (b + 1) * 10;
+        }
+        return BINS * 10;
+    }
+};
 static constexpr uint32_t TEST_SERIAL_CONFIG = SERIAL_8N1;
 static constexpr uint8_t NUM_SLOTS = 8;
 static constexpr uint8_t SLOT_MEM = 8; // bytes por slot

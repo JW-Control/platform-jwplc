@@ -15,6 +15,8 @@ SLAVE_PORT = sys.argv[3] if len(sys.argv) > 3 else "COM7"
 SLAVE2_PORT = sys.argv[4] if len(sys.argv) > 4 else None
 TIMEOUT_S = 360
 stop = threading.Event()
+final_at = []  # instante de la linea FINAL del maestro
+AFTER_FINAL_S = 4  # los esclavos imprimen su resumen tras 2 s de bus en silencio
 
 
 def capture(port, path, is_master):
@@ -32,10 +34,11 @@ def capture(port, path, is_master):
                 continue
             f.write(line + "\n")
             f.flush()
-            if is_master and ("PARCIAL" in line or "FINAL" in line or "MASTER" in line or "FAIL" in line):
+            if is_master and ("PARCIAL" in line or "FINAL" in line or "MASTER" in line or "FAIL" in line
+                              or line.startswith(("DESGLOSE", "PICO"))):
                 print(line, flush=True)
             if is_master and line.startswith("FINAL"):
-                stop.set()
+                final_at.append(time.time())
     s.close()
 
 
@@ -48,9 +51,11 @@ if SLAVE2_PORT:
 for t in threads:
     t.start()
 t0 = time.time()
-while not stop.is_set() and time.time() - t0 < TIMEOUT_S:
-    time.sleep(1)
-if not stop.is_set():
+while time.time() - t0 < TIMEOUT_S:
+    if final_at and time.time() - final_at[0] >= AFTER_FINAL_S:
+        break
+    time.sleep(0.5)
+if not final_at:
     print("SIN LINEA FINAL tras %d s" % TIMEOUT_S, flush=True)
 stop.set()
 for t in threads:
