@@ -139,6 +139,12 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    pedido en vuelo). `pc/jwb_full.sh <tag> <req/s> "<defines>"` sube, espera la IP y lanza la carga; lote completo
    `pc/jwb_jwc12.sh` (RTU desde fuente con `JWB_LIBRARIES`). Resultado: JW-Bus 1,525 / 2,379 / 2,369 ms por vuelta con
    TCP 0 / 500 / 1000 req/s contra RTU 7,501 / 12,433 / 12,342 (×4,9–×5,2), sin errores.
+15. **El bus en su propia tarea** (16/12, JWC13, solo maestro, requiere `JWB_MASTER_ISR=1`): `JWB_TAREA=1` (tarea en el
+   núcleo de `loop()`, prioridad `JWB_TAREA_PRIO`, por defecto 3) o `JWB_TAREA=2` (tarea en el otro núcleo, el 0). La
+   tarea duerme mientras espera y la interrupción de la UART la despierta; `loop()` queda para el runtime e imprime.
+   `JWB_PERIODO_MS=N` (con tarea) hace un ciclo cada N ms e imprime `PERIODO |` con los periodos saltados. Script
+   `pc/jwb_jwc13.sh <prefijo> a|b`. Resultado con TCP 250: núcleo 0 = 1,319 ms, peor 1,41 ms; ritmo de 10 y 2 ms sin
+   saltos; `JWB_TAREA=1` deja sin CPU a `loop()` (descartado).
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

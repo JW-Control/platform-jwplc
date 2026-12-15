@@ -78,7 +78,7 @@ A21_JWB0_BANCO_COMPILA=PASS               # JW-Bus: 6 variantes x 2 cores
 A21_JWB1_BANCO_500K_EN_PLACA=PASS_PHYSICAL # 1 maestro + 1 esclavo, con GND; EXPMIX limpio, DIDO con eventos sueltos
 A21_JWB2_ROBUSTEZ=IN_PROGRESS             # 2 esclavos PASS_PHYSICAL (15/12); falta desconectar uno en marcha
 A21_JWB3_DECISION_DEL_JEFE=PASS           # 15/12: JB-D1..D5 aprobadas; CHAIN confirmado por JWB2
-A21_JWC_CARACTERIZACION=IN_PROGRESS       # JWC1-4, JWC9, JWC10 y rescate PASS_PHYSICAL (15/12): CHAIN 1,359 ms x4,30 / 1,116 ms x9,85; picos = jwplcSystemTask; 500 kbps (JWC5); un protocolo por puerto (JB-D8); vs Alpha14 x4,55/x4,09 (JWC11); runtime completo x4,9-x5,2 (JWC12)
+A21_JWC_CARACTERIZACION=IN_PROGRESS       # JWC1-4, JWC9, JWC10 y rescate PASS_PHYSICAL (15/12): CHAIN 1,359 ms x4,30 / 1,116 ms x9,85; picos = jwplcSystemTask; 500 kbps (JWC5); un protocolo por puerto (JB-D8); vs Alpha14 x4,55/x4,09 (JWC11); runtime completo x4,9-x5,2 (JWC12); bus en tarea nucleo 0 1,319 ms y ritmo 2 ms sin saltos (JWC13)
 A21_RTU_PRECOMPILADAS_LENTAS=IN_PROGRESS  # .a de RS485/ModbusRTU (c7b23441): RTU 5,70 ms vs 5,22 desde fuente
 ```
 
@@ -125,7 +125,7 @@ Detalle en `A21_PENDIENTES_CARGA_MODBUS_TCP_20261210.md` §5 y en el plan de sen
    - fijar `PLATFORM_DESIGNER_SHA` al commit del Designer de A21;
    - si cambia el VPP, volver a firmar con permiso y mover `PLATFORM_VPP_SHA`.
 4. **Taller:** gates `PENDING` / `IN_PROGRESS` de §3 (B2 de F0, F5, S3 T6/T7, U1 T6). Prueba de la guía con un usuario
-   (U4, diferida). JW-Bus: el jefe revisa `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md` (JB-D6 formato v1, JB-D9 configuración de módulos, JB-D10 selección del protocolo); el bus necesita tarea o núcleo propio al integrar (JWC10, JWC12); el servidor TCP del core tarda ~1 ms por FC03/125 (techo ~370 req/s, JWC12); JWC6 (desconectar un esclavo); placas COM3, COM7 y COM4.
+   (U4, diferida). JW-Bus: el jefe revisa `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md` (JB-D6 formato v1, JB-D9 configuración de módulos, JB-D10 selección del protocolo); el motor del bus va en el núcleo 0 al integrar (JWC10, JWC12, JWC13; en el núcleo de loop() lo deja sin CPU); el servidor TCP del core tarda ~1 ms por FC03/125 (techo ~370 req/s, JWC12); JWC6 (desconectar un esclavo); placas COM3, COM7 y COM4.
 5. **Publicación:** feature de cierre (README de versión, `PRE_RELEASE.md`) → `…/main` → `release/v2.1.x`, con
    autorización. Tag del editor `jwplc-editor-v4.4.1-jwplc.1` y PDF del manual como adjunto de la Release.
 6. **Modelos futuros (ESP32-S3):** separar por modelo lo que hoy es del JWPLC Basic, empezando por lo que ya existe

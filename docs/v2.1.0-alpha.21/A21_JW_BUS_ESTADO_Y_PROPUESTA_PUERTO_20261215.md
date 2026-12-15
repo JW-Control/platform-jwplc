@@ -36,6 +36,10 @@ Tiempo de un ciclo completo de E/S de 8 módulos (escribir salidas y leer entrad
   cada vuelta del programa tarda 1,525 ms sin TCP y ~2,37 ms con 500–1000 pedidos TCP/s, contra 7,5 y ~12,4 ms con
   RTU (×4,9 a ×5,2); sin errores. El tope de ~350–380 pedidos TCP/s es del servidor TCP del core, igual con los dos
   protocolos. Detalle en el plan §6.2g.
+- **El bus en su propia tarea** (16/12, JWC13, con TCP 250 como el contrato de Alpha14): en el núcleo 0 el ciclo es
+  1,319 ms y el peor 1,41 ms (×5,7 sobre Alpha14); a ritmo fijo de 10 ms y de 2 ms no saltó ningún periodo, aun con
+  1000 pedidos TCP/s. En el mismo núcleo que el programa, con más prioridad, lo deja sin CPU. Al integrar, el motor va
+  en el núcleo 0. Detalle en el plan §6.2h.
 - **Fiabilidad:** en las corridas de 1 a 2 minutos todos los ciclos salieron buenos fuera del arranque de las placas.
 - **Fallas provocadas:** con un módulo que pierde las salidas o manda una respuesta dañada cada 500 ciclos, el bus se
   recupera con **un solo rescate por falla** (~3 ms ese ciclo) y el promedio no cambia. Antes del 15/12 una falla

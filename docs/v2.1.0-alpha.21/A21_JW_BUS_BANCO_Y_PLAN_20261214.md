@@ -25,6 +25,7 @@ A21_JWC9_MAESTRO_ISR=PASS_PHYSICAL    # 15/12: maestro por interrupcion + JWC3/J
 A21_JWC10_TAREA_SISTEMA=PASS_PHYSICAL # 15/12: los picos son de jwplcSystemTask; sin ella, peor ciclo 1,504 ms en 90 s (§6.2d)
 A21_JWC11_COMPARATIVO_ALPHA14=PASS_PHYSICAL # 16/12: montaje Alpha14 (1 esclavo, RTU desde fuente): A x4,55, B x4,09, AI/AO 8 x2,96, 16 modulos x4,22 (§6.2f)
 A21_JWC12_FULL_RUNTIME=PASS_PHYSICAL  # 16/12: maestro con TCP+FRAM+SD+pantalla+SPI: lazo 1,525/2,379/2,369 ms (TCP 0/500/1000) vs RTU 7,501/12,433/12,342 (x4,9-x5,2); 0 errores JW-Bus (§6.2g)
+A21_JWC13_TCP250_TAREA=PASS_PHYSICAL  # 16/12: bus en tarea propia en el nucleo 0: 1,319 ms max 1,41 con TCP 250 (Alpha14 7,569, x5,74); ritmo 10 ms y 2 ms con 0 saltados; nucleo 1 con prioridad deja sin CPU a loop() (§6.2h)
 A21_JWC5_BAUD_TOPE=PASS_PHYSICAL      # informativo: 1 Mbps EXPMIX 0,724 ms sin errores; DECISION: se queda en 500 kbps (ficha del MAX13487E) (§6.2e)
 A21_JWC8_COEXISTENCIA_MODBUS=DEFERRED # 15/12: el jefe descarta que convivan en el mismo par; el puerto es Modbus RTU o JW-Bus (JB-D8, §6.4)
 ```
@@ -557,6 +558,40 @@ que el cliente de Alpha14). Script `pc/jwb_jwc12.sh r` (usa `pc/jwb_full.sh`), l
   (pantalla/SD reteniendo el mutex). El bus no pierde nada (solo se retrasa un ciclo), pero confirma lo de JWC10: al
   integrar, el motor del bus va en tarea o núcleo propio (JWB4–JWB7).
 
+### 6.2h JWC13 · TCP 250 (contrato de Alpha14) y el bus en su propia tarea (16/12) [ejecutado]
+
+El contrato final de Alpha14 (`A14_FINAL_TRIPLE_COEXISTENCE_CLOSURE_20261003.md`) es TCP 250 + RTU 800 (100 scans/s de
+8 operaciones) + UDP 1 Mbps con el runtime completo, 600 s: RTU saltó 229 periodos (0,38 %). Aquí, con el montaje de
+JWC12 (sin UDP: el banco no lo tiene), se probó TCP 250 y dónde corre el bus. Opciones nuevas del maestro:
+`JWB_TAREA` (0 = `loop()`; 1 = tarea propia en el núcleo de `loop()`, prioridad 3; 2 = tarea propia en el núcleo 0) y
+`JWB_PERIODO_MS` (ritmo fijo; cuenta los periodos saltados). En tarea, el bus duerme mientras espera y la interrupción
+de la UART lo despierta (`jwmisr::waitData`). Script `pc/jwb_jwc13.sh s a|b`, logs en
+`Bus_JW/resultados_20261216_jwc13/` (`RESUMEN_JWC13_TCP250_Y_TAREA_PROPIA.txt`):
+
+| Corrida | Configuración | Periodo del bus | p99 / máx. | TCP logrado | Runtime |
+|---|---|---|---|---|---|
+| s1 | RTU en `loop()`, TCP 250 | 10,891 ms | 15,9 / 26,0 ms (28 timeouts) | 250 | sin fallas |
+| s2 | JW-Bus en `loop()`, TCP 250 | 2,096 ms | 4,29 / 8,69 ms | 250 | sin fallas |
+| s3 | JW-Bus, tarea en el núcleo 1, TCP 250 | 1,313 ms | 1,32 / 1,36 ms | **se cayó** | **sin CPU** (hueco de 25,7 s) |
+| **s4** | **JW-Bus, tarea en el núcleo 0, TCP 250** | **1,319 ms** | **1,33 / 1,41 ms** | **250** | **sin fallas** |
+| s5 | s4 a ritmo fijo de 10 ms, TCP 250 | 10,000 ms | 0 saltados de 12 002 | 250 | sin fallas |
+| s6 | s4 a ritmo fijo de 2 ms, TCP 250 | 2,000 ms | 0 saltados de 60 000 | 250 | sin fallas |
+| s7 | s4, TCP 500 | 1,318 ms | 1,33 / 1,41 ms | 358,8 | sin fallas |
+| s8 | s4, TCP 1000 | 1,318 ms | 1,33 / 1,42 ms | 346,3 | sin fallas |
+| s9 | s4 a ritmo fijo de 2 ms, TCP 1000 | 2,000 ms | 0 saltados de 60 006 | 347,4 | sin fallas |
+
+- **El bus va en su propia tarea en el núcleo 0.** El ciclo baja de 2,096 a 1,319 ms y el peor de 8,7 a 1,41 ms: la
+  tarea del sistema, la pantalla, la SD y TCP ya no lo frenan, y `loop()` se queda con el núcleo 1. Contra Alpha14:
+  ×5,74 con TCP 250 (7,569 ms), ×6,74 con 500 y ×8,59 con 1000; contra RTU hoy con TCP 250, ×8,26. El core ya trae
+  `loop1()` en el núcleo 0: es el lugar natural del motor al integrar (JWB4–JWB7).
+- **En el mismo núcleo con más prioridad no sirve (s3):** el bus se despierta con cada byte (cada 20 µs) y `loop()` no
+  avanza: un pedido TCP atendido, 0 ciclos de FRAM y SD.
+- **A ritmo fijo es determinista:** 0 periodos saltados y arranques dentro de ±15 µs del tick, a 10 ms (el contrato de
+  Alpha14, donde RTU saltaba 0,38 %) y a 2 ms (500 ciclos/s) incluso con TCP 1000.
+- **TCP ya no toca al bus** (1,318 ms con 0, 500 o 1000 pedidos/s). El techo de ~350 pedidos/s y los ~2,9 ms por
+  pedido son iguales con RTU, con JW-Bus en `loop()` y en tarea: los pone el servidor TCP del paquete, no el bus.
+- 0 errores de JW-Bus en todas las corridas; runtime sin fallas salvo s3.
+
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
 El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU medido en Alpha14). Contra este banco:
@@ -641,6 +676,12 @@ en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 - **Velocidad:** 500 kbps fijos para JW-Bus (JWC5).
 
 ## 8. Bitácora
+
+### 16/12/2026 · JWC13: TCP 250 y el bus en su propia tarea
+
+- Con TCP 250 (contrato de Alpha14) y el runtime completo, el bus en una tarea propia en el núcleo 0 da 1,319 ms por
+  ciclo con peor caso 1,41 ms (en `loop()`: 2,096 y 8,7). A ritmo fijo de 10 ms y de 2 ms, 0 periodos saltados, también
+  con TCP 1000. En el núcleo de `loop()` con más prioridad deja sin CPU al programa: descartado (§6.2h).
 
 ### 16/12/2026 · JWC12: maestro con el runtime completo
 

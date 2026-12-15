@@ -104,6 +104,18 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   TCP por segundo (Alpha14 llegaba a ~974): el límite es el servidor Modbus TCP del core actual (~1 ms por pedido de
   125 registros), no el bus. Revisarlo es tarea aparte.
 
+- **El bus en su propia tarea, con TCP 250 como en el contrato de Alpha14 (JWC13, 16/12).** Con el runtime completo:
+
+  | Dónde corre el bus | Ciclo del bus | Peor ciclo | TCP 250 | Programa del usuario |
+  |---|---|---|---|---|
+  | Dentro de `loop()` | 2,096 ms | 8,7 ms | sí | sin fallas |
+  | Tarea propia en el mismo núcleo, más prioridad | 1,313 ms | 1,36 ms | **no** | **se queda sin CPU** |
+  | **Tarea propia en el otro núcleo (0)** | **1,319 ms** | **1,41 ms** | **sí** | **sin fallas** |
+
+  En el núcleo 0 es ×5,7 sobre Alpha14 con TCP 250 y ×8,3 sobre RTU hoy. A ritmo fijo no saltó ni un periodo:
+  ni a 10 ms (lo que Alpha14 garantizaba al RTU, que saltaba el 0,38 %) ni a 2 ms (500 ciclos/s), aun con 1000
+  pedidos TCP/s. **Recomendación para integrar: motor JW-Bus en el núcleo 0** (el core ya trae `loop1()` ahí).
+
 - **1 Mbps, informativo (JWC5, 15/12).** A 1 Mbps el ciclo de módulos mixtos bajó a 0,724 ms (DI/DO 0,604 ms) sin
   errores en este banco. **Por su decisión, JW-Bus se queda en 500 kbps**, como especifica la ficha del transceptor;
   2 Mbps no se probó.
@@ -379,6 +391,7 @@ slots (~3 ms cada uno) y ese ciclo llegaba a 25–38 ms. Ahora es un rescate por
 | n1–n2 | JWC10: el mismo m1 con la tarea del sistema perfilada (n1) y detenida (n2) | `jwb_jwc10.sh n` | `resultados_20261215_jwc10/` |
 | q1–q8 | JWC11: comparativo con Alpha14 (1 esclavo, RTU desde fuente) y carga mayor (AI/AO de 8 canales, 16 módulos) | `jwb_alpha14.sh q` | `resultados_20261216_alpha14/` |
 | r1–r6 | JWC12: maestro con el runtime completo (TCP + FRAM + SD + pantalla + SPI), RTU y JW-Bus con TCP 0, 500 y 1000 pedidos/s | `jwb_jwc12.sh r` | `resultados_20261216_jwc12/` |
+| s1–s9 | JWC13: TCP 250 (contrato de Alpha14) con el bus en `loop()`, en tarea en cada núcleo, a ritmo fijo de 10 y 2 ms y con TCP 500/1000 | `jwb_jwc13.sh s a` y `s b` | `resultados_20261216_jwc13/` |
 | p1–p2 | JWC5: 1 Mbps (p2 cortada a los 20 s por la decisión de quedarse en 500 kbps) | `jwb_jwc5.sh p` | `resultados_20261215_jwc5/` |
 
 Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común.
@@ -422,10 +435,11 @@ Decisiones del 15/12 (tarde):
    | JWC10 | Medir cuánto le quita al bus la tarea del sistema JWPLC | **Hecho:** explica todos los picos; sin ella, peor ciclo 1,504 ms. Al integrar, el bus va en su propia tarea o núcleo |
    | JWC5 | Velocidad tope del transceptor actual (informativo) | **Hecho a 1 Mbps:** 0,724 ms sin errores. **Decisión: se queda en 500 kbps** (ficha) |
    | JWC12 | Rendimiento real con el maestro atendiendo TCP, FRAM, SD, pantalla y SPI | **Hecho:** ×4,9 a ×5,2 contra RTU, 0 errores. El techo TCP (~350–380/s) es del servidor TCP del core |
+   | JWC13 | Bus en su propia tarea y TCP 250 (contrato de Alpha14) | **Hecho:** núcleo 0 = 1,319 ms, peor 1,41 ms; ritmo fijo 10 y 2 ms sin saltos. Mismo núcleo con prioridad: descartado |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 
    La caracterización de velocidad queda cerrada a 500 kbps. Detalle en el plan §6.1 (JWC1, JWC2 y rescate), §6.2
-   (JWC4), §6.2b (JWC3), §6.2c (JWC9), §6.2d (JWC10), §6.2e (JWC5), §6.2f (JWC11) y §6.2g (JWC12).
+   (JWC4), §6.2b (JWC3), §6.2c (JWC9), §6.2d (JWC10), §6.2e (JWC5), §6.2f (JWC11), §6.2g (JWC12) y §6.2h (JWC13).
 
    **Un protocolo por puerto (JB-D8):** Modbus RTU y JW-Bus no conviven en el mismo par; la coexistencia (JWC8) queda
    descartada. Siguiente paso: definir cómo se elige el protocolo del puerto en la librería (Arduino) y en la

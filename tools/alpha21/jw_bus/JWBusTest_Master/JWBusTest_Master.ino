@@ -25,6 +25,10 @@
 
   -DJWB_MASTER_ISR=1: el maestro usa la UART2 sin el driver (interrupcion
   propia para recibir, FIFO directo para enviar), ver jwbus_master_isr.h.
+
+  -DJWB_TAREA=1|2 (JWC13): el ciclo del bus corre en una tarea propia (1 = nucleo de
+  loop(), 2 = el otro nucleo) y duerme mientras espera respuestas; loop() queda para
+  el runtime (TCP, pantalla, FRAM, SD). -DJWB_PERIODO_MS=N lo pone a ritmo fijo.
 */
 
 #include "jwbus_test_common.h"
@@ -59,6 +63,37 @@
 #if JWB_FULL
 #include "jwbus_full_runtime.h"
 #endif
+// JWC13: el bus en su propia tarea (necesita JWB_MASTER_ISR=1 para dormir mientras espera).
+//   0 = en loop(), como hasta JWC12
+//   1 = tarea en el nucleo de loop() (ARDUINO_RUNNING_CORE) con prioridad JWB_TAREA_PRIO, por encima de
+//       jwplcSystemTask (2): la tarea del sistema ya no interrumpe un ciclo
+//   2 = tarea en el otro nucleo: aparte de loop(), la tarea del sistema, la pantalla, la SD y TCP
+// JWB_PERIODO_MS: 0 = ciclos seguidos; N = un ciclo cada N ms (como el RTU a 100 Hz del contrato de Alpha14),
+// contando los periodos saltados (el ciclo no termino antes del siguiente tick de arranque).
+#ifndef JWB_TAREA
+#define JWB_TAREA 0
+#endif
+#ifndef JWB_TAREA_PRIO
+#define JWB_TAREA_PRIO 3
+#endif
+#ifndef JWB_PERIODO_MS
+#define JWB_PERIODO_MS 0
+#endif
+#if JWB_TAREA && !JWB_MASTER_ISR
+#error "JWB_TAREA necesita JWB_MASTER_ISR=1 (la interrupcion despierta a la tarea del bus)"
+#endif
+#if JWB_PERIODO_MS && !JWB_TAREA
+#error "JWB_PERIODO_MS necesita JWB_TAREA=1 o 2"
+#endif
+#if JWB_TAREA
+static constexpr BaseType_t BUS_CORE = JWB_TAREA == 1 ? ARDUINO_RUNNING_CORE : (ARDUINO_RUNNING_CORE == 0 ? 1 : 0);
+static volatile bool busRun = false, busStop = false, busDone = false, busBeginDone = false, busBeginOk = false;
+static void busTask(void *);
+#if JWB_PERIODO_MS
+static uint32_t periodSkips = 0, startGapMaxUs = 0, startGapMinUs = 0xFFFFFFFF;
+#endif
+#endif
+
 #if JWB_SISTEMA == 1
 #include "jwplc_h3e0b_profile.h"
 extern "C" bool jwplcH3E0BProfilerEnabled(void) { return true; }
@@ -371,6 +406,9 @@ static bool waitSlot(uint8_t want, uint32_t timeoutUs, bool quietRestart)
             if (!rxLen)
             {
                 if (expired) break;
+#if JWB_TAREA
+                jwmisr::waitData(); // duerme hasta el proximo byte (o 1 tick)
+#endif
                 continue;
             }
         }
@@ -490,6 +528,16 @@ void setup()
         return;
     }
     JWPLC_RS485.serial().setRxFIFOFull(9); // FIFO maestro 9 (Alpha14)
+#elif JWB_TAREA
+    // La UART y su interrupcion se abren desde la tarea del bus: esp_intr_alloc la deja en el nucleo que la pide.
+    xTaskCreatePinnedToCore(busTask, "jwbus", 6144, nullptr, JWB_TAREA_PRIO, nullptr, BUS_CORE);
+    while (!busBeginDone) delay(1);
+    if (!busBeginOk)
+    {
+        Serial.println("JWB_MASTER_ISR begin FAIL (tarea del bus)");
+        finished = true;
+        return;
+    }
 #elif JWB_MASTER_ISR
     if (!jwmisr::begin(TEST_BAUD))
     {
@@ -513,6 +561,10 @@ void setup()
 #if JWB_MASTER_ISR
     Serial.println("Maestro por interrupcion (JWB_MASTER_ISR=1)");
 #endif
+#if JWB_TAREA
+    Serial.printf("TAREA | bus en tarea propia: nucleo %d prioridad %d (loop en nucleo %d) | periodo=%d ms\n", (int)BUS_CORE,
+                  JWB_TAREA_PRIO, ARDUINO_RUNNING_CORE, JWB_PERIODO_MS);
+#endif
 #if JWB_SISTEMA
     Serial.printf("JWC10: JWB_SISTEMA=%d (1 = perfilador de la tarea del sistema, 2 = tarea del sistema detenida)\n", JWB_SISTEMA);
 #endif
@@ -523,17 +575,9 @@ void setup()
     startMs = lastPrintMs = millis();
 }
 
-void loop()
+// Un ciclo del bus y sus estadisticas. En loop() (JWB_TAREA=0) o en la tarea del bus.
+static void busCycle()
 {
-    if (finished) return;
-#if JWB_FULL
-    if (!jwfull::gate()) // con JWB_FULL_ESPERA_TCP, la ventana empieza con el cliente TCP
-    {
-        startMs = lastPrintMs = millis();
-        return;
-    }
-#endif
-
     seq++;
     prepareOutputs();
 #if JWB_DESGLOSE && TEST_PROTOCOL == PROTO_JWBUS
@@ -544,12 +588,8 @@ void loop()
     const uint32_t dt = micros() - t0;
     addSample(dt);
     if (ok) st.cyclesOk++;
-#if JWB_FULL
-    jwfull::service(st.cyclesOk, st.cycles - st.cyclesOk); // un trabajo del runtime por vuelta, como Alpha14
-#endif
-
-    const uint32_t now = millis();
 #if JWB_DESGLOSE && TEST_PROTOCOL == PROTO_JWBUS
+    const uint32_t now = millis();
     accOut.add(curOut);
     uint8_t wSlot = 0;
     for (uint8_t s = 0; s < NUM_SLOTS; s++)
@@ -570,6 +610,80 @@ void loop()
         nSpikes++;
     }
 #endif
+}
+
+#if JWB_TAREA
+// Tarea del bus (JWC13): abre la UART en su nucleo, espera la orden de loop() y hace ciclos hasta busStop.
+// No imprime nada: las impresiones por USB bloquean y las hace loop().
+static void busTask(void *)
+{
+    busBeginOk = jwmisr::begin(TEST_BAUD);
+    jwmisr::waiter = xTaskGetCurrentTaskHandle();
+    busBeginDone = true;
+    if (!busBeginOk) vTaskDelete(nullptr);
+    while (!busRun) vTaskDelay(1);
+#if JWB_PERIODO_MS
+    TickType_t last = xTaskGetTickCount();
+    uint32_t prevStartUs = 0;
+#endif
+    while (!busStop)
+    {
+#if JWB_PERIODO_MS
+        const uint32_t startUs = micros();
+        if (prevStartUs)
+        {
+            const uint32_t g = startUs - prevStartUs;
+            if (g > startGapMaxUs) startGapMaxUs = g;
+            if (g < startGapMinUs) startGapMinUs = g;
+        }
+        prevStartUs = startUs;
+#endif
+        busCycle();
+#if JWB_PERIODO_MS
+        // Si el ciclo se paso del siguiente arranque, ese periodo se salta (no se recuperan ciclos en rafaga).
+        if (xTaskDelayUntil(&last, pdMS_TO_TICKS(JWB_PERIODO_MS)) == pdFALSE)
+        {
+            periodSkips++;
+            last = xTaskGetTickCount();
+        }
+#endif
+    }
+    busDone = true;
+    vTaskDelete(nullptr);
+}
+#endif
+
+void loop()
+{
+    if (finished) return;
+#if JWB_FULL
+    if (!jwfull::gate()) // con JWB_FULL_ESPERA_TCP, la ventana empieza con el cliente TCP
+    {
+        startMs = lastPrintMs = millis();
+        return;
+    }
+#endif
+
+#if JWB_TAREA
+    // loop() queda para el runtime; el bus corre en su tarea.
+    if (!busRun)
+    {
+        startMs = lastPrintMs = millis();
+        busRun = true;
+    }
+#if JWB_FULL
+    jwfull::service(st.cyclesOk, st.cycles - st.cyclesOk);
+#else
+    delay(1);
+#endif
+#else
+    busCycle();
+#if JWB_FULL
+    jwfull::service(st.cyclesOk, st.cycles - st.cyclesOk); // un trabajo del runtime por vuelta, como Alpha14
+#endif
+#endif
+
+    const uint32_t now = millis();
     if (!JWB_QUIET && now - lastPrintMs >= 10000)
     {
         lastPrintMs = now;
@@ -577,11 +691,21 @@ void loop()
     }
     if (now - startMs >= (uint32_t)TEST_DURATION_S * 1000UL)
     {
+#if JWB_TAREA
+        busStop = true;
+        while (!busDone) delay(1);
+#endif
 #if JWB_DESGLOSE && TEST_PROTOCOL == PROTO_JWBUS
         printDesglose(); // antes de FINAL: la captura de PC corta en FINAL
 #endif
 #if JWB_MASTER_ISR
         jwmisr::printCounters();
+#endif
+#if JWB_PERIODO_MS
+        Serial.printf("PERIODO | objetivo=%dms ciclos=%lu saltados=%lu (%.3f %%) | arranque a arranque min=%luus max=%luus\n",
+                      JWB_PERIODO_MS, (unsigned long)st.cycles, (unsigned long)periodSkips,
+                      st.cycles ? 100.0 * periodSkips / st.cycles : 0.0, (unsigned long)startGapMinUs,
+                      (unsigned long)startGapMaxUs);
 #endif
 #if JWB_SISTEMA == 1
         printSistema();

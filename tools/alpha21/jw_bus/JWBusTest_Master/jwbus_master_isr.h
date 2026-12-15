@@ -9,6 +9,8 @@
 //   - envio: la trama se escribe directo en el FIFO de TX y se espera en espera
 //     activa a que la UART quede libre (sin semaforo ni cambio de tarea).
 // El parser y la logica del ciclo siguen en loop(), como con el driver.
+// Con JWB_TAREA (JWC13) la logica corre en una tarea propia: la interrupcion la despierta al llegar
+// bytes (waiter) y la tarea duerme mientras espera (waitData), en vez de esperar en espera activa.
 //
 // Se activa con -DJWB_MASTER_ISR=1 en el maestro (solo JW-Bus). Los esclavos no cambian.
 #pragma once
@@ -36,6 +38,7 @@ static DRAM_ATTR uint32_t isrCalls = 0, isrSumCycles = 0, isrMaxCycles = 0;
 static DRAM_ATTR uint32_t rxOverflows = 0, ringDrops = 0;
 static uint32_t txWaitMaxUs = 0, txTimeouts = 0;
 static uint32_t gapResetCycles = 0;
+static TaskHandle_t waiter = nullptr; // tarea del bus a despertar (JWB_TAREA); nullptr = nadie
 
 static void IRAM_ATTR isr(void *)
 {
@@ -73,6 +76,20 @@ static void IRAM_ATTR isr(void *)
     isrCalls++;
     isrSumCycles += dc;
     if (dc > isrMaxCycles) isrMaxCycles = dc;
+    if (waiter && head != tail)
+    {
+        BaseType_t woke = pdFALSE;
+        vTaskNotifyGiveFromISR(waiter, &woke);
+        if (woke) portYIELD_FROM_ISR();
+    }
+}
+
+// Tarea del bus: duerme hasta que llegue algo (o 1 tick, para revisar plazos). Si la interrupcion avisa
+// entre la comprobacion y la espera, la notificacion queda pendiente y ulTaskNotifyTake vuelve enseguida.
+static void waitData()
+{
+    if (head != tail) return;
+    (void)ulTaskNotifyTake(pdTRUE, 1);
 }
 
 // Copia hasta 'max' bytes recibidos (con su marca de tiempo en ciclos).
