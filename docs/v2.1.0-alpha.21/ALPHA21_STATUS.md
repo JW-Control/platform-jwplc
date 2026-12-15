@@ -76,6 +76,8 @@ A21_H4_CIERRE=IN_PROGRESS
 A21_JWB0_BANCO_COMPILA=PASS               # JW-Bus: 6 variantes x 2 cores
 A21_JWB1_BANCO_500K_EN_PLACA=PASS_PHYSICAL # 1 maestro + 1 esclavo, con GND; EXPMIX limpio, DIDO con eventos sueltos
 A21_JWB2_ROBUSTEZ=PENDING                 # CHAIN con 2 esclavos y esclavo desconectado; hace falta otra placa
+A21_JWB3_DECISION_DEL_JEFE=PASS           # 15/12: JB-D1..D5 aprobadas (CHAIN sujeto a JWB2)
+A21_RTU_PRECOMPILADAS_LENTAS=IN_PROGRESS  # .a de RS485/ModbusRTU (c7b23441): RTU 5,70 ms vs 5,22 desde fuente
 ```
 
 ## 4. Decisiones pendientes del jefe
@@ -121,7 +123,7 @@ Detalle en `A21_PENDIENTES_CARGA_MODBUS_TCP_20261210.md` §5 y en el plan de sen
    - fijar `PLATFORM_DESIGNER_SHA` al commit del Designer de A21;
    - si cambia el VPP, volver a firmar con permiso y mover `PLATFORM_VPP_SHA`.
 4. **Taller:** gates `PENDING` / `IN_PROGRESS` de §3 (B2 de F0, F5, S3 T6/T7, U1 T6). Prueba de la guía con un usuario
-   (U4, diferida). JW-Bus: decisiones del jefe JB-D1..D5 (reporte) y JWB2 con 2 esclavos.
+   (U4, diferida). JW-Bus: JWB2 con 2 esclavos (confirma CHAIN, JB-D4); decisiones JB-D1..D5 aprobadas el 15/12.
 5. **Publicación:** feature de cierre (README de versión, `PRE_RELEASE.md`) → `…/main` → `release/v2.1.x`, con
    autorización. Tag del editor `jwplc-editor-v4.4.1-jwplc.1` y PDF del manual como adjunto de la Release.
 6. **Modelos futuros (ESP32-S3):** separar por modelo lo que hoy es del JWPLC Basic, empezando por lo que ya existe

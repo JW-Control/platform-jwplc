@@ -14,7 +14,7 @@ con JW-Bus v0. Sirve para decidir si conviene reemplazar el Remote I/O v2 (Modbu
 A21_JWB0_BANCO_COMPILA=PASS            # 6 variantes x 2 cores, sin errores ni avisos [ejecutado]
 A21_JWB1_BANCO_500K_EN_PLACA=PASS_PHYSICAL # juego B con GND: CHAIN x2,13 / x4,56; EXPMIX limpio, DIDO con eventos sueltos [ejecutado]
 A21_JWB2_ROBUSTEZ=PENDING
-A21_JWB3_DECISION_DEL_JEFE=PENDING
+A21_JWB3_DECISION_DEL_JEFE=PASS       # 15/12: JB-D1..D5 aprobadas; JB-D4 sujeta a JWB2
 ```
 
 En alpha.13 regía `DO_NOT_IMPLEMENT_JW_BUSIO_YET`. Este banco es el paso previo para levantarla o no.
@@ -195,17 +195,24 @@ coincide con Alpha14; los 5,160 ms de entonces no se repiten hoy. Queda por ver 
   `TEST_BAUD` y escalar `REPLY_TIMEOUT_US` y `CHAIN_SLOT_TIMEOUT_US` (a 115200, una respuesta AI de 16 bytes ya
   tarda ~1,4 ms).
 
-## 5. Decisiones para el jefe
+## 5. Decisiones del jefe (15/12/2026)
 
-| # | Pregunta | Propuesta |
+Aprobó las cinco propuestas del reporte (`A21_JW_BUS_REPORTE_JEFE_20261214.md` §10) tal como estaban:
+
+| # | Pregunta | Decisión |
 |---|---|---|
-| JB-D1 | ¿JW-Bus comparte el cable con sensores Modbus? | No. Segmento propio para expansiones: un segundo RS-485 en la v3, o el actual dedicado a expansiones con los sensores en otro puerto. Compartir obliga a un solo baudrate y, en CHAIN, las tramas van sin pausas que un equipo Modbus entienda |
-| JB-D2 | Direccionamiento y configuración | Mantener Modbus para descubrir y configurar (ID de fábrica 247, registros 224–236 del Remote I/O v2) y usar JW-Bus solo para el intercambio cíclico |
-| JB-D3 | Watchdog y valores seguros | Reusar los del Remote I/O v2 (`JWX_HR_WATCHDOG`, `JWX_HR_SAFE_*`) y tomar el OUT broadcast como latido |
-| JB-D4 | ¿POLL o CHAIN? | Decidir con JWB1–JWB2. CHAIN es más rápido, POLL más simple de diagnosticar |
-| JB-D5 | 4 Mbps con THVD1426 (v3) | Banco aparte cuando haya placa v3; la v2 (MAX13487E) llega a ~500 kbps |
+| JB-D1 | ¿JW-Bus comparte el cable con los sensores Modbus? | **No: segmento propio para expansiones.** En CHAIN las tramas van sin las pausas que necesita un equipo Modbus, y compartir obliga a un solo baudrate |
+| JB-D2 | Direccionamiento y configuración | **Modbus para descubrir y configurar** (ID 247, registros 224–236 del Remote I/O v2); **JW-Bus solo para el ciclo** |
+| JB-D3 | Watchdog y valores seguros | **Los del Remote I/O v2**; el OUT broadcast hace de latido |
+| JB-D4 | ¿POLL o CHAIN? | **CHAIN, si se confirma con 2 esclavos** (JWB2). POLL no justifica un protocolo nuevo |
+| JB-D5 | 4 Mbps con la v3 | **Medir aparte**, después de bajar la reacción por trama |
 
-## 6. Plan si se aprueba (después de JWB3)
+Consecuencias:
+- JWB4–JWB7 (integración) esperan a JWB2, que confirma JB-D4.
+- Bajar la reacción del ESP32 por trama pasa a ser trabajo propio: mejora CHAIN con varios módulos y es requisito de
+  JB-D5.
+
+## 6. Plan de integración (aprobado; JWB4 en adelante espera a JWB2)
 
 | Fase | Qué | Dónde |
 |---|---|---|
@@ -218,6 +225,17 @@ El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrad
 (`channelsByFormat`, bytes de configuración por slot).
 
 ## 7. Bitácora
+
+### 15/12/2026 · decisiones del jefe y causa de la regresión de RTU
+
+- El jefe aprobó JB-D1..D5 tal como se propusieron (§5). JB-D4 (CHAIN) queda sujeta a JWB2.
+- Regresión de RTU aislada [ejecutado]: el sketch de Alpha14 da 5,699 ms con las librerías RS-485 y Modbus RTU
+  precompiladas (`c7b23441`, 27/11) y **5,219 ms desde fuente** (Alpha14: 5,160). Mismo código, otra ubicación en
+  flash: desde fuente queda en `0x400d3…`, desde `.a` en `0x400f5…`; efecto de caché de flash [inferido].
+- Banco JW-Bus desde fuente (EXPMIX, 120 s, logs `s1..s3_*` en `Bus_JW/resultados_20261214/`): RTU 5,360 ms (8
+  timeouts), POLL 5,035 ms (2 timeouts), CHAIN 2,724 ms (9 rescates, 1 CRC, pico de 32 ms). CHAIN sigue en ~×2.
+- `pc/jwb_run.sh` acepta `JWB_LIBRARIES` para compilar con librerías desde fuente.
+- Propuesta: funciones críticas en IRAM, para que el tiempo no dependa del orden de enlace (reporte §7).
 
 ### 14/12/2026 · JWB1 en placa: corridas, dos bugs del banco y juego con GND
 

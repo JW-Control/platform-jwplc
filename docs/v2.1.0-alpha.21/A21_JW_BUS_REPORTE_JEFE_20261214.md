@@ -27,7 +27,8 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   placas reales, RTU y POLL no cambian, pero CHAIN suma un salto por módulo: estimado ×1,4–1,8 (mixtos) y ×3,0–3,7
   (DI/DO).
 
-- **Hallazgo aparte:** Modbus RTU es hoy ~10 % más lento que en Alpha14, con el mismo sketch de entonces (§7).
+- **Hallazgo aparte:** Modbus RTU es hoy ~9 % más lento que en Alpha14. La causa son las librerías RS-485 y
+  Modbus RTU precompiladas desde el 27/11: desde fuente vuelve a 5,22 ms (§7).
 - **El banco original no daba corridas limpias en este hardware.** Se corrigieron dos valores de tiempo, sin tocar el
   protocolo (§4).
 
@@ -189,17 +190,37 @@ Para diagnosticar quedaron configurables `JWB_RX_FIFO`, `JWB_TURNAROUND_US` y `T
 | CHAIN con varios módulos | Cada salto suma la reacción del módulo siguiente (~250 µs hoy). Con 8 módulos reales puede perder parte de la ventaja: hay que medirlo |
 | MAX13487E de la placa v2 | ~500 kbps como máximo. Pasar a 4 Mbps (THVD1426, v3) solo sirve si antes baja la reacción por trama |
 
-## 7. Hallazgo aparte: Modbus RTU ~10 % más lento que en Alpha14
+## 7. Hallazgo aparte: las librerías precompiladas hacen más lento a Modbus RTU (15/12)
 
-En Alpha14 R3, el patrón 2-2-2-2 dio 5,160 ms por scan. Hoy, en estas placas:
+En Alpha14 R3, el patrón 2-2-2-2 dio 5,160 ms por scan. Desde el 27/11 (commit `c7b23441`, para compilar más rápido),
+`JW_RS485`, `JWPLC_RS485`, `JW_ModbusRTU` y `JWPLC_ModbusRTU` se publican precompiladas (`.a`), y Alpha14 había
+medido con ellas compiladas desde fuente. El mismo sketch de Alpha14, en las mismas placas y con el mismo core:
 
-- el banco JW-Bus en modo RTU da 5,693 ms;
-- **el sketch original de Alpha14** (`tools/modbus-tcp-benchmark/firmware/a14_final_rtu_expmix_*`) da **5,699 ms**:
-  21 059 scans en 120 s, 0 errores, transacción máxima de 2624 µs.
+| Librerías RS-485 y Modbus RTU | Período de scan | Scans/s | Errores |
+|---|---|---|---|
+| `.a` precompiladas del package 2.1.0-alpha.20 | 5,699 ms | 175,5 | 0 |
+| **Desde fuente** | **5,219 ms** | **191,6** | 0 |
+| Alpha14 R3 (desde fuente, 02/10/2026) | 5,160 ms | 193,8 | 0 |
 
-El banco mide bien, y los 5,16 ms de Alpha14 no se repiten hoy con el mismo programa. El mínimo de ciclo coincide
-(4,9 ms); la diferencia son los picos de latencia. Puede venir del core actual o de las placas. Para saberlo, hay que
-correr el mismo sketch con el core de alpha.14. Afecta también a Modbus RTU en OpenPLC, no solo a esta comparación.
+**Causa:** el código no cambia (mismo `-Os`, misma placa), pero se ubica en otro lugar de la flash. Desde fuente, el
+código de RTU queda al principio (`0x400d3…`), junto al sketch; desde `.a`, el enlazador lo pone ~140 KB más adelante
+(`0x400f5…`). El ESP32 ejecuta la flash a través de una caché chica, y la ubicación cambia los fallos de caché del
+bucle de comunicación [inferido de las direcciones y los tiempos].
+
+En el banco JW-Bus (EXPMIX, 120 s), con las librerías desde fuente:
+- **RTU:** 5,693 → 5,360 ms (−6 %);
+- **POLL:** 5,098 → 5,035 ms (−1 %);
+- **CHAIN:** 2,675 → 2,724 ms (+2 %).
+
+La ventaja de CHAIN se mantiene en ~×2 (×1,97 desde fuente). La ubicación del código mueve los tiempos unos puntos,
+distinto para cada protocolo.
+
+**Esto afecta a todo el que use Modbus RTU con el package publicado, OpenPLC incluido.** Opciones:
+1. Volver a compilar desde fuente esas cuatro librerías: recupera el ~9 % y cuesta ~1,4 s de compilación por
+   librería en cada proyecto nuevo.
+2. **Poner las funciones críticas** de RS-485 y Modbus RTU (`task`, lectura y escritura del puerto, CRC) **en IRAM**
+   (`IRAM_ATTR`). El tiempo deja de depender del orden de enlace, se mantiene la compilación rápida y puede bajar
+   también la reacción por trama que limita a JW-Bus (JB-D5). Hay que medirlo.
 
 ## 8. Cómo encaja con lo que ya está en OpenPLC
 
@@ -239,7 +260,8 @@ No hay que tocar las placas mientras corre: un corte de USB invalida la corrida 
 ## 11. Próximos pasos
 
 1. **CHAIN con 2 esclavos** y con un esclavo desconectado en marcha (JWB2). Hace falta una tercera placa.
-2. **Regresión de RTU:** correr el sketch de Alpha14 con el core de alpha.14 para saber si es el core o las placas.
+2. **Precompiladas más lentas (§7):** probar las funciones críticas en IRAM y medir RTU y JW-Bus otra vez; si no
+   alcanza, volver esas cuatro librerías a fuente.
 3. **Picos de latencia del ESP32:** buscar su origen; condicionan el tiempo de ciclo garantizado de cualquier bus.
 4. **Integración, con el OK de JB-D1..D5:**
 
