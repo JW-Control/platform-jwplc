@@ -35,7 +35,10 @@ Tiempo de un ciclo completo de E/S de 8 módulos (escribir salidas y leer entrad
 - **Con el maestro haciendo todo** (16/12, JWC12, igual que Alpha14 R4–R6: Modbus TCP + FRAM + SD + pantalla + SPI):
   cada vuelta del programa tarda 1,525 ms sin TCP y ~2,37 ms con 500–1000 pedidos TCP/s, contra 7,5 y ~12,4 ms con
   RTU (×4,9 a ×5,2); sin errores. El tope de ~350–380 pedidos TCP/s, igual con los dos protocolos, venía del Wi-Fi
-  de la PC del banco (ping ~2 ms), no de la placa; falta confirmarlo con la PC por cable. Detalle en el plan §6.2g.
+  de la PC del banco (ping ~2 ms), no de la placa. Detalle en el plan §6.2g.
+- **Con la PC por cable** (15/12, JWC14): TCP sube a 752 pedidos/s con el bus en el núcleo 0, 795 a ritmo fijo de 2 ms
+  (0 saltados) y 679 con RTU, contra ~350 por Wi-Fi; latencia ~1,3 ms. Alpha14 llegaba a 974 (~1,0 ms): faltan ~0,3 ms
+  por pedido, igual con los dos protocolos (no es el bus); se busca si es la PC, el router o el paquete. Plan §6.2j.
 - **El bus en su propia tarea** (16/12, JWC13, con TCP 250 como el contrato de Alpha14): en el núcleo 0 el ciclo es
   1,319 ms y el peor 1,41 ms (×5,7 sobre Alpha14); a ritmo fijo de 10 ms y de 2 ms no saltó ningún periodo, aun con
   1000 pedidos TCP/s. En el mismo núcleo que el programa, con más prioridad, lo deja sin CPU. Al integrar, el motor va

@@ -149,6 +149,8 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    librerías del paquete instalado sin `precompiled=full`, para usarlas con `JWB_LIBRARIES=<destino>` (RTU como Alpha14:
    `JW_RS485 JWPLC_RS485 JW_ModbusRTU JWPLC_ModbusRTU`). El techo de ~350 req/s de TCP venía del Wi-Fi de la PC (ping
    ~2 ms), no de la placa: `pc/jwb_jwc14.sh` lo repite con la PC por cable (`ping` a la placa debe dar < 1 ms).
+   Resultado (15/12, JWC14): por cable 752 req/s (JW-Bus en el núcleo 0), 795 (a ritmo de 2 ms) y 679 (RTU), latencia
+   ~1,3 ms; Alpha14 llegaba a 974 (~1,0 ms): quedan ~0,3 ms por pedido que no pone el bus.
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

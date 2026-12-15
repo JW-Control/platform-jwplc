@@ -26,6 +26,7 @@ A21_JWC10_TAREA_SISTEMA=PASS_PHYSICAL # 15/12: los picos son de jwplcSystemTask;
 A21_JWC11_COMPARATIVO_ALPHA14=PASS_PHYSICAL # 16/12: montaje Alpha14 (1 esclavo, RTU desde fuente): A x4,55, B x4,09, AI/AO 8 x2,96, 16 modulos x4,22 (§6.2f)
 A21_JWC12_FULL_RUNTIME=PASS_PHYSICAL  # 16/12: maestro con TCP+FRAM+SD+pantalla+SPI: lazo 1,525/2,379/2,369 ms (TCP 0/500/1000) vs RTU 7,501/12,433/12,342 (x4,9-x5,2); 0 errores JW-Bus (§6.2g)
 A21_JWC13_TCP250_TAREA=PASS_PHYSICAL  # 16/12: bus en tarea propia en el nucleo 0: 1,319 ms max 1,41 con TCP 250 (Alpha14 7,569, x5,74); ritmo 10 ms y 2 ms con 0 saltados; nucleo 1 con prioridad deja sin CPU a loop() (§6.2h)
+A21_JWC14_TCP_CABLE=PASS_PHYSICAL     # 15/12: PC por cable: TCP 752/795/679 req/s (u1/u2/u3) vs ~350 por Wi-Fi, latencia ~1,3 ms; confirmada en parte: quedan ~0,3 ms por pedido vs Alpha14 (974) (§6.2j)
 A21_JWC5_BAUD_TOPE=PASS_PHYSICAL      # informativo: 1 Mbps EXPMIX 0,724 ms sin errores; DECISION: se queda en 500 kbps (ficha del MAX13487E) (§6.2e)
 A21_JWC8_COEXISTENCIA_MODBUS=DEFERRED # 15/12: el jefe descarta que convivan en el mismo par; el puerto es Modbus RTU o JW-Bus (JB-D8, §6.4)
 ```
@@ -591,7 +592,7 @@ de la UART lo despierta (`jwmisr::waitData`). Script `pc/jwb_jwc13.sh s a|b`, lo
   pedido son iguales con RTU, con JW-Bus en `loop()` y en tarea: no los pone el bus sino el Wi-Fi de la PC (§6.2i).
 - 0 errores de JW-Bus en todas las corridas; runtime sin fallas salvo s3.
 
-### 6.2i t1 · de dónde sale el techo de TCP (16/12) [ejecutado; falta confirmar por cable]
+### 6.2i t1 · de dónde sale el techo de TCP (16/12) [ejecutado; confirmado en parte por cable, §6.2j]
 
 En JWC12 y JWC13 TCP no pasó de ~350 req/s (~2,9 ms por pedido, un pedido en vuelo) con RTU, con JW-Bus en `loop()` y
 en tarea; Alpha14 R6 llegaba a 974 req/s (~1,0 ms) con la **misma** librería `JWPLC_ModbusTCP`, el mismo cliente y los
@@ -603,10 +604,38 @@ mismos ajustes del W5500 (26 MHz, reúso de FIFO, caché DLEN y copia de 64 byte
 - **La red de la PC:** la laptop del banco llega a la placa por **Wi-Fi** (Intel AX211). `ping -n 30` a la placa: media
   2 ms (1 a 5 ms); el ping lo contesta el W5500 por hardware, así que es solo red. De los ~2,9 ms por pedido, ~2 ms
   son el Wi-Fi y ~0,9 ms la placa: con un pedido en vuelo, ~345 req/s, lo medido. Alpha14 cuadra con PC por cable.
-- **Conclusión [inferido]:** el techo es del Wi-Fi de la PC, no del bus ni de la placa. Se confirma con JWC14
-  (`pc/jwb_jwc14.sh`) con la PC por cable. Logs en `Bus_JW/resultados_20261216_tcp_fuente/` (`RESUMEN_T1_TECHO_TCP.txt`).
+- **Conclusión:** el techo de ~350 req/s es del Wi-Fi de la PC, no del bus ni de la placa. **Resultado de JWC14
+  (§6.2j, 15/12):** por cable TCP sube a 680–795 req/s y la latencia baja a ~1,3 ms; confirmado en parte, porque
+  quedan ~0,3 ms por pedido frente a Alpha14. Logs en `Bus_JW/resultados_20261216_tcp_fuente/` (`RESUMEN_T1_TECHO_TCP.txt`).
 - Herramienta nueva: `pc/jwb_libs_fuente.sh <destino> <librería>...` arma las copias en modo fuente desde el paquete
   instalado (antes se armaban a mano en una carpeta temporal).
+
+### 6.2j JWC14 · TCP con la PC por cable (15/12) [ejecutado]
+
+Montaje de JWC13 (1 esclavo, patrón B, runtime completo, 120 s, TCP pedido 1000 req/s, FC03 de 125 registros, un
+pedido en vuelo) con otra laptop que llega a la placa por **cable** (Realtek PCIe GbE a 1 Gbps, por el router,
+Wi-Fi apagado; `Find-NetRoute` sale por Ethernet). `ping -n 30`: 0/0/0 ms, 0 % perdidos (por Wi-Fi: 1/2/5 ms).
+Maestro COM3, esclavo COM6, paquete jwplc 2.1.0-alpha.20, RTU desde fuente. Script `pc/jwb_jwc14.sh u`, logs en
+`Bus_JW/resultados_20261215_jwc14_cable/` (`RESUMEN_JWC14_TCP_CABLE.txt`):
+
+| Corrida | Configuración | Alpha14 R6 | Por Wi-Fi | **Por cable** | Lat. prom / p95 / p99 | Periodo / bus |
+|---|---|---|---|---|---|---|
+| u1 | JW-Bus, tarea en el núcleo 0 | 974 req/s, ~1,0 ms | s8: 346,3 req/s, 2,88 ms | **752,3 req/s** | 1,322 / 1,767 / 4,744 ms | 1,318 ms; bus máx. 1,405 ms |
+| u2 | u1 a ritmo fijo de 2 ms | — (ritmo 10 ms, 0,38 % saltados) | s9: 347,4 req/s | **795,0 req/s** | 1,253 / 1,626 / 4,740 ms | 2,000 ms, 0 saltados de 60 000 |
+| u3 | RTU en `loop()` | 974 req/s, 11,322 ms por scan | r5: 370 req/s, 12,342 ms | **679,3 req/s** | 1,466 / 2,079 / 4,744 ms | 15,208 ms (8 timeouts RTU) |
+
+- **El Wi-Fi ponía el techo de ~350 req/s:** por cable, con la misma placa y el mismo firmware, TCP sube ×2,17 (u1),
+  ×2,29 (u2) y ×1,84 (u3) y la latencia baja de ~2,9 a ~1,3 ms.
+- **Confirmado en parte:** no llega a los 900–1000 req/s de Alpha14 R6 (77 %, 82 % y 70 %). Quedan ~0,3 ms por pedido
+  (toda la distribución corrida: p95 1,77 ms contra 1,45 ms en R6), igual con JW-Bus y con RTU: no lo pone el bus
+  [inferido]. El firmware de R6 atiende TCP igual (el core, antes y después de cada `loop()`) y el cliente es el mismo
+  diseño (`a14_p5rtu_tcp_budget_frontier.run_paced_fc03`). Candidatos: la PC (plan de energía «Equilibrado»,
+  moderación de interrupciones y Energy Efficient Ethernet activos; Alpha14 ya vio caer TCP de ~998 a ~817 req/s con
+  la PC cargada, `A14_FINAL_HOST_IDLE_RECHECK_PREP_20261002.md`), el router o el paquete alpha.20. Pruebas en curso.
+- **El bus no se entera de TCP:** 1,314 ms en u1 (1,318 por Wi-Fi), 0 errores en las tres corridas, runtime sin fallas
+  (FRAM, SD 24/24, SPI, pantalla). JW-Bus 1,318 ms contra RTU hoy 15,208 ms (×11,5) y Alpha14 11,322 ms (×8,59).
+- Con RTU el scan por cable sale más largo que por Wi-Fi (15,2 contra 12,3 ms): atiende ~1,8 veces más pedidos TCP
+  mientras espera al bus.
 
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
@@ -692,6 +721,12 @@ en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 - **Velocidad:** 500 kbps fijos para JW-Bus (JWC5).
 
 ## 8. Bitácora
+
+### 15/12/2026 · JWC14: TCP con la PC por cable
+
+- Otra laptop, por cable (ping < 1 ms): TCP 752 / 795 / 679 req/s (JW-Bus en tarea / a 2 ms / RTU) contra ~350 por
+  Wi-Fi; latencia ~1,3 ms. El Wi-Fi era el techo; quedan ~0,3 ms por pedido frente a Alpha14 (974 req/s), igual con los
+  dos protocolos. Bus y runtime sin errores (§6.2j).
 
 ### 16/12/2026 · t1: el techo de TCP es el Wi-Fi de la PC
 
