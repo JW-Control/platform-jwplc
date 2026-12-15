@@ -29,6 +29,7 @@ static DRAM_ATTR uint8_t mine[NUM_SLOTS];
 static DRAM_ATTR uint8_t inLen[NUM_SLOTS];
 static DRAM_ATTR uint8_t outLen[NUM_SLOTS];
 static DRAM_ATTR uint8_t outOff[NUM_SLOTS];
+static DRAM_ATTR uint8_t outBytes = 0; // v1: seq + salidas de todos los slots
 static DRAM_ATTR uint8_t mem[NUM_SLOTS][SLOT_MEM];
 static DRAM_ATTR uint8_t outSeqOf[NUM_SLOTS];
 static DRAM_ATTR uint8_t outValid[NUM_SLOTS];
@@ -65,18 +66,31 @@ static IRAM_ATTR uint16_t crc16(const uint8_t *p, uint8_t n)
 static IRAM_ATTR void sendIn(uint8_t s)
 {
     uint8_t f[6 + 2 + SLOT_MEM];
+    const bool outOk = outValid[s] && outSeqOf[s] == lastSeq;
+#if JWB_TRAMA == 1
+    // v1: F9 | slot + bit7 estado | entradas | CRC (sobre toda la trama)
+    f[0] = JWB1_IN;
+    f[1] = (uint8_t)((s + 1) | (outOk ? 0x80 : 0x00));
+    for (uint8_t j = 0; j < inLen[s]; j++) f[2 + j] = mem[s][j];
+    const uint8_t body = 2 + inLen[s];
+    const uint16_t crc = crc16(f, body);
+    f[body] = (uint8_t)(crc & 0xFF);
+    f[body + 1] = (uint8_t)(crc >> 8);
+    const uint8_t n = body + 2;
+#else
     const uint8_t len = 2 + inLen[s];
     f[0] = JWB_SOF;
     f[1] = JWB_IN;
     f[2] = s + 1;
     f[3] = len;
     f[4] = lastSeq;
-    f[5] = (outValid[s] && outSeqOf[s] == lastSeq) ? 0x01 : 0x00;
+    f[5] = outOk ? 0x01 : 0x00;
     for (uint8_t j = 0; j < inLen[s]; j++) f[6 + j] = mem[s][j];
     const uint16_t crc = crc16(&f[1], 3 + len);
     f[4 + len] = (uint8_t)(crc & 0xFF);
     f[5 + len] = (uint8_t)(crc >> 8);
     const uint8_t n = 6 + len;
+#endif
     if (corruptNext)
     {
         f[n - 1] ^= 0xFF; // falla simulada: CRC malo
@@ -172,6 +186,50 @@ static IRAM_ATTR void onFrame(uint8_t type, uint8_t addr, uint8_t len, const uin
 #endif
 }
 
+#if JWB_TRAMA == 1
+// Parser v1: el largo sale de la tabla de slots (ver JwbParser1).
+static DRAM_ATTR uint16_t pneed = 0;
+static IRAM_ATTR void feed(uint8_t c, uint32_t cc)
+{
+    if (pn && (uint32_t)(cc - lastByteCc) > gapResetCycles)
+    {
+        pn = 0;
+        gapResets++;
+    }
+    lastByteCc = cc;
+    if (pn == 0)
+    {
+        if (c == JWB1_OUT) pneed = 3 + outBytes;
+        else if (c == JWB1_POLL) pneed = 5;
+        else if (c == JWB1_IN) pneed = 0;
+        else return;
+        pbuf[pn++] = c;
+        return;
+    }
+    pbuf[pn++] = c;
+    if (pn == 2 && pbuf[0] == JWB1_IN)
+    {
+        const uint8_t slot = c & 0x7F;
+        if (slot < 1 || slot > NUM_SLOTS)
+        {
+            pn = 0;
+            return;
+        }
+        pneed = 4 + inLen[slot - 1];
+    }
+    if (pneed == 0 || pn < pneed) return;
+    const uint16_t crc = crc16(pbuf, pneed - 2);
+    pn = 0;
+    if (pbuf[pneed - 2] != (uint8_t)(crc & 0xFF) || pbuf[pneed - 1] != (uint8_t)(crc >> 8))
+    {
+        crcErrors++;
+        return;
+    }
+    if (pbuf[0] == JWB1_OUT) onFrame(JWB_OUT, 0, pneed - 3, &pbuf[1]);
+    else if (pbuf[0] == JWB1_IN) onFrame(JWB_IN, pbuf[1] & 0x7F, pneed - 4, &pbuf[2]);
+    else onFrame(JWB_POLL, pbuf[1], 1, &pbuf[2]);
+}
+#else
 static IRAM_ATTR void feed(uint8_t c, uint32_t cc)
 {
     if (pn && (uint32_t)(cc - lastByteCc) > gapResetCycles)
@@ -200,6 +258,7 @@ static IRAM_ATTR void feed(uint8_t c, uint32_t cc)
         onFrame(pbuf[1], pbuf[2], l, &pbuf[4]);
     }
 }
+#endif
 
 static void IRAM_ATTR isr(void *)
 {
@@ -243,6 +302,7 @@ static bool begin(uint32_t baud)
         inLen[s] = d.inLen;
         outLen[s] = d.outLen;
         outOff[s] = jwbOutOffset(s);
+        outBytes = jwbOutOffset(NUM_SLOTS);
         for (uint8_t j = 0; j < SLOT_MEM; j++) mem[s][j] = initialPattern(s, j);
     }
     gapResetCycles = (uint32_t)JWB_GAP_RESET_US * getCpuFrequencyMhz();

@@ -228,6 +228,96 @@ static inline uint8_t jwbOutOffset(uint8_t slot)
     return off;
 }
 
+// ================= JWC3: trama v1 corta (JWB_TRAMA=1) =======================
+// El primer byte es una direccion Modbus reservada (248-255): ningun equipo
+// Modbus la atiende, asi la trama puede compartir el par con sensores (plan
+// §6.4). El largo no viaja: sale de la tabla de slots, igual en todos los equipos.
+//   OUT : F8 | seq | salidas de todos los slots en orden | CRC
+//   IN  : F9 | slot (1..127) + bit7 = salidas de este ciclo recibidas | entradas | CRC
+//   POLL: FA | slot | seq | CRC   (consulta y rescate)
+// CRC16 Modbus sobre toda la trama, como en Modbus RTU. Sobrecarga: IN 4 B
+// (v0: 8), OUT 3 B + seq (v0: 6 + seq), POLL 5 B (v0: 6-7).
+#ifndef JWB_TRAMA
+#define JWB_TRAMA 0
+#endif
+static constexpr uint8_t JWB1_OUT = 0xF8;
+static constexpr uint8_t JWB1_IN = 0xF9;
+static constexpr uint8_t JWB1_POLL = 0xFA;
+
+static inline uint8_t jwb1OutBytes() // seq + salidas de todos los slots
+{
+    return jwbOutOffset(NUM_SLOTS);
+}
+
+// buf = first | body | CRC (sobre first + body). Devuelve el tamano.
+static inline size_t jwb1Build(uint8_t *buf, uint8_t first, const uint8_t *body, uint8_t n)
+{
+    buf[0] = first;
+    if (n) memcpy(&buf[1], body, n);
+    const uint16_t crc = jwbCrc16(buf, 1 + n);
+    buf[1 + n] = (uint8_t)(crc & 0xFF);
+    buf[2 + n] = (uint8_t)(crc >> 8);
+    return 3 + n;
+}
+
+// Parser v1 con la misma salida que JwbParser: type (JWB_OUT/JWB_IN/JWB_POLL),
+// addr (0 en OUT, slot+1 en IN/POLL), len y payload. OUT: payload = seq +
+// salidas (igual que v0). IN: payload = entradas y 'status' = bit7. POLL:
+// payload[0] = seq, len 1.
+struct JwbParser1
+{
+    uint8_t buf[4 + JWB_MAX_PAYLOAD];
+    uint16_t n = 0, need = 0;
+    uint32_t lastByteUs = 0;
+    uint32_t crcErrors = 0;
+    uint32_t gapResets = 0;
+    uint8_t type = 0, addr = 0, len = 0, status = 0;
+    const uint8_t *payload = nullptr;
+
+    void reset() { n = 0; }
+
+    bool feed(uint8_t c, uint32_t nowUs, uint32_t gapResetUs = JWB_GAP_RESET_US)
+    {
+        if (n && (uint32_t)(nowUs - lastByteUs) > gapResetUs)
+        {
+            n = 0;
+            gapResets++;
+        }
+        lastByteUs = nowUs;
+        if (n == 0)
+        {
+            if (c == JWB1_OUT) need = 3 + jwb1OutBytes();
+            else if (c == JWB1_POLL) need = 5;
+            else if (c == JWB1_IN) need = 0; // se sabe con el byte de slot
+            else return false;
+            buf[n++] = c;
+            return false;
+        }
+        buf[n++] = c;
+        if (n == 2 && buf[0] == JWB1_IN)
+        {
+            const uint8_t slot = c & 0x7F;
+            if (slot < 1 || slot > NUM_SLOTS) { n = 0; return false; }
+            need = 4 + slotDef(slot - 1).inLen;
+        }
+        if (need == 0 || n < need) return false;
+        const uint16_t crc = jwbCrc16(buf, need - 2);
+        const bool ok = buf[need - 2] == (uint8_t)(crc & 0xFF) && buf[need - 1] == (uint8_t)(crc >> 8);
+        n = 0;
+        if (!ok) { crcErrors++; return false; }
+        if (buf[0] == JWB1_OUT) { type = JWB_OUT; addr = 0; payload = &buf[1]; len = need - 3; status = 0; }
+        else if (buf[0] == JWB1_IN) { type = JWB_IN; addr = buf[1] & 0x7F; status = buf[1] >> 7; payload = &buf[2]; len = need - 4; }
+        else { type = JWB_POLL; addr = buf[1]; payload = &buf[2]; len = 1; status = 0; }
+        return true;
+    }
+};
+
+#if JWB_TRAMA == 1
+using JwbParserT = JwbParser1;
+#else
+using JwbParserT = JwbParser;
+#endif
+
 static inline const char *protocolName()
 {
 #if TEST_PROTOCOL == PROTO_RTU

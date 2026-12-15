@@ -86,7 +86,7 @@ static void printStats(const char *tag, uint32_t elapsedMs)
                   (unsigned long)st.timeouts, (unsigned long)st.verifyFails,
                   (unsigned long)st.seqFails, (unsigned long)st.recoveries);
 #if TEST_PROTOCOL == PROTO_JWBUS
-    extern JwbParser parser;
+    extern JwbParserT parser;
     Serial.printf(" | crc=%lu gapResets=%lu", (unsigned long)parser.crcErrors, (unsigned long)parser.gapResets);
 #endif
     Serial.println();
@@ -228,12 +228,33 @@ static bool runCycle()
 
 #else
 // ============================== JW-Bus ======================================
-JwbParser parser;
+JwbParserT parser;
+
+// Tiempo en el cable de cada trama segun el formato (JWB_TRAMA).
+#if JWB_TRAMA == 1
+static constexpr uint32_t WIRE_IN_OVH = 4, WIRE_OUT_OVH = 3, WIRE_POLL = 5;
+#else
+static constexpr uint32_t WIRE_IN_OVH = 8, WIRE_OUT_OVH = 6, WIRE_POLL = 6;
+#endif
 
 static void sendFrame(uint8_t type, uint8_t addr, const uint8_t *p, uint8_t len)
 {
     uint8_t frame[6 + JWB_MAX_PAYLOAD];
+#if JWB_TRAMA == 1
+    // v1: OUT = F8|seq+salidas|CRC; POLL = FA|slot|seq|CRC (siempre con seq).
+    size_t n;
+    if (type == JWB_OUT)
+    {
+        n = jwb1Build(frame, JWB1_OUT, p, len);
+    }
+    else
+    {
+        const uint8_t body[2] = {addr, (uint8_t)seq};
+        n = jwb1Build(frame, JWB1_POLL, body, 2);
+    }
+#else
     const size_t n = jwbBuild(frame, type, addr, p, len);
+#endif
     if (JWB_TURNAROUND_US) delayMicroseconds(JWB_TURNAROUND_US);
     JWPLC_RS485.write(frame, n); // bloqueante hasta el ultimo bit
 }
@@ -282,10 +303,17 @@ static bool waitSlot(uint8_t want, uint32_t timeoutUs, bool quietRestart)
             if (gotIn[s]) continue; // repetida
             const SlotDef d = slotDef(s);
             bool ok = true;
+#if JWB_TRAMA == 1
+            // v1: sin seq en la IN; el bit de estado dice si llegaron las salidas de este ciclo.
+            if (parser.len != d.inLen) ok = false;
+            else if (d.outLen && !parser.status) { st.verifyFails++; ok = false; }
+            else if (!verifyInputs(s, parser.payload, d.inLen)) { st.verifyFails++; ok = false; }
+#else
             if (parser.len != 2 + d.inLen) ok = false;
             else if (parser.payload[0] != (uint8_t)seq) { st.seqFails++; ok = false; }
             else if (d.outLen && !(parser.payload[1] & 0x01)) { st.verifyFails++; ok = false; }
             else if (!verifyInputs(s, &parser.payload[2], d.inLen)) { st.verifyFails++; ok = false; }
+#endif
             gotIn[s] = true;
             okIn[s] = ok;
             arriveUs[s] = micros();
@@ -315,7 +343,7 @@ static bool runCycle()
     sendFrame(JWB_OUT, 0, p, len);
 #if JWB_DESGLOSE
     const uint32_t tNow = micros();
-    curOut = (int32_t)(tNow - tMark) - (int32_t)((6 + len) * BYTE_US);
+    curOut = (int32_t)(tNow - tMark) - (int32_t)((WIRE_OUT_OVH + len) * BYTE_US);
     tMark = tNow;
 #endif
 
@@ -324,7 +352,7 @@ static bool runCycle()
     bool allOk = true;
     for (uint8_t s = 0; s < NUM_SLOTS; s++)
     {
-        uint32_t wireUs = (8 + slotDef(s).inLen) * BYTE_US;
+        uint32_t wireUs = (WIRE_IN_OVH + slotDef(s).inLen) * BYTE_US;
 #if JWBUS_MODE == JWBUS_MODE_CHAIN
         // 2b) Respuestas encadenadas; si un slot falta con el bus en silencio, se
         // consulta a mano. El POLL de rescate lleva seq: el esclavo que perdio el
@@ -335,13 +363,13 @@ static bool runCycle()
             const uint8_t seq8 = (uint8_t)seq;
             sendFrame(JWB_POLL, s + 1, &seq8, 1);
             if (!waitSlot(s, REPLY_TIMEOUT_US, false)) st.timeouts++;
-            wireUs += 7 * BYTE_US;
+            wireUs += (WIRE_POLL + (JWB_TRAMA == 1 ? 0 : 1)) * BYTE_US;
         }
 #else
         // 2a) Consulta slot por slot.
         sendFrame(JWB_POLL, s + 1, nullptr, 0);
         if (!waitSlot(s, REPLY_TIMEOUT_US, false)) st.timeouts++;
-        wireUs += 6 * BYTE_US;
+        wireUs += WIRE_POLL * BYTE_US;
 #endif
 #if JWB_DESGLOSE
         // Desde el evento anterior (fin del OUT o llegada de la IN anterior).

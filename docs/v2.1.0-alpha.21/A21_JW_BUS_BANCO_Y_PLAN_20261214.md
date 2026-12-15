@@ -19,7 +19,7 @@ A21_JWC_CARACTERIZACION=IN_PROGRESS   # el jefe pide caracterizar y mejorar JW-B
 A21_JWC1_DESGLOSE=PASS_PHYSICAL       # 15/12: reaccion al OUT ~260 us, salto entre placas ~165 us, misma placa ~65 us (§6.1)
 A21_JWC2_PICOS=PASS_PHYSICAL          # 15/12: no son las lineas PARCIAL; los maximos de 25-38 ms eran rescates en cascada
 A21_JWC6_RESCATE_SIN_CASCADA=PASS_PHYSICAL # 15/12: 1 rescate por falla (antes ~4); max 8,3 ms sin fallas (antes 37,9)
-A21_JWC3_TRAMA_IN_CORTA=PENDING
+A21_JWC3_TRAMA_IN_CORTA=PASS_PHYSICAL # 15/12: trama v1 (JWB_TRAMA=1) + JWC4: EXPMIX 1,475 ms (x3,96), DIDO 1,226 ms (x8,97); formato a aprobar (JB-D6)
 A21_JWC4_ISR_PROPIA=PASS_PHYSICAL     # 15/12: esclavo por interrupcion propia: CHAIN EXPMIX 2,186 ms (x2,67), DIDO 1,977 ms (x5,56)
 A21_JWC5_BAUD_TOPE=PENDING
 A21_JWC8_COEXISTENCIA_MODBUS=PENDING  # version ESP32-S3: sensores Modbus y expansiones JW-Bus en el mismo par (§6.4)
@@ -379,6 +379,38 @@ Resultados (`pc/jwb_jwc4.sh`, 2 esclavos, logs en `Bus_JW/resultados_20261215_jw
   por ganar: menos bytes (JWC3, −0,64 ms), maestro por interrupción (~−0,2 ms) y más velocidad (JWC5).
 - Los pocos máximos de 7–11 ms son un solo rescate (3 ms de silencio + consulta) o el ciclo de arranque.
 
+### 6.2b JWC3 · trama v1 corta (15/12) [ejecutado]
+
+Formato en `jwbus_test_common.h` (`JWB_TRAMA=1`; maestro y esclavo por interrupción). El primer byte es una dirección
+Modbus reservada, así la trama sirve también para compartir el par con sensores (§6.4, JB-D6):
+
+| Trama | v0 | v1 | Bytes de sobrecarga |
+|---|---|---|---|
+| OUT | `A5 10 00 len seq salidas CRC` | `F8 seq salidas CRC` | 7 → 4 (con seq) |
+| IN | `A5 21 slot len seq estado entradas CRC` | `F9 slot+estado(bit7) entradas CRC` | 8 → 4 |
+| POLL | `A5 20 slot len [seq] CRC` | `FA slot seq CRC` | 6–7 → 5 |
+
+CRC16 Modbus sobre toda la trama. El largo no viaja: cada equipo lo saca de la tabla de slots (en el sistema real,
+la configura Modbus según JB-D2). La IN ya no lleva `seq`: el bit de estado dice si llegaron las salidas de este
+ciclo; el POLL de rescate sí lo lleva para detectar el OUT perdido.
+
+Resultados (`pc/jwb_jwc3.sh`, 2 esclavos por interrupción, logs en `Bus_JW/resultados_20261215_jwc3/`):
+
+| Corrida | v0 + JWC4 | **v1 + JWC4** | vs RTU (2 placas) |
+|---|---|---|---|
+| CHAIN EXPMIX, 120 s | i1: 2,186 ms | **k1: 1,475 ms** (p99 2,01; máx 5,0; 77 530/77 530 buenos) | **×3,96** |
+| CHAIN DIDO, 120 s | i2: 1,977 ms | **k2: 1,226 ms** (p99 1,72; máx 7,2; 95 643/95 643) | **×8,97** |
+| Falla sin OUT cada 500, 60 s | i4: 2,193 ms | k3: 1,481 ms; 77 fallas, 80 rescates, verify = 4 × 77 | — |
+| IN con CRC malo cada 500, 60 s | — | k4: 1,482 ms; 77 CRC, 80 rescates, **verify 0, todos los ciclos buenos** | — |
+
+- Ahorro medido: −0,71 ms (EXPMIX) y −0,75 ms (DIDO), algo más que lo calculado (−0,64 ms) porque el OUT también se
+  acortó.
+- k4 confirma en placa el estado por ciclo (§6.1, punto 3): la IN reenviada por rescate ya no marca `verify`.
+- Desglose (k5, 1,605 ms con `JWB_DESGLOSE`): cable 1,28 ms; envío del OUT ~75 µs, primera IN ~120 µs y saltos
+  0–45 µs (p50 10–30 µs). **El peor ciclo (5,6 ms) fue el maestro trabado ~5 ms en `write()`+`flush()` del OUT**:
+  sin rescates, los picos que quedan son del maestro (driver de Arduino). Siguiente paso natural: maestro por
+  interrupción, como el esclavo.
+
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
 El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU medido en Alpha14). Contra este banco:
@@ -445,6 +477,12 @@ El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrad
 (`channelsByFormat`, bytes de configuración por slot).
 
 ## 8. Bitácora
+
+### 15/12/2026 · JWC4 y JWC3 en placa
+
+- JWC4 (esclavo por interrupción): CHAIN EXPMIX 2,186 ms y DIDO 1,977 ms con 2 placas (§6.2).
+- JWC3 (trama v1 corta) sobre JWC4: EXPMIX 1,475 ms (×3,96 sobre RTU) y DIDO 1,226 ms (×8,97), sin ciclos malos
+  sin fallas y con un rescate por falla simulada (§6.2b). El formato v1 queda para aprobación del jefe (JB-D6).
 
 ### 15/12/2026 · JWC4 en código, reporte de Alpha14 y ESP32-S3
 

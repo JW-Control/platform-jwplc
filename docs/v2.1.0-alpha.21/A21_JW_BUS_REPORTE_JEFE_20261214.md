@@ -48,6 +48,17 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   El hueco entre respuestas de placas distintas bajó de ~165 µs a 0–20 µs y todos los ciclos salieron buenos. El
   ciclo ya es casi todo tiempo de bytes en el cable.
 
+- **Trama corta (JWC3, 15/12), sobre JWC4: el resultado actual.** Respuesta con 4 bytes de sobrecarga en vez de 8,
+  y el primer byte es una dirección Modbus reservada (F8/F9/FA), pensada para compartir el conector con sensores:
+
+  | Perfil | Modbus RTU | **JW-Bus CHAIN hoy** | Ganancia | Ciclos por segundo |
+  |---|---|---|---|---|
+  | Módulos mixtos | 5,838 ms | **1,475 ms** | **×3,96** | ~680 |
+  | 8 módulos DI/DO | 10,994 ms | **1,226 ms** | **×8,97** | ~815 |
+
+  Con fallas provocadas (un módulo que pierde el OUT o manda una respuesta dañada cada 500 ciclos) se recupera con un
+  solo rescate por falla y el promedio no cambia. **El formato nuevo necesita su aprobación (JB-D6).**
+
 - **Hallazgo aparte:** Modbus RTU es hoy ~9 % más lento que en Alpha14. La causa son las librerías RS-485 y
   Modbus RTU precompiladas desde el 27/11: desde fuente vuelve a 5,22 ms (§7).
 - **El banco original no daba corridas limpias en este hardware.** Se corrigieron dos valores de tiempo, sin tocar el
@@ -298,13 +309,14 @@ Aclaraciones del 15/12:
    |---|---|---|
    | JWC1 | Desglose del ciclo: tiempo de cada trama, cada salto y la cola entre ciclos | **Hecho (15/12):** reacción al OUT ~260 µs, salto entre placas ~165 µs, misma placa ~65 µs |
    | JWC2 | Picos: correr sin los mensajes por USB y ver si bajan el máximo y los rescates | **Hecho:** los mensajes no influyen; los picos eran rescates en cascada |
-   | JWC3 | Trama de respuesta corta (4 bytes de sobrecarga en vez de 8). Cambia el formato: se trae al jefe | Pendiente. −0,64 ms: mixtos ×2,3, DI/DO ×4,7 |
+   | JWC3 | Trama de respuesta corta (4 bytes de sobrecarga en vez de 8). Cambia el formato: se trae al jefe | **Hecho en banco:** −0,7 ms; mixtos ×3,96, DI/DO ×8,97. Falta aprobar el formato (JB-D6) |
    | JWC4 | Reacción por interrupción propia en el esclavo, sin el driver de Arduino | **Hecho:** −1,0 ms; mixtos ×2,67, DI/DO ×5,56 |
    | JWC5 | Velocidad tope del transceptor actual (1–2 Mbps, informativo) | Pendiente |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 
-   Con JWC3 sobre JWC4, CHAIN con módulos mixtos bajaría de 2,19 ms a ~1,55 ms (×3,8 sobre RTU) [estimado].
-   Detalle de JWC1, JWC2 y el rescate en el plan §6.1; JWC4 en §6.2.
+   Lo que queda: el maestro todavía usa el driver de Arduino (~0,2 ms por ciclo y algún pico de ~5 ms al enviar el
+   OUT); pasarlo a interrupción como el esclavo es el siguiente paso. Detalle en el plan §6.1 (JWC1, JWC2 y rescate),
+   §6.2 (JWC4) y §6.2b (JWC3).
 
    **Sensores y expansiones en el mismo conector (versión ESP32-S3):** requisitos y propuesta en el plan §6.4. Hay que
    decidir el formato (JB-D6: tramas JW-Bus como tramas Modbus a una dirección reservada, para que los sensores las

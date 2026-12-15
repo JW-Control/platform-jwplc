@@ -113,3 +113,6 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    configura la UART2 sin el driver de Arduino/IDF, lee el FIFO en una interrupción (nivel 3, código en IRAM) y
    responde escribiendo la IN directo en el FIFO de TX. Misma lógica de CHAIN, POLL, rescate y fallas. El maestro
    no cambia. Script: `pc/jwb_jwc4.sh`.
+8. **Trama v1 corta** (`JWB_TRAMA=1`, JWC3, maestro + esclavo con `JWB_ISR=1`): `F8 seq salidas CRC` /
+   `F9 slot+estado entradas CRC` / `FA slot seq CRC`, CRC Modbus sobre toda la trama y largo por tabla de slots.
+   Script: `pc/jwb_jwc3.sh`.

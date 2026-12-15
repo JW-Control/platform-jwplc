@@ -70,6 +70,8 @@ static uint32_t lastFrameMs = 0;
 
 #if JWB_ISR
 #include "jwbus_slave_isr.h"
+#elif JWB_TRAMA == 1
+#error "JWB_TRAMA=1 (trama v1, JWC3) solo esta en el esclavo por interrupcion: compilar con -DJWB_ISR=1"
 #endif
 
 #if JWB_DESGLOSE
