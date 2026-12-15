@@ -20,7 +20,7 @@ A21_JWC1_DESGLOSE=PASS_PHYSICAL       # 15/12: reaccion al OUT ~260 us, salto en
 A21_JWC2_PICOS=PASS_PHYSICAL          # 15/12: no son las lineas PARCIAL; los maximos de 25-38 ms eran rescates en cascada
 A21_JWC6_RESCATE_SIN_CASCADA=PASS_PHYSICAL # 15/12: 1 rescate por falla (antes ~4); max 8,3 ms sin fallas (antes 37,9)
 A21_JWC3_TRAMA_IN_CORTA=PENDING
-A21_JWC4_ISR_PROPIA=PENDING
+A21_JWC4_ISR_PROPIA=IN_PROGRESS       # 15/12: esclavo por interrupcion propia compilado (JWB_ISR=1); falta medir en placa (pc/jwb_jwc4.sh)
 A21_JWC5_BAUD_TOPE=PENDING
 ```
 
@@ -349,6 +349,48 @@ Sin fallas, con el arreglo:
 El arreglo no frena el caso normal y quita los máximos de 25–38 ms. Una trama perdida cuesta ahora ~3–4 ms (la
 espera de 3 ms más el rescate). Bajar esa espera requiere primero bajar la variación de los huecos (JWC4).
 
+### 6.2 JWC4 · esclavo por interrupción propia (15/12) [compilado; sin corrida en placa]
+
+`JWBusTest_Slave/jwbus_slave_isr.h`, activado con `-DJWB_ISR=1` (solo el esclavo). Configura la UART2 (pines 16/17
+del RS-485) con `uart_param_config` y `uart_set_pin` sin instalar el driver, y registra una interrupción de nivel 3
+con `esp_intr_alloc`. La interrupción salta con cada byte (`rxfifo_full_thr = 1`), lee el FIFO con `uart_ll_*`, arma
+la trama y, si le toca, escribe la IN en el FIFO de TX en la misma interrupción. La interrupción, la cadena y el CRC
+quedan en IRAM y los datos en DRAM [visto con `nm`]. `loop()` solo imprime contadores y la duración de la
+interrupción. Misma lógica que el esclavo normal: CHAIN, POLL, rescate con `seq`, estado por ciclo y fallas
+simuladas.
+
+Esperado [inferido]: la reacción al OUT y los huecos entre placas pasan de ~260 y ~165 µs a decenas de µs. El maestro
+sigue con el driver, así que su propio costo (envío del OUT ~115 µs y recepción) no cambia. Medición propuesta:
+`pc/jwb_jwc4.sh` (5 corridas, ~15 min) contra h3, h4, e2 y h1.
+
+### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
+
+El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU medido en Alpha14). Contra este banco:
+
+- **El RTU del banco ya es el perfil FAST** (500 kbps 8N1, ASYNC, gap 100 µs, QUEUED, BULK, STRUCTURAL en el esclavo,
+  FIFO 9/8): JW-Bus se compara contra el mejor RTU medido, no contra el default.
+- **Sus 5,2 ms (mezcla B) hoy salen 5,7 ms** con el package actual, por las librerías RS-485/Modbus precompiladas
+  (§8, 15/12). Desde fuente vuelve a 5,22 ms. El reporte no lo sabe; si se adopta el perfil FAST, hay que resolver
+  `A21_RTU_PRECOMPILADAS_LENTAS` antes.
+- **«JW Bus con `begin()` va a 19200 8E1» no aplica:** JW-Bus no usa `JWPLC_ModbusRTU`; va sobre `JWPLC_RS485` a 500
+  kbps 8N1 (y con JWC4, sobre la UART directa).
+- **230400 no sirve** (divisor de reloj de la UART): para JWC5 conviene probar 1 y 2 Mbps, divisores exactos del reloj
+  APB de 80 MHz.
+- **Con el runtime completo el RTU pierde ~24 %** (5,0 → 6,2 ms; más con Modbus TCP). Este banco corre sin runtime:
+  falta medir JW-Bus con el runtime completo en el maestro (propuesta JWC7). Los esclavos son módulos dedicados.
+- **Expansión caída:** en RTU su timeout de 25 ms frena el ciclo. En CHAIN cuesta ~6 ms por slot y ciclo (3 ms de
+  silencio + POLL + 3 ms): hay que sacarla del ciclo y consultarla cada tanto (JWC6, con JB-D3).
+- **Multidrop real pendiente** también aquí: terminación de 120 Ω, polarización y largo del cable a 500 kbps.
+
+### 6.4 Nueva indicación del jefe (15/12, por confirmar)
+
+Para una versión futura con **ESP32-S3** («para mucho más después»), el jefe plantea tener Modbus RTU y JW-Bus en la
+misma placa, con JW-Bus especializado en los módulos de expansión. Falta confirmar si es **un solo par A/B
+compartido** o **dos puertos RS-485** (uno por protocolo). Si es el mismo cable, choca con JB-D1: los sensores
+Modbus suelen ir a 9600–115200 (todo el bus tendría que bajar a esa velocidad), necesitan 3,5 caracteres de silencio
+entre tramas (CHAIN no los deja) y verían `A5` como la dirección Modbus 165. Por ahora el banco sigue validando el
+concepto en el RS-485 actual (§5).
+
 ## 7. Plan de integración (aprobado; va después de §6)
 
 | Fase | Qué | Dónde |
@@ -362,6 +404,12 @@ El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrad
 (`channelsByFormat`, bytes de configuración por slot).
 
 ## 8. Bitácora
+
+### 15/12/2026 · JWC4 en código, reporte de Alpha14 y ESP32-S3
+
+- JWC4: esclavo por interrupción propia compilado en todas sus variantes; falta la corrida en placa (§6.2).
+- Revisado el reporte de Alpha14 que envió el jefe (§6.3) y anotada su indicación sobre la versión con ESP32-S3,
+  pendiente de aclarar (§6.4).
 
 ### 15/12/2026 · JWC1, JWC2 y rescate sin cascada
 

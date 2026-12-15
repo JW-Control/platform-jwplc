@@ -109,3 +109,7 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
 6. **Fallas simuladas** (JWC6): `JWB_FALLA_CADA=N` (cada N OUT), `JWB_FALLA_TIPO` (1 = el equipo no recibe el OUT;
    2 = su primera IN del ciclo con CRC malo) y `JWB_FALLA_EQUIPO` (1). Scripts: `pc/jwb_jwc12.sh` y
    `pc/jwb_cascada.sh`.
+7. **Esclavo por interrupción propia** (`JWB_ISR=1`, JWC4, solo esclavo y solo JW-Bus): `JWBusTest_Slave/jwbus_slave_isr.h`
+   configura la UART2 sin el driver de Arduino/IDF, lee el FIFO en una interrupción (nivel 3, código en IRAM) y
+   responde escribiendo la IN directo en el FIFO de TX. Misma lógica de CHAIN, POLL, rescate y fallas. El maestro
+   no cambia. Script: `pc/jwb_jwc4.sh`.

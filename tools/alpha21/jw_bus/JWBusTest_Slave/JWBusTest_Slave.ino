@@ -20,6 +20,12 @@
 #define MY_DEVICE 0
 #endif
 
+// JWC4: 1 = el esclavo JW-Bus se atiende con una interrupcion propia de la UART
+// (jwbus_slave_isr.h), sin el driver de Arduino/IDF. 0 = loop() + JWPLC_RS485.
+#ifndef JWB_ISR
+#define JWB_ISR 0
+#endif
+
 #include "jwbus_test_common.h"
 #include <JWPLC_RS485.h>
 #if TEST_PROTOCOL == PROTO_RTU
@@ -61,6 +67,10 @@ static constexpr bool FALLAS_AQUI = JWB_FALLA_CADA > 0 && MY_DEVICE == JWB_FALLA
 static uint32_t fallas = 0;
 static bool corruptNext = false;
 static uint32_t lastFrameMs = 0;
+
+#if JWB_ISR
+#include "jwbus_slave_isr.h"
+#endif
 
 #if JWB_DESGLOSE
 // JWC1: extra de cada envio (write()+flush() menos el cable) y tiempo fuera de
@@ -211,6 +221,12 @@ void setup()
         return;
     }
     JWPLC_RS485.serial().setRxFIFOFull(8); // FIFO esclavo 8 (Alpha14)
+#elif JWB_ISR
+    if (!jwisr::begin(TEST_BAUD))
+    {
+        Serial.println("JWB_ISR begin FAIL");
+        return;
+    }
 #else
     if (!JWPLC_RS485.begin(TEST_BAUD, TEST_SERIAL_CONFIG))
     {
@@ -239,6 +255,9 @@ void loop()
 {
 #if TEST_PROTOCOL == PROTO_RTU
     JWPLC_ModbusRTU.task();
+#elif JWB_ISR
+    jwisr::service(); // todo el bus va en la interrupcion; aqui solo se imprime
+    delay(1);
 #else
 #if JWB_DESGLOSE
     static uint32_t loopEndUs = 0;
