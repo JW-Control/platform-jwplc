@@ -49,7 +49,7 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   ciclo ya es casi todo tiempo de bytes en el cable.
 
 - **Trama corta (JWC3, 15/12), sobre JWC4: el resultado actual.** Respuesta con 4 bytes de sobrecarga en vez de 8,
-  y el primer byte es una dirección Modbus reservada (F8/F9/FA), pensada para compartir el conector con sensores:
+  y el primer byte es una dirección Modbus reservada (F8/F9/FA), que un sensor Modbus conectado por error ignora:
 
   | Perfil | Modbus RTU | **JW-Bus CHAIN hoy** | Ganancia | Ciclos por segundo |
   |---|---|---|---|---|
@@ -74,6 +74,10 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   quedaron entre 1,339 y 1,504 ms; con ella, el peor ciclo fue 6,6 ms. Lo que más pesa: la E/S (0,66 ms cada 20 ms),
   el RTC (2,5 ms cada segundo) y algún redibujo largo de la pantalla (hasta 5,6 ms). **Al integrar, el bus irá en su
   propia tarea o en el otro núcleo** para no depender de ella.
+
+- **1 Mbps, informativo (JWC5, 15/12).** A 1 Mbps el ciclo de módulos mixtos bajó a 0,724 ms (DI/DO 0,604 ms) sin
+  errores en este banco. **Por su decisión, JW-Bus se queda en 500 kbps**, como especifica la ficha del transceptor;
+  2 Mbps no se probó.
 
 - **Hallazgo aparte:** Modbus RTU es hoy ~9 % más lento que en Alpha14. La causa son las librerías RS-485 y
   Modbus RTU precompiladas desde el 27/11: desde fuente vuelve a 5,22 ms (§7).
@@ -344,6 +348,7 @@ slots (~3 ms cada uno) y ese ciclo llegaba a 25–38 ms. Ahora es un rescate por
 | k1–k5 | JWC3: trama corta v1 sobre JWC4 | `jwb_jwc3.sh k` | `resultados_20261215_jwc3/` |
 | m1–m4 | JWC9: maestro por interrupción, con trama v1 y esclavos por interrupción | `jwb_maestro_isr.sh m` | `resultados_20261215_maestro_isr/` |
 | n1–n2 | JWC10: el mismo m1 con la tarea del sistema perfilada (n1) y detenida (n2) | `jwb_jwc10.sh n` | `resultados_20261215_jwc10/` |
+| p1–p2 | JWC5: 1 Mbps (p2 cortada a los 20 s por la decisión de quedarse en 500 kbps) | `jwb_jwc5.sh p` | `resultados_20261215_jwc5/` |
 
 Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común.
 
@@ -364,6 +369,13 @@ Aclaraciones del 15/12:
   o Modbus.
 - Primero se caracteriza y mejora JW-Bus en el banco; la integración con OpenPLC va después.
 
+Decisiones del 15/12 (tarde):
+
+| # | Pregunta | Decisión |
+|---|---|---|
+| JWC5 | ¿Subir la velocidad del bus por encima de 500 kbps? | No: se queda en 500 kbps, como la ficha del transceptor. 1 Mbps funcionó en banco (informativo) |
+| JB-D8 | ¿Sensores Modbus y módulos JW-Bus en el mismo par? | No: cada puerto trabaja en Modbus RTU o en JW-Bus, elegido por código o configuración. Primero se aclara cómo se elige en la librería y en la configuración |
+
 ## 11. Próximos pasos
 
 1. **Caracterizar y mejorar JW-Bus** (plan §6). Hoy el 40 % del ciclo es sobrecarga de las tramas de respuesta
@@ -377,15 +389,15 @@ Aclaraciones del 15/12:
    | JWC4 | Reacción por interrupción propia en el esclavo, sin el driver de Arduino | **Hecho:** −1,0 ms; mixtos ×2,67, DI/DO ×5,56 |
    | JWC9 | Maestro por interrupción propia, sin el driver de Arduino | **Hecho:** −0,11 ms; mixtos ×4,30, DI/DO ×9,85 |
    | JWC10 | Medir cuánto le quita al bus la tarea del sistema JWPLC | **Hecho:** explica todos los picos; sin ella, peor ciclo 1,504 ms. Al integrar, el bus va en su propia tarea o núcleo |
-   | JWC5 | Velocidad tope del transceptor actual (1–2 Mbps, informativo) | Pendiente |
+   | JWC5 | Velocidad tope del transceptor actual (informativo) | **Hecho a 1 Mbps:** 0,724 ms sin errores. **Decisión: se queda en 500 kbps** (ficha) |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 
-   Lo que queda en velocidad: probar 1–2 Mbps (JWC5). Detalle en el plan §6.1
-   (JWC1, JWC2 y rescate), §6.2 (JWC4), §6.2b (JWC3), §6.2c (JWC9) y §6.2d (JWC10).
+   La caracterización de velocidad queda cerrada a 500 kbps. Detalle en el plan §6.1 (JWC1, JWC2 y rescate), §6.2
+   (JWC4), §6.2b (JWC3), §6.2c (JWC9), §6.2d (JWC10) y §6.2e (JWC5).
 
-   **Sensores y expansiones en el mismo conector (versión ESP32-S3):** requisitos y propuesta en el plan §6.4. Hay que
-   decidir el formato (JB-D6: tramas JW-Bus como tramas Modbus a una dirección reservada, para que los sensores las
-   ignoren) y la velocidad (JB-D7: una sola para todo el bus o cambio por turno), y probarlo con un sensor (JWC8).
+   **Un protocolo por puerto (JB-D8):** Modbus RTU y JW-Bus no conviven en el mismo par; la coexistencia (JWC8) queda
+   descartada. Siguiente paso: definir cómo se elige el protocolo del puerto en la librería (Arduino) y en la
+   configuración (Backplane de OpenPLC), con una propuesta en el plan §7. Sigue pendiente aprobar el formato v1 (JB-D6).
 
 2. **Precompiladas más lentas (§7):** probar las funciones críticas en IRAM y medir RTU y JW-Bus otra vez; si no
    alcanza, volver esas cuatro librerías a fuente.

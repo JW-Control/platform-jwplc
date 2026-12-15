@@ -57,7 +57,12 @@
 #define JWB_QUIET 0
 #endif
 
-static constexpr uint32_t TEST_BAUD = 500000UL;
+// JWC5: velocidad del bus (-DJWB_BAUD=1000000 o 2000000). 1 y 2 Mbps son divisores exactos del
+// reloj APB de 80 MHz; 230400 no (Alpha14). El MAX13487E esta especificado a 500 kbps.
+#ifndef JWB_BAUD
+#define JWB_BAUD 500000UL
+#endif
+static constexpr uint32_t TEST_BAUD = JWB_BAUD;
 static constexpr uint32_t BYTE_US = 10000000UL / TEST_BAUD; // 8N1 = 10 bits por byte (20 us a 500 kbps)
 
 // Acumulador simple (promedio y maximo) con histograma de 10 us para p50/p99.

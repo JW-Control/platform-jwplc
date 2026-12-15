@@ -125,6 +125,8 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
 11. **Tarea del sistema JWPLC** (`JWB_SISTEMA`, JWC10, solo maestro): `1` activa el perfilador H3E0B del core e imprime
    líneas `SISTEMA` (E/S, RTC, Ethernet, DataLog, pantalla); `2` detiene esa tarea (prioridad 0; solo para medir).
    Script: `pc/jwb_jwc10.sh`. Sin la tarea, el peor ciclo CHAIN EXPMIX fue 1,504 ms en 90 s (con ella, 6,6 ms).
+12. **Velocidad del bus** (`JWB_BAUD`, JWC5; por defecto 500000). A 1 Mbps: EXPMIX 0,724 ms sin errores (informativo).
+   Decisión del jefe: JW-Bus se queda en 500 kbps (ficha del MAX13487E). Script: `pc/jwb_jwc5.sh`.
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

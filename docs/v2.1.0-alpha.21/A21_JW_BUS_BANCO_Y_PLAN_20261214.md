@@ -23,8 +23,8 @@ A21_JWC3_TRAMA_IN_CORTA=PASS_PHYSICAL # 15/12: trama v1 (JWB_TRAMA=1) + JWC4: EX
 A21_JWC4_ISR_PROPIA=PASS_PHYSICAL     # 15/12: esclavo por interrupcion propia: CHAIN EXPMIX 2,186 ms (x2,67), DIDO 1,977 ms (x5,56)
 A21_JWC9_MAESTRO_ISR=PASS_PHYSICAL    # 15/12: maestro por interrupcion + JWC3/JWC4: EXPMIX 1,359 ms (x4,30), DIDO 1,116 ms (x9,85) (§6.2c)
 A21_JWC10_TAREA_SISTEMA=PASS_PHYSICAL # 15/12: los picos son de jwplcSystemTask; sin ella, peor ciclo 1,504 ms en 90 s (§6.2d)
-A21_JWC5_BAUD_TOPE=PENDING
-A21_JWC8_COEXISTENCIA_MODBUS=PENDING  # version ESP32-S3: sensores Modbus y expansiones JW-Bus en el mismo par (§6.4)
+A21_JWC5_BAUD_TOPE=PASS_PHYSICAL      # informativo: 1 Mbps EXPMIX 0,724 ms sin errores; DECISION: se queda en 500 kbps (ficha del MAX13487E) (§6.2e)
+A21_JWC8_COEXISTENCIA_MODBUS=DEFERRED # 15/12: el jefe descarta que convivan en el mismo par; el puerto es Modbus RTU o JW-Bus (JB-D8, §6.4)
 ```
 
 En alpha.13 regía `DO_NOT_IMPLEMENT_JW_BUSIO_YET`. Este banco es el paso previo para levantarla o no.
@@ -479,6 +479,21 @@ Lo que hace la tarea del sistema en n1 (perfilador; ~200 activaciones por segund
   entre ciclos, o (c) que el ciclo del bus avance por eventos dentro de la interrupción. Se decide al diseñar JWB5 y
   se mide con el mismo banco. Aparte: leer el RTC cuesta 2,5 ms por segundo, mucho para I2C; se anota para revisar.
 
+### 6.2e JWC5 · 1 y 2 Mbps (15/12) [ejecutado, informativo; no se adopta]
+
+`-DJWB_BAUD=<baudios>` en `jwbus_test_common.h` (por defecto 500000). Montaje de JWC9, tarea del sistema normal
+(`pc/jwb_jwc5.sh`, logs en `Bus_JW/resultados_20261215_jwc5/`):
+
+| Corrida | 500 kbps (JWC9) | 1 Mbps |
+|---|---|---|
+| CHAIN EXPMIX, 60 s | m1: 1,359 ms | **p1: 0,724 ms**; 78 192/78 192 buenos; 0 CRC malos en el maestro y en los esclavos; ~1 382 ciclos/s; máx 6,0 ms (tarea del sistema) |
+| CHAIN DIDO | m2: 1,116 ms | p2 (cortada a los ~20 s): 0,604 ms; 31 759/31 759 buenos; 0 CRC malos |
+
+- A 1 Mbps el ciclo baja casi a la mitad y en este banco (cables cortos, 3 placas) no hubo errores.
+- **Decisión del jefe (15/12): no se le exige más al transceptor; JW-Bus se queda en 500 kbps**, como especifica la
+  ficha del MAX13487E. p2 se cortó al recibir la decisión; 2 Mbps (p3 y p4) no se corrió.
+- Más velocidad queda para hardware con un transceptor más rápido (JB-D5).
+
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
 El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU medido en Alpha14). Contra este banco:
@@ -529,8 +544,16 @@ Para la versión S3, JB-D1 («segmento propio») deja de valer. Lo que hace falt
 
 Propuesta de prueba (JWC8, coexistencia): en este banco, una placa hace de sensor Modbus RTU (o un sensor real si hay
 uno a mano) en el mismo par que el maestro y un esclavo JW-Bus. Medir los errores del sensor y de JW-Bus con una
-sola velocidad y con cambio de velocidad por turno. Decisión del jefe pendiente: JB-D6 (formato con dirección
-reservada) y JB-D7 (una velocidad o cambio por turno).
+sola velocidad y con cambio de velocidad por turno.
+
+**Decisión del jefe (15/12, vía el usuario) — JB-D8:** que convivan en el mismo par lo ve complicado. **Cada puerto
+trabaja en Modbus RTU o en JW-Bus, nunca los dos a la vez**, y se elige en el código o en la configuración. Antes de
+seguir hay que dejar claro en la librería y en la configuración cómo se elige el protocolo del puerto, para no
+generar problemas (§7). Con eso:
+
+- JWC8 queda descartada (además no hay un sensor Modbus real a mano) y JB-D7 (velocidad compartida) ya no aplica.
+- JB-D6 sigue pendiente, pero solo como aprobación del formato v1 por velocidad (§6.2b). Las direcciones reservadas
+  F8/F9/FA no estorban: si alguien conecta por error un sensor Modbus a un puerto JW-Bus, el sensor ignora las tramas.
 
 ## 7. Plan de integración (aprobado; va después de §6)
 
@@ -544,7 +567,23 @@ reservada) y JB-D7 (una velocidad o cambio por turno).
 El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrada y salida de cada slot
 (`channelsByFormat`, bytes de configuración por slot).
 
+**Selección del protocolo del puerto (JB-D8, 15/12).** Un puerto es Modbus RTU o JW-Bus, elegido en un solo lugar.
+Antes de JWB4–JWB6 se define y se lleva al jefe [propuesta, a revisar con él]:
+
+- **Arduino:** qué librería u objeto abre el puerto en cada modo (hoy `JWPLC_ModbusRTU` y `JWPLC_RS485` sobre Serial2)
+  y que abrir uno impida abrir el otro (error claro en lugar de dos dueños de la UART).
+- **OpenPLC:** una opción del Backplane (protocolo del bus) que el HAL lee al arrancar; con JW-Bus se ocultan o
+  bloquean los sensores Modbus, Remote Devices y `JW_MB_*` de ese puerto (JWB6).
+- **Velocidad:** 500 kbps fijos para JW-Bus (JWC5).
+
 ## 8. Bitácora
+
+### 15/12/2026 · JWC5 y decisiones del jefe (500 kbps, un protocolo por puerto)
+
+- JWC5 a 1 Mbps: EXPMIX 0,724 ms y DIDO 0,604 ms (parcial), sin errores. El jefe decide quedarse en 500 kbps (ficha
+  del transceptor); el lote se cortó en p2 y no se probó 2 Mbps (§6.2e).
+- JB-D8: Modbus RTU y JW-Bus no conviven en el mismo par; el puerto se elige por código o configuración. JWC8
+  descartada, JB-D7 ya no aplica; primero se define cómo se elige el protocolo del puerto (§7).
 
 ### 15/12/2026 · JWC10: la tarea del sistema explica los picos
 
