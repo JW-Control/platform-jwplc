@@ -32,6 +32,10 @@ Tiempo de un ciclo completo de E/S de 8 módulos (escribir salidas y leer entrad
 - **Comparativo con el montaje de Alpha14** (16/12, 1 placa con los 8 módulos): patrón A ×4,55, patrón B ×4,09; con
   AI/AO de 8 canales ×2,96; con 16 módulos ×4,22. Cada módulo cuesta ~0,15 ms en JW-Bus y ~0,66 ms en RTU: en el
   tiempo de RTU con 8 módulos, JW-Bus atendería ~34 (estimado). Detalle en el plan §6.2f.
+- **Con el maestro haciendo todo** (16/12, JWC12, igual que Alpha14 R4–R6: Modbus TCP + FRAM + SD + pantalla + SPI):
+  cada vuelta del programa tarda 1,525 ms sin TCP y ~2,37 ms con 500–1000 pedidos TCP/s, contra 7,5 y ~12,4 ms con
+  RTU (×4,9 a ×5,2); sin errores. El tope de ~350–380 pedidos TCP/s es del servidor TCP del core, igual con los dos
+  protocolos. Detalle en el plan §6.2g.
 - **Fiabilidad:** en las corridas de 1 a 2 minutos todos los ciclos salieron buenos fuera del arranque de las placas.
 - **Fallas provocadas:** con un módulo que pierde las salidas o manda una respuesta dañada cada 500 ciclos, el bus se
   recupera con **un solo rescate por falla** (~3 ms ese ciclo) y el promedio no cambia. Antes del 15/12 una falla

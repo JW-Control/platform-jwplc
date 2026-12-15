@@ -89,6 +89,21 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   tiempo que RTU atiende 8 módulos, JW-Bus atendería unos 34 (estimado). Con módulos de 8 canales la ventaja baja a
   ×3 porque los datos pesan igual en los dos protocolos; JW-Bus ahorra el costo de cada consulta.
 
+- **Rendimiento real con el maestro haciendo todo (JWC12, 16/12).** Igual que Alpha14 R4–R6: el maestro mueve el bus
+  y a la vez atiende Modbus TCP, FRAM, SD, pantalla y SPI (patrón B, 1 esclavo, 120 s por corrida). Tiempo de cada
+  vuelta completa del programa:
+
+  | Carga Modbus TCP | Alpha14 (RTU) | RTU hoy | **JW-Bus** | Mejora vs RTU hoy |
+  |---|---|---|---|---|
+  | Sin TCP | 6,236 ms | 7,501 ms | **1,525 ms** | **×4,92** |
+  | 500 pedidos/s | 8,889 ms | 12,433 ms | **2,379 ms** | **×5,23** |
+  | 1000 pedidos/s | 11,322 ms | 12,342 ms | **2,369 ms** | **×5,21** |
+
+  JW-Bus no tuvo un solo error (~180 000 ciclos) y los periféricos tampoco. Con JW-Bus, TCP casi no mueve el ciclo del
+  bus (1,351 → 1,364 ms); con RTU lo infla de 7,2 a 11,8 ms. Los dos protocolos atienden como máximo ~350–380 pedidos
+  TCP por segundo (Alpha14 llegaba a ~974): el límite es el servidor Modbus TCP del core actual (~1 ms por pedido de
+  125 registros), no el bus. Revisarlo es tarea aparte.
+
 - **1 Mbps, informativo (JWC5, 15/12).** A 1 Mbps el ciclo de módulos mixtos bajó a 0,724 ms (DI/DO 0,604 ms) sin
   errores en este banco. **Por su decisión, JW-Bus se queda en 500 kbps**, como especifica la ficha del transceptor;
   2 Mbps no se probó.
@@ -363,6 +378,7 @@ slots (~3 ms cada uno) y ese ciclo llegaba a 25–38 ms. Ahora es un rescate por
 | m1–m4 | JWC9: maestro por interrupción, con trama v1 y esclavos por interrupción | `jwb_maestro_isr.sh m` | `resultados_20261215_maestro_isr/` |
 | n1–n2 | JWC10: el mismo m1 con la tarea del sistema perfilada (n1) y detenida (n2) | `jwb_jwc10.sh n` | `resultados_20261215_jwc10/` |
 | q1–q8 | JWC11: comparativo con Alpha14 (1 esclavo, RTU desde fuente) y carga mayor (AI/AO de 8 canales, 16 módulos) | `jwb_alpha14.sh q` | `resultados_20261216_alpha14/` |
+| r1–r6 | JWC12: maestro con el runtime completo (TCP + FRAM + SD + pantalla + SPI), RTU y JW-Bus con TCP 0, 500 y 1000 pedidos/s | `jwb_jwc12.sh r` | `resultados_20261216_jwc12/` |
 | p1–p2 | JWC5: 1 Mbps (p2 cortada a los 20 s por la decisión de quedarse en 500 kbps) | `jwb_jwc5.sh p` | `resultados_20261215_jwc5/` |
 
 Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común.
@@ -405,10 +421,11 @@ Decisiones del 15/12 (tarde):
    | JWC9 | Maestro por interrupción propia, sin el driver de Arduino | **Hecho:** −0,11 ms; mixtos ×4,30, DI/DO ×9,85 |
    | JWC10 | Medir cuánto le quita al bus la tarea del sistema JWPLC | **Hecho:** explica todos los picos; sin ella, peor ciclo 1,504 ms. Al integrar, el bus va en su propia tarea o núcleo |
    | JWC5 | Velocidad tope del transceptor actual (informativo) | **Hecho a 1 Mbps:** 0,724 ms sin errores. **Decisión: se queda en 500 kbps** (ficha) |
+   | JWC12 | Rendimiento real con el maestro atendiendo TCP, FRAM, SD, pantalla y SPI | **Hecho:** ×4,9 a ×5,2 contra RTU, 0 errores. El techo TCP (~350–380/s) es del servidor TCP del core |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 
    La caracterización de velocidad queda cerrada a 500 kbps. Detalle en el plan §6.1 (JWC1, JWC2 y rescate), §6.2
-   (JWC4), §6.2b (JWC3), §6.2c (JWC9), §6.2d (JWC10) y §6.2e (JWC5).
+   (JWC4), §6.2b (JWC3), §6.2c (JWC9), §6.2d (JWC10), §6.2e (JWC5), §6.2f (JWC11) y §6.2g (JWC12).
 
    **Un protocolo por puerto (JB-D8):** Modbus RTU y JW-Bus no conviven en el mismo par; la coexistencia (JWC8) queda
    descartada. Siguiente paso: definir cómo se elige el protocolo del puerto en la librería (Arduino) y en la

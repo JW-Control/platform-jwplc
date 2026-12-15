@@ -24,6 +24,7 @@ A21_JWC4_ISR_PROPIA=PASS_PHYSICAL     # 15/12: esclavo por interrupcion propia: 
 A21_JWC9_MAESTRO_ISR=PASS_PHYSICAL    # 15/12: maestro por interrupcion + JWC3/JWC4: EXPMIX 1,359 ms (x4,30), DIDO 1,116 ms (x9,85) (§6.2c)
 A21_JWC10_TAREA_SISTEMA=PASS_PHYSICAL # 15/12: los picos son de jwplcSystemTask; sin ella, peor ciclo 1,504 ms en 90 s (§6.2d)
 A21_JWC11_COMPARATIVO_ALPHA14=PASS_PHYSICAL # 16/12: montaje Alpha14 (1 esclavo, RTU desde fuente): A x4,55, B x4,09, AI/AO 8 x2,96, 16 modulos x4,22 (§6.2f)
+A21_JWC12_FULL_RUNTIME=PASS_PHYSICAL  # 16/12: maestro con TCP+FRAM+SD+pantalla+SPI: lazo 1,525/2,379/2,369 ms (TCP 0/500/1000) vs RTU 7,501/12,433/12,342 (x4,9-x5,2); 0 errores JW-Bus (§6.2g)
 A21_JWC5_BAUD_TOPE=PASS_PHYSICAL      # informativo: 1 Mbps EXPMIX 0,724 ms sin errores; DECISION: se queda en 500 kbps (ficha del MAX13487E) (§6.2e)
 A21_JWC8_COEXISTENCIA_MODBUS=DEFERRED # 15/12: el jefe descarta que convivan en el mismo par; el puerto es Modbus RTU o JW-Bus (JB-D8, §6.4)
 ```
@@ -522,6 +523,40 @@ configuración (CHAIN, trama v1, maestro y esclavo por interrupción). Opciones 
   8 módulos, JW-Bus atendería ~34 del patrón B; en un ciclo de 10 ms, ~65 (RTU ~15). Límites del formato actual: 127
   slots (trama v1) y 96 bytes de salidas por OUT (`JWB_MAX_PAYLOAD`, ampliable).
 
+### 6.2g JWC12 · maestro con el runtime completo (16/12) [ejecutado]
+
+Réplica de Alpha14 R4–R6 (`A14_FINAL_R4_R6_MATRIX_RESULT_20261002.md`): el maestro mueve el bus **y** todos los
+periféricos a la vez. Montaje de JWC11 (1 esclavo, patrón B 2DI+2DO+2AI+2AO, AI de 4 y AO de 2 canales, 500 kbps),
+120 s por corrida, Ethernet y SD conectados. Runtime nuevo del banco `JWB_FULL=1` (`jwbus_full_runtime.h`): servidor
+Modbus TCP de 1000 registros, FRAM (escribe/lee/compara/restaura 32 bytes) cada 250 ms, SD (`JWPLCDataLog`) append
+cada 1 s y verificación cada 5 s, pantalla (6 campos, dirty refresh) cada 100 ms y sonda del mutex SPI cada 100 ms; un
+trabajo como máximo por vuelta del lazo. Con RTU el maestro atiende TCP mientras espera la respuesta, como en Alpha14.
+Carga TCP desde la PC con `pc/jwb_tcp_carga.py` (FC03 de 125 registros, un pedido en vuelo, ritmo fijo: mismo diseño
+que el cliente de Alpha14). Script `pc/jwb_jwc12.sh r` (usa `pc/jwb_full.sh`), logs en
+`Bus_JW/resultados_20261216_jwc12/` (`RESUMEN_JWC12_FULL_RUNTIME.txt`):
+
+| TCP pedido | Alpha14 RTU | RTU (mismo día) | **JW-Bus** | Mejora vs RTU | Mejora vs Alpha14 |
+|---|---|---|---|---|---|
+| 0 req/s | 6,236 ms | 7,501 ms | **1,525 ms** | ×4,92 | ×4,09 |
+| 500 req/s | 8,889 ms | 12,433 ms | **2,379 ms** | ×5,23 | ×3,74 |
+| 1000 req/s | 11,322 ms | 12,342 ms | **2,369 ms** | ×5,21 | ×4,78 |
+
+(periodo real del lazo completo = bus + periféricos + TCP)
+
+- **Fiabilidad:** JW-Bus 0 errores en 179 789 ciclos (crc, gapResets, rescates, ovf y txTimeout del maestro, crcErr y
+  ovf del esclavo: todo 0). RTU: 62 / 15 / 25 timeouts. Periféricos: 0 fallas en las 6 corridas (FRAM ~470 ciclos,
+  SD 24/24 verificaciones, pantalla ~1140–1196 actualizaciones, SPI sin fallas). TCP: 0 excepciones ni timeouts.
+- **El ciclo del bus no se entera de TCP con JW-Bus:** promedio 1,351 → 1,364 ms (740 → 733 ciclos/s). Con RTU,
+  7,24 → 11,76 ms (138 → 85 ciclos/s).
+- **Techo TCP de ~350–380 req/s en los dos protocolos** (r4 356, r6 351, r3 380, r5 370), con latencia 2,6–2,8 ms por
+  pedido (Alpha14: ~0,95 ms). No lo pone el bus: lo pone el servidor `JWPLC_ModbusTCP` del core alpha.20, que gasta
+  ~1,0 ms de CPU/SPI por FC03/125 [inferido: JW-Bus (2,379 − 1,525) ms por vuelta / 0,85 pedidos por vuelta; RTU
+  4,93 ms / 4,73 ≈ 1,04 ms]. Alpha14 usaba su firmware de benchmark (W5500 en polling a 26 MHz). Investigarlo es una
+  prueba aparte del bus.
+- **Huecos del lazo de 18–31 ms** (`loop_gap_max`) en todas las corridas, con espera SPI de hasta 20 ms en r2
+  (pantalla/SD reteniendo el mutex). El bus no pierde nada (solo se retrasa un ciclo), pero confirma lo de JWC10: al
+  integrar, el motor del bus va en tarea o núcleo propio (JWB4–JWB7).
+
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
 El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU medido en Alpha14). Contra este banco:
@@ -606,6 +641,12 @@ en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 - **Velocidad:** 500 kbps fijos para JW-Bus (JWC5).
 
 ## 8. Bitácora
+
+### 16/12/2026 · JWC12: maestro con el runtime completo
+
+- Réplica de Alpha14 R4–R6 con TCP + FRAM + SD + pantalla + SPI: JW-Bus 1,525 / 2,379 / 2,369 ms por vuelta con
+  TCP 0 / 500 / 1000 req/s, contra RTU 7,501 / 12,433 / 12,342 (×4,9–×5,2) y Alpha14 6,236 / 8,889 / 11,322. JW-Bus sin
+  errores; el techo TCP (~350–380 req/s) es del servidor TCP del core, igual con los dos protocolos (§6.2g).
 
 ### 16/12/2026 · comparativo con Alpha14 (JWC11)
 

@@ -131,6 +131,14 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    `JWB_AO_CH` (canales de los módulos AI y AO, 1–8; por defecto 4 y 2 como Alpha14) y `JWB_NUM_SLOTS` (8 o 16
    módulos). Script del comparativo con Alpha14: `pc/jwb_alpha14.sh` (1 esclavo, RTU desde fuente con
    `JWB_LIBRARIES`). Resultado: patrón A ×4,55, patrón B ×4,09, AI/AO de 8 ×2,96, 16 módulos ×4,22.
+14. **Runtime completo en el maestro** (16/12, JWC12, solo maestro): `JWB_FULL=1` incluye `jwbus_full_runtime.h` y
+   atiende, una tarea por vuelta, servidor Modbus TCP (1000 registros, puerto 502), FRAM cada 250 ms, SD append cada
+   1 s y verificación cada 5 s, pantalla cada 100 ms y sonda SPI cada 100 ms; imprime líneas `RUNTIME |`.
+   `JWB_FULL_ESPERA_TCP=1` no empieza a medir hasta que se conecta el cliente TCP. Requiere Ethernet y SD.
+   Carga TCP desde la PC: `pc/jwb_tcp_carga.py --host <ip> --rate <req/s> --duration <s>` (FC03 de 125 registros, un
+   pedido en vuelo). `pc/jwb_full.sh <tag> <req/s> "<defines>"` sube, espera la IP y lanza la carga; lote completo
+   `pc/jwb_jwc12.sh` (RTU desde fuente con `JWB_LIBRARIES`). Resultado: JW-Bus 1,525 / 2,379 / 2,369 ms por vuelta con
+   TCP 0 / 500 / 1000 req/s contra RTU 7,501 / 12,433 / 12,342 (×4,9–×5,2), sin errores.
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

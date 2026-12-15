@@ -51,6 +51,14 @@
 #ifndef JWB_SISTEMA
 #define JWB_SISTEMA 0
 #endif
+
+// JWC12: runtime completo del JWPLC en el maestro (Modbus TCP, pantalla, FRAM, microSD, sonda SPI), como Alpha14 R4.
+#ifndef JWB_FULL
+#define JWB_FULL 0
+#endif
+#if JWB_FULL
+#include "jwbus_full_runtime.h"
+#endif
 #if JWB_SISTEMA == 1
 #include "jwplc_h3e0b_profile.h"
 extern "C" bool jwplcH3E0BProfilerEnabled(void) { return true; }
@@ -207,7 +215,15 @@ static bool verifyInputs(uint8_t s, const uint8_t *in, uint8_t len)
 // =============================== RTU ========================================
 static bool rtuWait()
 {
-    while (!JWPLC_ModbusRTU.masterDone()) JWPLC_ModbusRTU.task();
+    while (!JWPLC_ModbusRTU.masterDone())
+    {
+        JWPLC_ModbusRTU.task();
+#if JWB_FULL
+        // Como el maestro RTU cooperativo de Alpha14 R4: el servidor TCP se atiende mientras se espera
+        // cada respuesta, no solo entre ciclos (el core lo atiende antes y despues de cada loop()).
+        JWPLC_ModbusTCP.task();
+#endif
+    }
     const bool ok = JWPLC_ModbusRTU.masterSucceeded();
     JWPLC_ModbusRTU.clearMasterResult();
     if (!ok) st.timeouts++;
@@ -500,6 +516,9 @@ void setup()
 #if JWB_SISTEMA
     Serial.printf("JWC10: JWB_SISTEMA=%d (1 = perfilador de la tarea del sistema, 2 = tarea del sistema detenida)\n", JWB_SISTEMA);
 #endif
+#if JWB_FULL
+    jwfull::begin();
+#endif
     delay(500); // deja arrancar a los esclavos
     startMs = lastPrintMs = millis();
 }
@@ -507,6 +526,13 @@ void setup()
 void loop()
 {
     if (finished) return;
+#if JWB_FULL
+    if (!jwfull::gate()) // con JWB_FULL_ESPERA_TCP, la ventana empieza con el cliente TCP
+    {
+        startMs = lastPrintMs = millis();
+        return;
+    }
+#endif
 
     seq++;
     prepareOutputs();
@@ -518,6 +544,9 @@ void loop()
     const uint32_t dt = micros() - t0;
     addSample(dt);
     if (ok) st.cyclesOk++;
+#if JWB_FULL
+    jwfull::service(st.cyclesOk, st.cycles - st.cyclesOk); // un trabajo del runtime por vuelta, como Alpha14
+#endif
 
     const uint32_t now = millis();
 #if JWB_DESGLOSE && TEST_PROTOCOL == PROTO_JWBUS
@@ -556,6 +585,9 @@ void loop()
 #endif
 #if JWB_SISTEMA == 1
         printSistema();
+#endif
+#if JWB_FULL
+        jwfull::print(now - startMs, st.cycles);
 #endif
         printStats("FINAL", now - startMs);
         finished = true;

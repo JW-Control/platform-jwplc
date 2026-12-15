@@ -35,7 +35,7 @@ def capture(port, path, is_master):
             f.write(line + "\n")
             f.flush()
             if is_master and ("PARCIAL" in line or "FINAL" in line or "MASTER" in line or "FAIL" in line
-                              or line.startswith(("DESGLOSE", "PICO", "MASTER-ISR", "SISTEMA"))):
+                              or line.startswith(("DESGLOSE", "PICO", "MASTER-ISR", "SISTEMA", "RUNTIME", "JWB_FULL"))):
                 print(line, flush=True)
             if is_master and line.startswith("FINAL"):
                 final_at.append(time.time())
