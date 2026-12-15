@@ -7,6 +7,7 @@
 #
 # Variables (con su valor por defecto):
 #   JWB_MASTER_PORT=COM3   JWB_SLAVE_PORT=COM7   JWB_NUM_DEVICES=1
+#   JWB_SLAVE2_PORT=<puerto> (opcional): segundo esclavo con MY_DEVICE=1; con él, JWB_NUM_DEVICES pasa a 2
 #   JWB_FQBN=jwplc:esp32:jwplcbasic (package publicado; jwplc_local = repo)
 #   JWB_CLI=arduino-cli del OpenPLC Editor JWPLC Edition instalado
 #   JWB_OUT=./jwb_resultados (logs: <etiqueta>.master.log, .slave.log, *_build.log)
@@ -21,7 +22,9 @@ FQBN="${JWB_FQBN:-jwplc:esp32:jwplcbasic}"
 MPORT="${JWB_MASTER_PORT:-COM3}"; SPORT="${JWB_SLAVE_PORT:-COM7}"
 OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"
 BUILD="${TMPDIR:-/tmp}/jwb_build"
-COMMON="-DNUM_DEVICES=${JWB_NUM_DEVICES:-1} $FLAGS"
+S2PORT="${JWB_SLAVE2_PORT:-}"
+NDEV="${JWB_NUM_DEVICES:-1}"; [ -n "$S2PORT" ] && NDEV="${JWB_NUM_DEVICES:-2}"
+COMMON="-DNUM_DEVICES=$NDEV $FLAGS"
 LIBARGS=(); [ -n "${JWB_LIBRARIES:-}" ] && LIBARGS=(--libraries "$JWB_LIBRARIES")
 
 echo "### $TAG | $COMMON"
@@ -30,9 +33,16 @@ echo "### $TAG | $COMMON"
   -u -p "$SPORT" "$SKETCHES/JWBusTest_Slave" > "$OUT/$TAG.slave_build.log" 2>&1 \
   || { echo "FALLO subida esclavo"; tail -20 "$OUT/$TAG.slave_build.log"; exit 1; }
 echo "esclavo subido"
+if [ -n "$S2PORT" ]; then
+  "$CLI" compile -b "$FQBN" "${LIBARGS[@]}" --build-path "$BUILD/slave2" \
+    --build-property "compiler.cpp.extra_flags=$COMMON -DMY_DEVICE=1" \
+    -u -p "$S2PORT" "$SKETCHES/JWBusTest_Slave" > "$OUT/$TAG.slave2_build.log" 2>&1 \
+    || { echo "FALLO subida esclavo 2"; tail -20 "$OUT/$TAG.slave2_build.log"; exit 1; }
+  echo "esclavo 2 subido"
+fi
 "$CLI" compile -b "$FQBN" "${LIBARGS[@]}" --build-path "$BUILD/master" \
   --build-property "compiler.cpp.extra_flags=$COMMON" \
   -u -p "$MPORT" "$SKETCHES/JWBusTest_Master" > "$OUT/$TAG.master_build.log" 2>&1 \
   || { echo "FALLO subida maestro"; tail -20 "$OUT/$TAG.master_build.log"; exit 1; }
 echo "maestro subido"
-python -I "$HERE/jwb_capture.py" "$OUT/$TAG" "$MPORT" "$SPORT"
+python -I "$HERE/jwb_capture.py" "$OUT/$TAG" "$MPORT" "$SPORT" $S2PORT

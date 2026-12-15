@@ -1,6 +1,6 @@
 """Captura maestro y esclavo (por defecto COM3 y COM7) hasta la linea FINAL del maestro.
 
-Uso: python -I jwb_capture.py <prefijo de logs> [puerto maestro] [puerto esclavo]
+Uso: python -I jwb_capture.py <prefijo de logs> [puerto maestro] [puerto esclavo] [puerto esclavo 2]
 Requiere pyserial. Abre los puertos sin tocar DTR/RTS para no reiniciar las placas.
 """
 import sys
@@ -12,6 +12,7 @@ import serial
 prefix = sys.argv[1]
 MASTER_PORT = sys.argv[2] if len(sys.argv) > 2 else "COM3"
 SLAVE_PORT = sys.argv[3] if len(sys.argv) > 3 else "COM7"
+SLAVE2_PORT = sys.argv[4] if len(sys.argv) > 4 else None
 TIMEOUT_S = 360
 stop = threading.Event()
 
@@ -42,6 +43,8 @@ threads = [
     threading.Thread(target=capture, args=(MASTER_PORT, prefix + ".master.log", True)),
     threading.Thread(target=capture, args=(SLAVE_PORT, prefix + ".slave.log", False)),
 ]
+if SLAVE2_PORT:
+    threads.append(threading.Thread(target=capture, args=(SLAVE2_PORT, prefix + ".slave2.log", False)))
 for t in threads:
     t.start()
 t0 = time.time()
