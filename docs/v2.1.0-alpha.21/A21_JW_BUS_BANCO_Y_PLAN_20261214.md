@@ -23,6 +23,7 @@ A21_JWC3_TRAMA_IN_CORTA=PASS_PHYSICAL # 15/12: trama v1 (JWB_TRAMA=1) + JWC4: EX
 A21_JWC4_ISR_PROPIA=PASS_PHYSICAL     # 15/12: esclavo por interrupcion propia: CHAIN EXPMIX 2,186 ms (x2,67), DIDO 1,977 ms (x5,56)
 A21_JWC9_MAESTRO_ISR=PASS_PHYSICAL    # 15/12: maestro por interrupcion + JWC3/JWC4: EXPMIX 1,359 ms (x4,30), DIDO 1,116 ms (x9,85) (§6.2c)
 A21_JWC10_TAREA_SISTEMA=PASS_PHYSICAL # 15/12: los picos son de jwplcSystemTask; sin ella, peor ciclo 1,504 ms en 90 s (§6.2d)
+A21_JWC11_COMPARATIVO_ALPHA14=PASS_PHYSICAL # 16/12: montaje Alpha14 (1 esclavo, RTU desde fuente): A x4,55, B x4,09, AI/AO 8 x2,96, 16 modulos x4,22 (§6.2f)
 A21_JWC5_BAUD_TOPE=PASS_PHYSICAL      # informativo: 1 Mbps EXPMIX 0,724 ms sin errores; DECISION: se queda en 500 kbps (ficha del MAX13487E) (§6.2e)
 A21_JWC8_COEXISTENCIA_MODBUS=DEFERRED # 15/12: el jefe descarta que convivan en el mismo par; el puerto es Modbus RTU o JW-Bus (JB-D8, §6.4)
 ```
@@ -494,6 +495,33 @@ Lo que hace la tarea del sistema en n1 (perfilador; ~200 activaciones por segund
   ficha del MAX13487E. p2 se cortó al recibir la decisión; 2 Mbps (p3 y p4) no se corrió.
 - Más velocidad queda para hardware con un transceptor más rápido (JB-D5).
 
+### 6.2f JWC11 · comparativo con Alpha14 y carga mayor (16/12) [ejecutado]
+
+Montaje de Alpha14 R3 (`A14_FINAL_RTU_EXPMIX_*`, 02/10): **1 esclavo** que hace de los 8 módulos, RTU FAST desde
+fuente (`JWB_LIBRARIES`), 500 kbps. Módulos como Alpha14: DI de 8 entradas (FC02, 8 bits), DO de 8 salidas (FC0F,
+8 bits), **AI de 4 canales** (FC04, 4 registros) y **AO de 2 canales** (FC10, 2 registros). JW-Bus en su mejor
+configuración (CHAIN, trama v1, maestro y esclavo por interrupción). Opciones nuevas del banco: `TEST_PROFILE=3`
+(patrón A), `JWB_AI_CH`/`JWB_AO_CH` (1–8 canales) y `JWB_NUM_SLOTS` (8 o 16). Script `pc/jwb_alpha14.sh`, logs en
+`Bus_JW/resultados_20261216_alpha14/` (`RESUMEN_COMPARATIVO_ALPHA14.txt`):
+
+| Carga | Modbus RTU | JW-Bus | Mejora |
+|---|---|---|---|
+| Patrón A de Alpha14: 3DI+3DO+1AI+1AO (Alpha14: 5,008 ms) | 5,117 ms | **1,124 ms** | **×4,55** |
+| Patrón B de Alpha14: 2DI+2DO+2AI+2AO (Alpha14: 5,160 ms) | 5,374 ms | **1,315 ms** | **×4,09** |
+| Patrón B con AI y AO de 8 canales | 6,321 ms | **2,138 ms** | **×2,96** |
+| 16 módulos (patrón B dos veces) | 10,668 ms | **2,526 ms** | **×4,22** |
+
+- El banco reproduce Alpha14: RTU sale 2 % (A) y 4 % (B) por encima de sus cifras.
+- Fiabilidad: JW-Bus 0 errores en 241 817 ciclos; RTU 21 timeouts en 60 512 (0,03 %).
+- Ciclos por segundo: RTU 195 / 186 / 158 / 94; JW-Bus 890 / 761 / 468 / 396.
+- **Costo por módulo** (de 8 a 16 módulos, patrón B): RTU 0,662 ms, JW-Bus 0,151 ms (×4,4). En q4, 64 bytes en el
+  cable son 1,28 ms de 1,315 ms: JW-Bus ya es 97 % tiempo de bytes a 500 kbps.
+- **Por qué baja a ×2,96 con módulos de 8 canales:** JW-Bus quita el costo de cada transacción, no el de los datos.
+  Los 40 bytes extra cuestan +0,8 ms en el cable a cualquiera de los dos; RTU sube 0,95 ms y JW-Bus 0,82 ms.
+- **Cuánto se le puede exigir** [inferido, extrapolación lineal del costo por módulo]: en los 5,37 ms que RTU tarda con
+  8 módulos, JW-Bus atendería ~34 del patrón B; en un ciclo de 10 ms, ~65 (RTU ~15). Límites del formato actual: 127
+  slots (trama v1) y 96 bytes de salidas por OUT (`JWB_MAX_PAYLOAD`, ampliable).
+
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
 El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU medido en Alpha14). Contra este banco:
@@ -578,6 +606,11 @@ en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 - **Velocidad:** 500 kbps fijos para JW-Bus (JWC5).
 
 ## 8. Bitácora
+
+### 16/12/2026 · comparativo con Alpha14 (JWC11)
+
+- Montaje de Alpha14 (1 esclavo, RTU desde fuente): patrón A ×4,55, patrón B ×4,09; con AI/AO de 8 canales ×2,96 y
+  con 16 módulos ×4,22. JW-Bus sin errores en las 4 corridas (§6.2f).
 
 ### 15/12/2026 · estado para el jefe y propuesta de selección de protocolo
 

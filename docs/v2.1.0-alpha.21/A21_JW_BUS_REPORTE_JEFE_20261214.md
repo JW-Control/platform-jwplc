@@ -75,6 +75,20 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   el RTC (2,5 ms cada segundo) y algún redibujo largo de la pantalla (hasta 5,6 ms). **Al integrar, el bus irá en su
   propia tarea o en el otro núcleo** para no depender de ella.
 
+- **Comparativo con Alpha14 (JWC11, 16/12).** Con el mismo montaje de Alpha14 (1 placa que hace de los 8 módulos,
+  DI y DO de 8, AI de 4 canales, AO de 2) y después con más carga:
+
+  | Carga | Modbus RTU | JW-Bus | Mejora |
+  |---|---|---|---|
+  | Patrón A de Alpha14: 3DI+3DO+1AI+1AO (Alpha14: 5,008 ms) | 5,117 ms | **1,124 ms** | **×4,55** |
+  | Patrón B de Alpha14: 2DI+2DO+2AI+2AO (Alpha14: 5,160 ms) | 5,374 ms | **1,315 ms** | **×4,09** |
+  | Patrón B con AI y AO de 8 canales | 6,321 ms | **2,138 ms** | **×2,96** |
+  | 16 módulos (patrón B dos veces) | 10,668 ms | **2,526 ms** | **×4,22** |
+
+  JW-Bus no tuvo un solo error en ~242 000 ciclos. Cada módulo le cuesta ~0,15 ms a JW-Bus y ~0,66 ms a RTU: en el
+  tiempo que RTU atiende 8 módulos, JW-Bus atendería unos 34 (estimado). Con módulos de 8 canales la ventaja baja a
+  ×3 porque los datos pesan igual en los dos protocolos; JW-Bus ahorra el costo de cada consulta.
+
 - **1 Mbps, informativo (JWC5, 15/12).** A 1 Mbps el ciclo de módulos mixtos bajó a 0,724 ms (DI/DO 0,604 ms) sin
   errores en este banco. **Por su decisión, JW-Bus se queda en 500 kbps**, como especifica la ficha del transceptor;
   2 Mbps no se probó.
@@ -348,6 +362,7 @@ slots (~3 ms cada uno) y ese ciclo llegaba a 25–38 ms. Ahora es un rescate por
 | k1–k5 | JWC3: trama corta v1 sobre JWC4 | `jwb_jwc3.sh k` | `resultados_20261215_jwc3/` |
 | m1–m4 | JWC9: maestro por interrupción, con trama v1 y esclavos por interrupción | `jwb_maestro_isr.sh m` | `resultados_20261215_maestro_isr/` |
 | n1–n2 | JWC10: el mismo m1 con la tarea del sistema perfilada (n1) y detenida (n2) | `jwb_jwc10.sh n` | `resultados_20261215_jwc10/` |
+| q1–q8 | JWC11: comparativo con Alpha14 (1 esclavo, RTU desde fuente) y carga mayor (AI/AO de 8 canales, 16 módulos) | `jwb_alpha14.sh q` | `resultados_20261216_alpha14/` |
 | p1–p2 | JWC5: 1 Mbps (p2 cortada a los 20 s por la decisión de quedarse en 500 kbps) | `jwb_jwc5.sh p` | `resultados_20261215_jwc5/` |
 
 Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común.

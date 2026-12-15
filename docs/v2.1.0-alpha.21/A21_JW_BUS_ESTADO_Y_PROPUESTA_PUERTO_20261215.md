@@ -29,6 +29,9 @@ Tiempo de un ciclo completo de E/S de 8 módulos (escribir salidas y leer entrad
 | **+ maestro por interrupción (JWC9): hoy** | **1,359 ms (×4,30)** | **1,116 ms (×9,85)** |
 
 - **Ciclos por segundo:** ~735 con módulos mixtos y ~896 con DI/DO (Modbus RTU: ~170 y ~90).
+- **Comparativo con el montaje de Alpha14** (16/12, 1 placa con los 8 módulos): patrón A ×4,55, patrón B ×4,09; con
+  AI/AO de 8 canales ×2,96; con 16 módulos ×4,22. Cada módulo cuesta ~0,15 ms en JW-Bus y ~0,66 ms en RTU: en el
+  tiempo de RTU con 8 módulos, JW-Bus atendería ~34 (estimado). Detalle en el plan §6.2f.
 - **Fiabilidad:** en las corridas de 1 a 2 minutos todos los ciclos salieron buenos fuera del arranque de las placas.
 - **Fallas provocadas:** con un módulo que pierde las salidas o manda una respuesta dañada cada 500 ciclos, el bus se
   recupera con **un solo rescate por falla** (~3 ms ese ciclo) y el promedio no cambia. Antes del 15/12 una falla

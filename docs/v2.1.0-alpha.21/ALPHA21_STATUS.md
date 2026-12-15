@@ -78,7 +78,7 @@ A21_JWB0_BANCO_COMPILA=PASS               # JW-Bus: 6 variantes x 2 cores
 A21_JWB1_BANCO_500K_EN_PLACA=PASS_PHYSICAL # 1 maestro + 1 esclavo, con GND; EXPMIX limpio, DIDO con eventos sueltos
 A21_JWB2_ROBUSTEZ=IN_PROGRESS             # 2 esclavos PASS_PHYSICAL (15/12); falta desconectar uno en marcha
 A21_JWB3_DECISION_DEL_JEFE=PASS           # 15/12: JB-D1..D5 aprobadas; CHAIN confirmado por JWB2
-A21_JWC_CARACTERIZACION=IN_PROGRESS       # JWC1-4, JWC9, JWC10 y rescate PASS_PHYSICAL (15/12): CHAIN 1,359 ms x4,30 / 1,116 ms x9,85; picos = jwplcSystemTask; 500 kbps (JWC5); un protocolo por puerto (JB-D8)
+A21_JWC_CARACTERIZACION=IN_PROGRESS       # JWC1-4, JWC9, JWC10 y rescate PASS_PHYSICAL (15/12): CHAIN 1,359 ms x4,30 / 1,116 ms x9,85; picos = jwplcSystemTask; 500 kbps (JWC5); un protocolo por puerto (JB-D8); vs Alpha14 x4,55/x4,09 (JWC11)
 A21_RTU_PRECOMPILADAS_LENTAS=IN_PROGRESS  # .a de RS485/ModbusRTU (c7b23441): RTU 5,70 ms vs 5,22 desde fuente
 ```
 

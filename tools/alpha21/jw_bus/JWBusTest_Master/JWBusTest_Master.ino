@@ -222,17 +222,17 @@ static bool runCycle()
     {
         const SlotDef d = slotDef(s);
         const uint8_t id = d.device + 1;
-        uint16_t regs[4];
+        uint16_t regs[SLOT_REGS];
 
         if (d.outLen)
         {
             bool ok;
             if (d.kind == K_AO)
             {
-                const uint8_t nRegs = d.outLen / 2; // 2 registros, como Alpha14 R3
+                const uint8_t nRegs = d.outLen / 2; // JWB_AO_CH registros (Alpha14 R3: 2)
                 for (uint8_t ch = 0; ch < nRegs; ch++)
                     regs[ch] = (uint16_t)((outBuf[s][2 * ch] << 8) | outBuf[s][2 * ch + 1]);
-                ok = JWPLC_ModbusRTU.requestWriteMultipleRegisters(id, s * 4, nRegs, regs, tmoMs);
+                ok = JWPLC_ModbusRTU.requestWriteMultipleRegisters(id, s * SLOT_REGS, nRegs, regs, tmoMs);
             }
             else
             {
@@ -247,8 +247,9 @@ static bool runCycle()
             bool ok;
             if (d.kind == K_AI)
             {
-                ok = JWPLC_ModbusRTU.requestReadInputRegisters(id, s * 4, 4, regs, tmoMs) && rtuWait();
-                for (uint8_t ch = 0; ch < 4; ch++)
+                const uint8_t nRegs = d.inLen / 2; // JWB_AI_CH registros (Alpha14 R3: 4)
+                ok = JWPLC_ModbusRTU.requestReadInputRegisters(id, s * SLOT_REGS, nRegs, regs, tmoMs) && rtuWait();
+                for (uint8_t ch = 0; ch < nRegs; ch++)
                 {
                     in[2 * ch] = (uint8_t)(regs[ch] >> 8);
                     in[2 * ch + 1] = (uint8_t)(regs[ch] & 0xFF);

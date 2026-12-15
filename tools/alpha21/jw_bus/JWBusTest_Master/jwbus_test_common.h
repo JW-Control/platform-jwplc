@@ -19,6 +19,7 @@
 
 #define PROFILE_EXPMIX 1 // 2DI+2DO+2AI+2AO, igual que Alpha14 R3 EXP-MIX
 #define PROFILE_DIDO 2   // 8 modulos 8DI-8DO (entrada y salida por modulo)
+#define PROFILE_EXPMIX_A 3 // 3DI+3DO+1AI+1AO, Alpha14 R3 patron A (EXPMIX es el patron B)
 #ifndef TEST_PROFILE
 #define TEST_PROFILE PROFILE_EXPMIX
 #endif
@@ -96,8 +97,24 @@ struct JwbAcc
     }
 };
 static constexpr uint32_t TEST_SERIAL_CONFIG = SERIAL_8N1;
-static constexpr uint8_t NUM_SLOTS = 8;
-static constexpr uint8_t SLOT_MEM = 8; // bytes por slot
+// Carga del banco (16/12): canales de los modulos AI y AO y numero de modulos (slots logicos).
+// Por defecto, como Alpha14 R3: AI de 4 canales (FC04, 4 registros), AO de 2 (FC10, 2 registros), 8 modulos.
+// DI y DO son siempre de 8. Con 16 modulos el patron de 8 se repite.
+#ifndef JWB_AI_CH
+#define JWB_AI_CH 4
+#endif
+#ifndef JWB_AO_CH
+#define JWB_AO_CH 2
+#endif
+#ifndef JWB_NUM_SLOTS
+#define JWB_NUM_SLOTS 8
+#endif
+static_assert(JWB_AI_CH >= 1 && JWB_AI_CH <= 8 && JWB_AO_CH >= 1 && JWB_AO_CH <= 8, "JWB_AI_CH/JWB_AO_CH: 1..8");
+static_assert(JWB_NUM_SLOTS == 8 || JWB_NUM_SLOTS == 16, "JWB_NUM_SLOTS: 8 o 16");
+static constexpr uint8_t NUM_SLOTS = JWB_NUM_SLOTS;
+static constexpr uint8_t MAX_CH = JWB_AI_CH > JWB_AO_CH ? JWB_AI_CH : JWB_AO_CH;
+static constexpr uint8_t SLOT_MEM = 2 * MAX_CH > 8 ? 2 * MAX_CH : 8; // bytes por slot
+static constexpr uint8_t SLOT_REGS = SLOT_MEM / 2;                   // registros RTU por slot
 
 enum SlotKind : uint8_t
 {
@@ -121,8 +138,11 @@ static inline SlotDef slotDef(uint8_t slot)
     SlotDef d;
     d.device = slot % NUM_DEVICES;
 #if TEST_PROFILE == PROFILE_EXPMIX
-    static const SlotKind order[NUM_SLOTS] = {K_DI, K_DO, K_AI, K_AO, K_DI, K_DO, K_AI, K_AO};
-    d.kind = order[slot];
+    static const SlotKind order[8] = {K_DI, K_DO, K_AI, K_AO, K_DI, K_DO, K_AI, K_AO};
+    d.kind = order[slot % 8];
+#elif TEST_PROFILE == PROFILE_EXPMIX_A
+    static const SlotKind order[8] = {K_DI, K_DO, K_AI, K_AO, K_DI, K_DO, K_DI, K_DO};
+    d.kind = order[slot % 8];
 #else
     d.kind = K_DIDO;
 #endif
@@ -130,8 +150,8 @@ static inline SlotDef slotDef(uint8_t slot)
     {
     case K_DI: d.inLen = 1; d.outLen = 0; break;
     case K_DO: d.inLen = 0; d.outLen = 1; break;
-    case K_AI: d.inLen = 8; d.outLen = 0; break; // 4 registros
-    case K_AO: d.inLen = 0; d.outLen = 4; break; // 2 registros, como FC10 de Alpha14 R3
+    case K_AI: d.inLen = 2 * JWB_AI_CH; d.outLen = 0; break; // FC04 de JWB_AI_CH registros
+    case K_AO: d.inLen = 0; d.outLen = 2 * JWB_AO_CH; break; // FC10 de JWB_AO_CH registros
     default:   d.inLen = 1; d.outLen = 1; break; // DIDO: entradas = eco de salidas
     }
     return d;
@@ -336,9 +356,15 @@ static inline const char *protocolName()
 
 static inline const char *profileName()
 {
-#if TEST_PROFILE == PROFILE_EXPMIX
-    return "EXPMIX 2DI+2DO+2AI+2AO";
+    static char name[64];
+#if TEST_PROFILE == PROFILE_DIDO
+    snprintf(name, sizeof(name), "%ux DIDO 8DI-8DO", (unsigned)NUM_SLOTS);
 #else
-    return "8x DIDO 8DI-8DO";
+    const unsigned k = NUM_SLOTS / 8;
+    if (TEST_PROFILE == PROFILE_EXPMIX_A)
+        snprintf(name, sizeof(name), "EXPMIX-A %uDI+%uDO+%uAI+%uAO AI%u AO%u", 3 * k, 3 * k, k, k, JWB_AI_CH, JWB_AO_CH);
+    else
+        snprintf(name, sizeof(name), "EXPMIX %uDI+%uDO+%uAI+%uAO AI%u AO%u", 2 * k, 2 * k, 2 * k, 2 * k, JWB_AI_CH, JWB_AO_CH);
 #endif
+    return name;
 }

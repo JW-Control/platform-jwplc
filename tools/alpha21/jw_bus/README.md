@@ -127,6 +127,10 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    Script: `pc/jwb_jwc10.sh`. Sin la tarea, el peor ciclo CHAIN EXPMIX fue 1,504 ms en 90 s (con ella, 6,6 ms).
 12. **Velocidad del bus** (`JWB_BAUD`, JWC5; por defecto 500000). A 1 Mbps: EXPMIX 0,724 ms sin errores (informativo).
    Decisión del jefe: JW-Bus se queda en 500 kbps (ficha del MAX13487E). Script: `pc/jwb_jwc5.sh`.
+13. **Carga configurable** (16/12, JWC11): `TEST_PROFILE=3` (patrón A de Alpha14, 3DI+3DO+1AI+1AO), `JWB_AI_CH` y
+   `JWB_AO_CH` (canales de los módulos AI y AO, 1–8; por defecto 4 y 2 como Alpha14) y `JWB_NUM_SLOTS` (8 o 16
+   módulos). Script del comparativo con Alpha14: `pc/jwb_alpha14.sh` (1 esclavo, RTU desde fuente con
+   `JWB_LIBRARIES`). Resultado: patrón A ×4,55, patrón B ×4,09, AI/AO de 8 ×2,96, 16 módulos ×4,22.
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

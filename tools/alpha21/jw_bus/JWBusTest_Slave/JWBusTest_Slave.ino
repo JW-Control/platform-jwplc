@@ -35,11 +35,11 @@
 static uint8_t slotMem[NUM_SLOTS][SLOT_MEM];
 
 #if TEST_PROTOCOL == PROTO_RTU
-// Mapa RTU: slot k usa coils/DI k*8..k*8+7 y registros k*4..k*4+3.
+// Mapa RTU: slot k usa coils/DI k*8..k*8+7 y registros k*SLOT_REGS.. (SLOT_REGS = 4 por defecto).
 // Coils y Discrete Inputs comparten buffer; Holding e Input Registers
 // tambien. Asi la lectura devuelve lo ultimo escrito (eco) o el patron.
 static uint8_t rtuBits[NUM_SLOTS];
-static uint16_t rtuRegs[NUM_SLOTS * 4];
+static uint16_t rtuRegs[NUM_SLOTS * SLOT_REGS];
 #else
 static JwbParser parser;
 static uint8_t lastSeq = 0;
@@ -202,13 +202,13 @@ void setup()
     for (uint8_t s = 0; s < NUM_SLOTS; s++)
     {
         rtuBits[s] = slotMem[s][0];
-        for (uint8_t ch = 0; ch < 4; ch++)
-            rtuRegs[s * 4 + ch] = (uint16_t)((slotMem[s][2 * ch] << 8) | slotMem[s][2 * ch + 1]);
+        for (uint8_t ch = 0; ch < SLOT_REGS; ch++)
+            rtuRegs[s * SLOT_REGS + ch] = (uint16_t)((slotMem[s][2 * ch] << 8) | slotMem[s][2 * ch + 1]);
     }
     JWPLC_ModbusRTU.setCoils(rtuBits, NUM_SLOTS * 8);
     JWPLC_ModbusRTU.setDiscreteInputs(rtuBits, NUM_SLOTS * 8);
-    JWPLC_ModbusRTU.setHoldingRegisters(rtuRegs, NUM_SLOTS * 4);
-    JWPLC_ModbusRTU.setInputRegisters(rtuRegs, NUM_SLOTS * 4);
+    JWPLC_ModbusRTU.setHoldingRegisters(rtuRegs, NUM_SLOTS * SLOT_REGS);
+    JWPLC_ModbusRTU.setInputRegisters(rtuRegs, NUM_SLOTS * SLOT_REGS);
 
     // Perfil validado en Alpha14 (R3 EXP-MIX): ASYNC, gap 100 us, QUEUED,
     // BULK RX y framing STRUCTURAL en el esclavo.
