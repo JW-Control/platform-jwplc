@@ -122,6 +122,9 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    desbordes, bytes perdidos, espera máxima del envío). Script: `pc/jwb_maestro_isr.sh`.
 10. **`waitSlot()` lee lo recibido antes de rendirse por plazo**: si la tarea se quedaba sin CPU más de 3 ms, se
    rescataba un slot cuya respuesta ya estaba recibida.
+11. **Tarea del sistema JWPLC** (`JWB_SISTEMA`, JWC10, solo maestro): `1` activa el perfilador H3E0B del core e imprime
+   líneas `SISTEMA` (E/S, RTC, Ethernet, DataLog, pantalla); `2` detiene esa tarea (prioridad 0; solo para medir).
+   Script: `pc/jwb_jwc10.sh`. Sin la tarea, el peor ciclo CHAIN EXPMIX fue 1,504 ms en 90 s (con ella, 6,6 ms).
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

@@ -67,9 +67,13 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   | Módulos mixtos | 5,838 ms | **1,359 ms** | **×4,30** | ~735 |
   | 8 módulos DI/DO | 10,994 ms | **1,116 ms** | **×9,85** | ~896 |
 
-  Fuera del arranque, todos los ciclos salieron buenos. Los picos que quedan (1,5–3,4 ms, aislados) son del maestro:
-  probablemente la tarea del sistema JWPLC (E/S, pantalla, Ethernet), que corre en el mismo núcleo con más prioridad.
-  Eso se mide en JWC10 y se resuelve al integrar, al darle al bus su propia tarea.
+  Fuera del arranque, todos los ciclos salieron buenos.
+
+- **De dónde salen los picos (JWC10, 15/12): de la tarea del sistema del JWPLC.** Esa tarea (E/S, RTC, pantalla,
+  Ethernet) corre en el mismo núcleo que el maestro y con más prioridad. Con ella detenida, los 62 936 ciclos de 90 s
+  quedaron entre 1,339 y 1,504 ms; con ella, el peor ciclo fue 6,6 ms. Lo que más pesa: la E/S (0,66 ms cada 20 ms),
+  el RTC (2,5 ms cada segundo) y algún redibujo largo de la pantalla (hasta 5,6 ms). **Al integrar, el bus irá en su
+  propia tarea o en el otro núcleo** para no depender de ella.
 
 - **Hallazgo aparte:** Modbus RTU es hoy ~9 % más lento que en Alpha14. La causa son las librerías RS-485 y
   Modbus RTU precompiladas desde el 27/11: desde fuente vuelve a 5,22 ms (§7).
@@ -339,6 +343,7 @@ slots (~3 ms cada uno) y ese ciclo llegaba a 25–38 ms. Ahora es un rescate por
 | i1–i5 | JWC4: esclavo por interrupción propia | `jwb_jwc4.sh i` | `resultados_20261215_jwc4/` |
 | k1–k5 | JWC3: trama corta v1 sobre JWC4 | `jwb_jwc3.sh k` | `resultados_20261215_jwc3/` |
 | m1–m4 | JWC9: maestro por interrupción, con trama v1 y esclavos por interrupción | `jwb_maestro_isr.sh m` | `resultados_20261215_maestro_isr/` |
+| n1–n2 | JWC10: el mismo m1 con la tarea del sistema perfilada (n1) y detenida (n2) | `jwb_jwc10.sh n` | `resultados_20261215_jwc10/` |
 
 Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común.
 
@@ -371,12 +376,12 @@ Aclaraciones del 15/12:
    | JWC3 | Trama de respuesta corta (4 bytes de sobrecarga en vez de 8). Cambia el formato: se trae al jefe | **Hecho en banco:** −0,7 ms; mixtos ×3,96, DI/DO ×8,97. Falta aprobar el formato (JB-D6) |
    | JWC4 | Reacción por interrupción propia en el esclavo, sin el driver de Arduino | **Hecho:** −1,0 ms; mixtos ×2,67, DI/DO ×5,56 |
    | JWC9 | Maestro por interrupción propia, sin el driver de Arduino | **Hecho:** −0,11 ms; mixtos ×4,30, DI/DO ×9,85 |
-   | JWC10 | Medir cuánto le quita al bus la tarea del sistema JWPLC (picos de 1,5–3,4 ms del maestro) | Pendiente |
+   | JWC10 | Medir cuánto le quita al bus la tarea del sistema JWPLC | **Hecho:** explica todos los picos; sin ella, peor ciclo 1,504 ms. Al integrar, el bus va en su propia tarea o núcleo |
    | JWC5 | Velocidad tope del transceptor actual (1–2 Mbps, informativo) | Pendiente |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 
-   Lo que queda en velocidad: los picos aislados del maestro (JWC10) y probar 1–2 Mbps (JWC5). Detalle en el plan §6.1
-   (JWC1, JWC2 y rescate), §6.2 (JWC4), §6.2b (JWC3) y §6.2c (JWC9).
+   Lo que queda en velocidad: probar 1–2 Mbps (JWC5). Detalle en el plan §6.1
+   (JWC1, JWC2 y rescate), §6.2 (JWC4), §6.2b (JWC3), §6.2c (JWC9) y §6.2d (JWC10).
 
    **Sensores y expansiones en el mismo conector (versión ESP32-S3):** requisitos y propuesta en el plan §6.4. Hay que
    decidir el formato (JB-D6: tramas JW-Bus como tramas Modbus a una dirección reservada, para que los sensores las

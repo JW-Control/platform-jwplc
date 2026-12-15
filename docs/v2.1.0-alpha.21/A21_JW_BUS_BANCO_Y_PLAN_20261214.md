@@ -22,7 +22,7 @@ A21_JWC6_RESCATE_SIN_CASCADA=PASS_PHYSICAL # 15/12: 1 rescate por falla (antes ~
 A21_JWC3_TRAMA_IN_CORTA=PASS_PHYSICAL # 15/12: trama v1 (JWB_TRAMA=1) + JWC4: EXPMIX 1,475 ms (x3,96), DIDO 1,226 ms (x8,97); formato a aprobar (JB-D6)
 A21_JWC4_ISR_PROPIA=PASS_PHYSICAL     # 15/12: esclavo por interrupcion propia: CHAIN EXPMIX 2,186 ms (x2,67), DIDO 1,977 ms (x5,56)
 A21_JWC9_MAESTRO_ISR=PASS_PHYSICAL    # 15/12: maestro por interrupcion + JWC3/JWC4: EXPMIX 1,359 ms (x4,30), DIDO 1,116 ms (x9,85) (§6.2c)
-A21_JWC10_TAREA_SISTEMA=PENDING       # picos de 1,5-3,4 ms del maestro: probable jwplcSystemTask (mismo nucleo, prioridad 2) [inferido]
+A21_JWC10_TAREA_SISTEMA=PASS_PHYSICAL # 15/12: los picos son de jwplcSystemTask; sin ella, peor ciclo 1,504 ms en 90 s (§6.2d)
 A21_JWC5_BAUD_TOPE=PENDING
 A21_JWC8_COEXISTENCIA_MODBUS=PENDING  # version ESP32-S3: sensores Modbus y expansiones JW-Bus en el mismo par (§6.4)
 ```
@@ -438,11 +438,46 @@ Resultados (`pc/jwb_maestro_isr.sh`, 2 esclavos, logs en `Bus_JW/resultados_2026
 - **Picos que quedan, del lado del maestro:** la espera del envío llegó a 1,4–3,4 ms (un OUT dura ~0,3 ms) y algún
   salto aislado a 3–5 ms. El core arranca `jwplcSystemTask` (E/S, RTC, Ethernet y pantalla) en el mismo núcleo que
   `loop()` y con prioridad 2 contra 1 (`cores/jwcontrol/main.cpp`): cuando despierta, le quita la CPU al maestro
-  [inferido; JWC10 lo mide]. En la integración, el motor del bus irá en su propia tarea y esto define su prioridad y
+  (confirmado en JWC10, §6.2d). En la integración, el motor del bus irá en su propia tarea y esto define su prioridad y
   su núcleo.
 - Corrección del banco tras m4: `waitSlot()` miraba el plazo antes de leer lo recibido, así que si la tarea se quedaba
   sin CPU más de 3 ms rescataba un slot cuya IN ya estaba en el buffer. Ahora lee una última vez antes de rendirse
   (vale para los dos maestros) [compilado; no medido en placa].
+
+### 6.2d JWC10 · tarea del sistema JWPLC contra el maestro (15/12) [ejecutado]
+
+`-DJWB_SISTEMA=1` activa el perfilador H3E0B del core (hook débil `jwplcH3E0BProfilerEnabled`) e imprime la duración de
+cada parte de `jwplcSystemTask`; `-DJWB_SISTEMA=2` la baja a prioridad 0 (hook débil `getJWPLCSystemTaskPriority`):
+con `loop()` en espera activa no vuelve a correr. Solo banco: sin esa tarea no hay E/S, RTC ni pantalla. Mismo
+montaje que m1 (CHAIN EXPMIX, JWC9 + JWC3 + JWC4), 90 s cada una (`pc/jwb_jwc10.sh`, logs en
+`Bus_JW/resultados_20261215_jwc10/`):
+
+| | n1: tarea del sistema normal (perfilada) | **n2: tarea del sistema detenida** |
+|---|---|---|
+| Promedio | 1,382 ms | **1,363 ms** |
+| p99 | 1,73 ms | **1,51 ms** |
+| **Peor ciclo** | 6,6 ms | **1,504 ms** |
+| Espera máx. del envío del OUT | 974 µs | **285 µs** (= OUT en el cable) |
+| Ciclos buenos / rescates | 62 816 / 62 816, 0 | 62 936 / 62 936, 0 |
+
+Lo que hace la tarea del sistema en n1 (perfilador; ~200 activaciones por segundo, 260 µs de promedio):
+
+| Parte | Cada cuánto | Prom. | Máx. |
+|---|---|---|---|
+| E/S (TCA6424 por I2C) | 20 ms | 659 µs | 1,0 ms |
+| RTC | 1 s | **2,46 ms** | 2,8 ms |
+| Pantalla | ~10 ms | 94 µs | **5,6 ms** |
+| Ethernet | 1 s | 153 µs | 0,9 ms |
+| DataLog | cada activación | 19 µs | 0,4 ms |
+
+- Sin la tarea del sistema el bus es determinista: los 62 936 ciclos quedaron entre 1,339 y 1,504 ms. Todos los
+  picos que quedaban venían de ella: la E/S cada 20 ms, el RTC cada segundo y algún redibujo largo de la pantalla.
+- El promedio casi no cambia (−0,02 ms): la tarea ocupa ~5 % del núcleo, pero se nota en p95/p99 y en el máximo.
+- n1 confirma también el arreglo de `waitSlot()` (§6.2c): con paradas de hasta 5,6 ms, 0 rescates.
+- **Para la integración (JWB5):** el motor del bus no puede ir en `loop()` debajo de `jwplcSystemTask`. Opciones:
+  (a) tarea propia en el núcleo 0 (el del `loop1Task`), (b) tarea con prioridad mayor que la del sistema y que ceda
+  entre ciclos, o (c) que el ciclo del bus avance por eventos dentro de la interrupción. Se decide al diseñar JWB5 y
+  se mide con el mismo banco. Aparte: leer el RTC cuesta 2,5 ms por segundo, mucho para I2C; se anota para revisar.
 
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
@@ -510,6 +545,11 @@ El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrad
 (`channelsByFormat`, bytes de configuración por slot).
 
 ## 8. Bitácora
+
+### 15/12/2026 · JWC10: la tarea del sistema explica los picos
+
+- n1 (perfilada): peor ciclo 6,6 ms; E/S 0,66 ms cada 20 ms, RTC 2,5 ms cada segundo, pantalla hasta 5,6 ms.
+- n2 (detenida): todos los ciclos entre 1,339 y 1,504 ms. El motor del bus necesitará su propia tarea o núcleo (§6.2d).
 
 ### 15/12/2026 · maestro por interrupción (JWC9) y guía de lectura
 

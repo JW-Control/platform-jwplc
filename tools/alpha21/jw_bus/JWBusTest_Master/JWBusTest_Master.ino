@@ -44,6 +44,31 @@
 #include "jwbus_master_isr.h"
 #endif
 
+// JWC10: tarea del sistema JWPLC (E/S, RTC, Ethernet, DataLog, pantalla), que corre en el
+// mismo nucleo que loop() con prioridad 2.
+//   1 = la deja como esta y activa el perfilador H3E0B del core (duracion de cada parte)
+//   2 = la baja a prioridad 0: con loop() en espera activa no vuelve a correr (solo banco)
+#ifndef JWB_SISTEMA
+#define JWB_SISTEMA 0
+#endif
+#if JWB_SISTEMA == 1
+#include "jwplc_h3e0b_profile.h"
+extern "C" bool jwplcH3E0BProfilerEnabled(void) { return true; }
+static void printSistema()
+{
+    JWPLCH3E0BStats h;
+    jwplcH3E0BSnapshot(&h);
+    const struct { const char *name; const JWPLCH3E0BStageStats &s; } parts[] = {
+        {"activa", h.system_active}, {"E/S", h.system_io}, {"RTC", h.system_rtc},
+        {"Ethernet", h.system_ethernet}, {"DataLog", h.system_datalog}, {"pantalla", h.system_display}};
+    for (const auto &p : parts)
+        Serial.printf("SISTEMA | %-8s | llamadas=%lu prom=%luus max=%luus\n", p.name, (unsigned long)p.s.calls,
+                      (unsigned long)(p.s.calls ? p.s.total_us / p.s.calls : 0), (unsigned long)p.s.max_us);
+}
+#elif JWB_SISTEMA == 2
+UBaseType_t getJWPLCSystemTaskPriority(void) { return 0; }
+#endif
+
 #ifndef TEST_DURATION_S
 #define TEST_DURATION_S 300
 #endif
@@ -471,6 +496,9 @@ void setup()
 #if JWB_MASTER_ISR
     Serial.println("Maestro por interrupcion (JWB_MASTER_ISR=1)");
 #endif
+#if JWB_SISTEMA
+    Serial.printf("JWC10: JWB_SISTEMA=%d (1 = perfilador de la tarea del sistema, 2 = tarea del sistema detenida)\n", JWB_SISTEMA);
+#endif
     delay(500); // deja arrancar a los esclavos
     startMs = lastPrintMs = millis();
 }
@@ -524,6 +552,9 @@ void loop()
 #endif
 #if JWB_MASTER_ISR
         jwmisr::printCounters();
+#endif
+#if JWB_SISTEMA == 1
+        printSistema();
 #endif
         printStats("FINAL", now - startMs);
         finished = true;
