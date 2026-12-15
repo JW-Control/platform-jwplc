@@ -41,7 +41,8 @@ autor antes del cierre:
 
 En `…/feature/jw-bus` (salida de `…/feature/upstream-4.4.1`, todavía sin fusionar en ella): banco RTU vs JW-Bus v0
 del jefe en `tools/alpha21/jw_bus/` y plan en `A21_JW_BUS_BANCO_Y_PLAN_20261214.md`. En placa (1 maestro + 1 esclavo):
-JW-Bus CHAIN ×2,13 (EXPMIX) y ×4,56 (DIDO) sobre RTU; POLL ×1,12 y ×2,42. Reporte para el jefe:
+JW-Bus CHAIN ×2,13 (EXPMIX) y ×4,56 (DIDO) sobre RTU; POLL ×1,12 y ×2,42. Con 2 esclavos (7 saltos por ciclo, como
+8 placas): CHAIN ×1,82 y ×3,68. Antes de integrar se caracteriza y mejora JW-Bus (plan §6). Reporte para el jefe:
 `A21_JW_BUS_REPORTE_JEFE_20261214.md`.
 
 Librerías en modo fuente durante la línea (cambiaron en A21): `JWPLC_Display`, que tiene `.a` viejo y se regenera en
@@ -75,8 +76,9 @@ A21_BENCHMARK_PC_PROPIETARIO=PENDING      # tras regenerar el .a de JWPLC_Displa
 A21_H4_CIERRE=IN_PROGRESS
 A21_JWB0_BANCO_COMPILA=PASS               # JW-Bus: 6 variantes x 2 cores
 A21_JWB1_BANCO_500K_EN_PLACA=PASS_PHYSICAL # 1 maestro + 1 esclavo, con GND; EXPMIX limpio, DIDO con eventos sueltos
-A21_JWB2_ROBUSTEZ=PENDING                 # CHAIN con 2 esclavos y esclavo desconectado; hace falta otra placa
-A21_JWB3_DECISION_DEL_JEFE=PASS           # 15/12: JB-D1..D5 aprobadas (CHAIN sujeto a JWB2)
+A21_JWB2_ROBUSTEZ=IN_PROGRESS             # 2 esclavos PASS_PHYSICAL (15/12); falta desconectar uno en marcha
+A21_JWB3_DECISION_DEL_JEFE=PASS           # 15/12: JB-D1..D5 aprobadas; CHAIN confirmado por JWB2
+A21_JWC_CARACTERIZACION=PENDING           # JWC1..JWC6 (plan §6), antes de la integración JWB4–JWB7
 A21_RTU_PRECOMPILADAS_LENTAS=IN_PROGRESS  # .a de RS485/ModbusRTU (c7b23441): RTU 5,70 ms vs 5,22 desde fuente
 ```
 
@@ -123,7 +125,7 @@ Detalle en `A21_PENDIENTES_CARGA_MODBUS_TCP_20261210.md` §5 y en el plan de sen
    - fijar `PLATFORM_DESIGNER_SHA` al commit del Designer de A21;
    - si cambia el VPP, volver a firmar con permiso y mover `PLATFORM_VPP_SHA`.
 4. **Taller:** gates `PENDING` / `IN_PROGRESS` de §3 (B2 de F0, F5, S3 T6/T7, U1 T6). Prueba de la guía con un usuario
-   (U4, diferida). JW-Bus: JWB2 con 2 esclavos (confirma CHAIN, JB-D4); decisiones JB-D1..D5 aprobadas el 15/12.
+   (U4, diferida). JW-Bus: caracterización JWC1..JWC6 (plan §6, empezar por JWC1) con COM3 maestro, COM7 y COM4 esclavos.
 5. **Publicación:** feature de cierre (README de versión, `PRE_RELEASE.md`) → `…/main` → `release/v2.1.x`, con
    autorización. Tag del editor `jwplc-editor-v4.4.1-jwplc.1` y PDF del manual como adjunto de la Release.
 6. **Modelos futuros (ESP32-S3):** separar por modelo lo que hoy es del JWPLC Basic, empezando por lo que ya existe

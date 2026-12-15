@@ -13,8 +13,9 @@ con JW-Bus v0. Sirve para decidir si conviene reemplazar el Remote I/O v2 (Modbu
 ```text
 A21_JWB0_BANCO_COMPILA=PASS            # 6 variantes x 2 cores, sin errores ni avisos [ejecutado]
 A21_JWB1_BANCO_500K_EN_PLACA=PASS_PHYSICAL # juego B con GND: CHAIN x2,13 / x4,56; EXPMIX limpio, DIDO con eventos sueltos [ejecutado]
-A21_JWB2_ROBUSTEZ=PENDING
-A21_JWB3_DECISION_DEL_JEFE=PASS       # 15/12: JB-D1..D5 aprobadas; JB-D4 sujeta a JWB2
+A21_JWB2_ROBUSTEZ=IN_PROGRESS         # 15/12: 2 esclavos PASS_PHYSICAL (CHAIN x1,82 / x3,68); falta desconectar uno en marcha
+A21_JWB3_DECISION_DEL_JEFE=PASS       # 15/12: JB-D1..D5 aprobadas; JB-D4 (CHAIN) confirmada por JWB2
+A21_JWC_CARACTERIZACION=PENDING       # 15/12: el jefe pide caracterizar y mejorar JW-Bus antes de integrar (§6)
 ```
 
 En alpha.13 regía `DO_NOT_IMPLEMENT_JW_BUSIO_YET`. Este banco es el paso previo para levantarla o no.
@@ -186,7 +187,39 @@ coincide con Alpha14; los 5,160 ms de entonces no se repiten hoy. Queda por ver 
 - Los picos de latencia (máx 10–25 ms con ciclos de 2,5–5 ms) aparecen con los dos protocolos. Para un bus de
   expansión con tiempo de ciclo garantizado, hay que encontrar su origen.
 
-### 4.5 JWB2 · robustez (propuesta)
+### 4.5 JWB2 · dos esclavos reales (15/12) [ejecutado]
+
+Tercera placa en COM4 (`MY_DEVICE=1`); COM7 es el equipo 0 y COM3 el maestro. GND común, librerías `.a` del package
+(igual que el juego B), 300 s por corrida. Logs en `Bus_JW/resultados_20261215_2esclavos/` (`d1..d6_*`,
+`RESUMEN_JWB2_2ESCLAVOS.txt`).
+
+Los slots se reparten **intercalados** (`slotDef`: equipo 0 → slots 1,3,5,7; equipo 1 → 2,4,6,8). En CHAIN el turno
+cambia de placa en cada slot: **7 saltos por ciclo, los mismos que con 8 placas**. Por eso esta prueba ya mide el
+costo de los saltos de un bus de 8 módulos.
+
+| Corrida | Prom. | p95 | p99 | Máx | Ciclos | Errores | Con 1 esclavo (juego B) | vs RTU |
+|---|---|---|---|---|---|---|---|---|
+| d1 RTU EXPMIX | 5,838 ms | 6,68 | 6,97 | 11,0 | 50 950 | 34 timeouts | 5,693 ms | — |
+| d2 POLL EXPMIX | 5,139 ms | 5,86 | 6,35 | 10,9 | 57 882 | 2 timeouts | 5,098 ms | ×1,14 |
+| d3 CHAIN EXPMIX | **3,199 ms** | 3,80 | 4,04 | 13,1 | 92 106 | 1 verify, 2 rescates | 2,675 ms | **×1,82** |
+| d4 RTU DIDO | 10,994 ms | 11,91 | 12,38 | 20,1 | 27 084 | 25 timeouts, 4 verify | 11,211 ms | — |
+| d5 POLL DIDO | 4,739 ms | 5,22 | 5,59 | 10,9 | 62 345 | 3 timeouts | 4,640 ms | ×2,32 |
+| d6 CHAIN DIDO | **2,986 ms** | 3,41 | 3,69 | 33,8 | 99 303 | 8 seq, 9 rescates, 1 CRC | 2,461 ms | **×3,68** |
+
+Esclavos (CHAIN): COM7 envió 357 174 / 384 325 tramas y COM4 366 209 / 390 939, sin `gapResets` y con 1 error de CRC
+en total. En RTU los esclavos no imprimen contadores (solo el aviso de arranque, antes de abrir el puerto): sus logs
+salen vacíos.
+
+Lectura:
+
+- **CHAIN confirmado (JB-D4).** Los 7 saltos cuestan **+0,52 ms por ciclo en los dos perfiles**, ~75 µs por salto
+  (3,199 − 2,675 y 2,986 − 2,461 ms). Es el extremo bajo de lo estimado (75–180 µs). Con 8 placas el ciclo debería
+  quedar igual [inferido]: EXPMIX ~3,2 ms (×1,8) y DIDO ~3,0 ms (×3,7).
+- RTU y POLL casi no cambian con 2 placas, como se esperaba: cada pregunta-respuesta ya era independiente.
+- Con más placas suben los rescates: cada placa aporta sus propios picos de latencia. En DIDO hubo 9 rescates y un
+  pico de 33,8 ms en 300 s.
+
+### 4.6 Robustez (pendiente)
 
 - Desconectar un esclavo en marcha: en CHAIN, los slots siguientes deben seguir por la consulta a mano y el
   maestro debe contar el slot caído.
@@ -207,24 +240,70 @@ Aprobó las cinco propuestas del reporte (`A21_JW_BUS_REPORTE_JEFE_20261214.md` 
 | JB-D4 | ¿POLL o CHAIN? | **CHAIN, si se confirma con 2 esclavos** (JWB2). POLL no justifica un protocolo nuevo |
 | JB-D5 | 4 Mbps con la v3 | **Medir aparte**, después de bajar la reacción por trama |
 
+Aclaraciones del jefe (15/12, vía el usuario):
+
+- **JB-D1:** Modbus RTU se queda para sensores y equipos de terceros; JW-Bus es solo para los módulos de expansión
+  rápidos de JW Control.
+- **Puerto:** el segundo RS-485 todavía no existe en hardware. El concepto se valida en el **único RS-485 de la placa
+  actual (Serial2)**: en un proyecto, el puerto es JW-Bus o Modbus, no los dos. El segundo puerto llega con hardware
+  nuevo y entonces el motor se muda sin cambiar el protocolo.
+- **Orden:** primero caracterizar y mejorar JW-Bus en el banco (§6); la integración con OpenPLC (§7) va después.
+
 Consecuencias:
-- JWB4–JWB7 (integración) esperan a JWB2, que confirma JB-D4.
+- JWB2 confirmó JB-D4 (CHAIN) el 15/12 (§4.5).
 - Bajar la reacción del ESP32 por trama pasa a ser trabajo propio: mejora CHAIN con varios módulos y es requisito de
   JB-D5.
 
-## 6. Plan de integración (aprobado; JWB4 en adelante espera a JWB2)
+## 6. Caracterización y mejoras de JW-Bus (propuesta, antes de integrar)
+
+Dónde se va el tiempo de un ciclo CHAIN con 2 placas [cálculo, 20 µs por byte]:
+
+| Parte | EXPMIX | DIDO |
+|---|---|---|
+| OUT (cabecera 4 + seq + salidas + CRC) | 17 B = 0,34 ms | 15 B = 0,30 ms |
+| 8 IN: datos | 18 B = 0,36 ms | 8 B = 0,16 ms |
+| 8 IN: sobrecarga (A5, tipo, addr, len, seq, estado, CRC = 8 B por trama) | 64 B = **1,28 ms** | 64 B = **1,28 ms** |
+| Resto: reacción al OUT, 7 saltos, cola del maestro entre ciclos | 1,22 ms | 1,25 ms |
+| **Medido** | 3,199 ms | 2,986 ms |
+
+Lo que más pesa es la sobrecarga de cada trama IN (40 % del ciclo) y la reacción del ESP32. Pruebas propuestas, de la
+más barata a la más cara:
+
+| Fase | Qué | Para qué | Ganancia estimada [inferido] |
+|---|---|---|---|
+| JWC1 | Desglose del ciclo: el maestro marca el tiempo de cada trama (reacción al OUT, cada salto, cola entre ciclos) e histograma de saltos | Saber dónde está cada µs antes de cambiar nada | — (información) |
+| JWC2 | Picos: correr sin las líneas `PARCIAL` (Serial a 115200 bloquea ~10–20 ms) y ver si bajan el máximo y los rescates | Separar picos del banco de picos del ESP32 | Máx. y rescates |
+| JWC3 | Trama IN corta: `A5 \| addr+estado \| datos \| CRC` (4 B de sobrecarga en vez de 8; largo implícito por slot; `seq` solo en el OUT) | Quitar bytes que no aportan | −0,64 ms (EXPMIX ~2,6 ms, ×2,3; DIDO ~2,3 ms, ×4,7) |
+| JWC4 | Reacción por interrupción propia en el esclavo (UART en IRAM, sin el driver de Arduino/IDF) | Bajar la reacción de ~250 µs y los saltos de ~75 µs | −0,4 a −0,8 ms |
+| JWC5 | Velocidad tope con el transceptor actual (1 y 2 Mbps en banco, informativo) | Ver cuánto margen hay antes de la v3 (JB-D5) | Según resultado |
+| JWC6 | Robustez (§4.6): desconectar un esclavo en marcha, ruido, cable largo | Tiempo de recuperación y conteo de fallas | — |
+
+JWC3 cambia el formato de trama: se prueba en el banco como v1 y se lleva al jefe antes de adoptarlo. El MAX13487E
+de la placa es un transceptor de 500 kbps según su ficha [no verificado contra el esquemático]: por eso JWC5 es
+informativo.
+
+## 7. Plan de integración (aprobado; va después de §6)
 
 | Fase | Qué | Dónde |
 |---|---|---|
 | JWB4 | Esclavo JW-Bus en `JWPLC_Expansion`: Modbus para configurar, JW-Bus para el ciclo | platform, librería |
-| JWB5 | Motor JW-Bus en el HAL: nuevo turno en `jwplcServiceRemoteRtu()` o puerto propio según JB-D1; VPP firmado con permiso | platform, `vpp/hal/jwplcbasic.cpp` |
-| JWB6 | Backplane del editor: protocolo del bus (Modbus RTU / JW-Bus) y baudrates de 500 kbps; avisos si se mezclan sensores | editor, misma rama en los dos repos |
+| JWB5 | Motor JW-Bus en el HAL: modo alterno del único RS-485 (Serial2), en el turno de `jwplcServiceRemoteRtu()`; al segundo puerto cuando exista; VPP firmado con permiso | platform, `vpp/hal/jwplcbasic.cpp` |
+| JWB6 | Backplane del editor: protocolo del bus (Modbus RTU / JW-Bus) y 500 kbps (hoy el HAL limita a 9600–115200); bloquear sensores Modbus, Remote Devices y `JW_MB_*` si el puerto es JW-Bus | editor, misma rama en los dos repos |
 | JWB7 | Banco con un programa de OpenPLC y guía/manual | platform + editor |
 
 El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrada y salida de cada slot
 (`channelsByFormat`, bytes de configuración por slot).
 
-## 7. Bitácora
+## 8. Bitácora
+
+### 15/12/2026 · JWB2 con dos esclavos y orden de trabajo
+
+- Tercera placa (COM4) como equipo 1. Prueba corta CHAIN EXPMIX 30 s: 3,291 ms, 8955/8956 ciclos buenos.
+- Lote `d1..d6` de 300 s (§4.5): CHAIN ×1,82 (EXPMIX) y ×3,68 (DIDO) sobre RTU. Los 7 saltos entre placas suman
+  +0,52 ms por ciclo (~75 µs por salto). JB-D4 confirmada.
+- Scripts: `jwb_run.sh` y `jwb_capture.py` aceptan un segundo esclavo (`JWB_SLAVE2_PORT`), commit `330340b4`.
+- El jefe aclara JB-D1 (RTU para sensores, JW-Bus para expansiones), valida el concepto en el RS-485 actual y pide
+  caracterizar y mejorar JW-Bus antes de integrar (§6).
 
 ### 15/12/2026 · decisiones del jefe y causa de la regresión de RTU
 

@@ -20,12 +20,17 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   ~250 µs que el ESP32 tarda en reaccionar a cada trama, y POLL sigue teniendo una pregunta y una respuesta por
   módulo.
 
-- **Falta una medición antes de decidir:** CHAIN con 2 o más esclavos reales. Con uno solo, la cadena es el mejor
-  caso.
+- **Cómo se midió:** un solo esclavo físico que responde por 8 módulos lógicos, igual que Alpha14 R3 (§3).
 
-- **Cómo se midió:** un solo esclavo físico que responde por 8 módulos lógicos, igual que Alpha14 R3 (§3). Con 8
-  placas reales, RTU y POLL no cambian, pero CHAIN suma un salto por módulo: estimado ×1,4–1,8 (mixtos) y ×3,0–3,7
-  (DI/DO).
+- **CHAIN confirmado con 2 placas esclavas (15/12).** Los 8 módulos se reparten intercalados entre las dos placas,
+  así que el turno cambia de placa 7 veces por ciclo, igual que con 8 placas:
+
+  | Perfil | Modbus RTU | JW-Bus CHAIN, 2 placas | Ganancia |
+  |---|---|---|---|
+  | Módulos mixtos | 5,838 ms | **3,199 ms** | **×1,82** |
+  | 8 módulos DI/DO | 10,994 ms | **2,986 ms** | **×3,68** |
+
+  Cada cambio de placa cuesta ~75 µs (+0,52 ms por ciclo). Es el extremo bueno de lo estimado (§3.3).
 
 - **Hallazgo aparte:** Modbus RTU es hoy ~9 % más lento que en Alpha14. La causa son las librerías RS-485 y
   Modbus RTU precompiladas desde el 27/11: desde fuente vuelve a 5,22 ms (§7).
@@ -104,7 +109,9 @@ vuelta completa. Por eso JW-Bus gana más en DIDO: RTU necesita dos transaccione
   | EXPMIX | 2,675 ms | 3,2–4,0 ms | ×1,4–1,8 |
   | DIDO | 2,461 ms | 3,0–3,8 ms | ×3,0–3,7 |
 
-  Por eso hace falta la prueba con 2 o más esclavos (JWB2) antes de dar una cifra final.
+  **Medido el 15/12 (JWB2) con 2 placas esclavas y los módulos intercalados (7 saltos, como con 8 placas):** EXPMIX
+  3,199 ms (×1,82) y DIDO 2,986 ms (×3,68). Cada salto cuesta ~75 µs, el extremo bajo de la estimación. Detalle en el
+  plan §4.5.
 
 ## 4. Resultados oficiales (juego B)
 
@@ -241,32 +248,46 @@ distinto para cada protocolo.
 | Scripts de PC | `tools/alpha21/jw_bus/pc/`: `jwb_run.sh` (una corrida), `jwb_lote.sh` (las 6) y `jwb_capture.py` (captura) |
 | Plan, diagnóstico y bitácora | `docs/v2.1.0-alpha.21/A21_JW_BUS_BANCO_Y_PLAN_20261214.md` |
 | Logs crudos de todas las corridas | `OpenPlc/Bus_JW/resultados_20261214/` (las líneas FINAL del juego B, en `RESUMEN_JUEGO_B_GND.txt`) |
-| Commits | `4eb23364` (revisión y compilación), `b360c37e` (correcciones y scripts), `b3d4a44b` (resultados) |
+| Logs con 2 esclavos (JWB2) | `OpenPlc/Bus_JW/resultados_20261215_2esclavos/` (`RESUMEN_JWB2_2ESCLAVOS.txt`) |
+| Commits | `4eb23364` (revisión y compilación), `b360c37e` (correcciones y scripts), `b3d4a44b` (resultados), `330340b4` (segundo esclavo en los scripts) |
 
 Para repetir: conectar maestro y esclavo por USB y correr `bash tools/alpha21/jw_bus/pc/jwb_lote.sh g`. Los puertos
 se fijan con `JWB_MASTER_PORT` y `JWB_SLAVE_PORT` (por defecto COM3 y COM7). Tarda ~40 min y hace falta `pyserial`.
-No hay que tocar las placas mientras corre: un corte de USB invalida la corrida en curso.
+No hay que tocar las placas mientras corre: un corte de USB invalida la corrida en curso. Con un segundo esclavo se
+agrega `JWB_SLAVE2_PORT` (ej. COM4); ese esclavo se sube con `MY_DEVICE=1`.
 
-## 10. Decisiones
+## 10. Decisiones (aprobadas el 15/12)
 
-| # | Pregunta | Propuesta |
+| # | Pregunta | Decisión |
 |---|---|---|
 | JB-D1 | ¿JW-Bus comparte el cable con los sensores Modbus? | No: segmento propio para expansiones. En CHAIN las tramas van sin las pausas que necesita un equipo Modbus, y compartir obliga a un solo baudrate |
 | JB-D2 | Direccionamiento y configuración | Modbus para descubrir y configurar (ID 247, registros 224–236 del Remote I/O v2); JW-Bus solo para el ciclo |
 | JB-D3 | Watchdog y valores seguros | Los del Remote I/O v2; el OUT broadcast hace de latido |
-| JB-D4 | ¿POLL o CHAIN? | **CHAIN**, si se confirma con 2 esclavos. POLL no justifica un protocolo nuevo |
+| JB-D4 | ¿POLL o CHAIN? | **CHAIN**, confirmado con 2 esclavos el 15/12. POLL no justifica un protocolo nuevo |
 | JB-D5 | 4 Mbps con la v3 | Medir aparte, después de bajar la reacción por trama |
+
+Aclaraciones del 15/12:
+
+- Modbus RTU se queda para sensores y equipos de terceros; JW-Bus es solo para nuestros módulos de expansión.
+- Mientras no exista el segundo RS-485, el concepto se valida en el RS-485 actual: en un proyecto, el puerto es JW-Bus
+  o Modbus.
+- Primero se caracteriza y mejora JW-Bus en el banco; la integración con OpenPLC va después.
 
 ## 11. Próximos pasos
 
-1. **CHAIN con 2 esclavos** y con un esclavo desconectado en marcha (JWB2). Hace falta una tercera placa.
+1. **Caracterizar y mejorar JW-Bus** (plan §6). Hoy el 40 % del ciclo es sobrecarga de las tramas de respuesta
+   (8 bytes por módulo) y otra buena parte es la reacción del ESP32. En orden:
+
+   | Prueba | Qué | Ganancia estimada |
+   |---|---|---|
+   | JWC1 | Desglose del ciclo: tiempo de cada trama, cada salto y la cola entre ciclos | Información |
+   | JWC2 | Picos: correr sin los mensajes por USB y ver si bajan el máximo y los rescates | Picos |
+   | JWC3 | Trama de respuesta corta (4 bytes de sobrecarga en vez de 8). Cambia el formato: se trae al jefe | −0,64 ms: mixtos ×2,3, DI/DO ×4,7 |
+   | JWC4 | Reacción por interrupción propia en el esclavo, sin el driver de Arduino | −0,4 a −0,8 ms |
+   | JWC5 | Velocidad tope del transceptor actual (1–2 Mbps, informativo) | Según resultado |
+   | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | Recuperación |
+
 2. **Precompiladas más lentas (§7):** probar las funciones críticas en IRAM y medir RTU y JW-Bus otra vez; si no
    alcanza, volver esas cuatro librerías a fuente.
-3. **Picos de latencia del ESP32:** buscar su origen; condicionan el tiempo de ciclo garantizado de cualquier bus.
-4. **Integración, con el OK de JB-D1..D5:**
-
-   - esclavo JW-Bus en `JWPLC_Expansion`;
-   - motor en el HAL;
-   - opción del protocolo en el Backplane del editor.
-
-   Son las fases JWB4–JWB7 del plan.
+3. **Integración** (fases JWB4–JWB7 del plan), después de §6: esclavo JW-Bus en `JWPLC_Expansion`, motor en el HAL
+   como modo alterno del RS-485 actual y opción del protocolo en el Backplane del editor.
