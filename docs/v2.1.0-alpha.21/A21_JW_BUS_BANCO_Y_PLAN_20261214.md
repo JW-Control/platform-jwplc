@@ -28,6 +28,7 @@ A21_JWC12_FULL_RUNTIME=PASS_PHYSICAL  # 16/12: maestro con TCP+FRAM+SD+pantalla+
 A21_JWC13_TCP250_TAREA=PASS_PHYSICAL  # 16/12: bus en tarea propia en el nucleo 0: 1,319 ms max 1,41 con TCP 250 (Alpha14 7,569, x5,74); ritmo 10 ms y 2 ms con 0 saltados; nucleo 1 con prioridad deja sin CPU a loop() (§6.2h)
 A21_JWC14_TCP_CABLE=PASS_PHYSICAL     # 15/12: PC por cable: TCP 752/795/679 req/s (u1/u2/u3) vs ~350 por Wi-Fi, latencia ~1,3 ms; confirmada en parte: quedan ~0,3 ms por pedido vs Alpha14 (974) (§6.2j)
 A21_JWC14B_TCP_LOS_0_3_MS=PASS_PHYSICAL # 15/12: era la PC: desde PC-MASTER-RACE sin afinar u1 950,6 req/s 1,046 ms (98 % de R6); laptop afinada 852; solo TCP 875 (laptop 627) (§6.2j)
+A21_JWC15_CAPACIDAD_TCP=PASS_PHYSICAL  # 15/12: techo del servidor ~1280 req/s FC03/125 con pipelining (1 en vuelo 958); varias conexiones no suman; HMI a 10-100 ms conviven; un cliente sin pausa con 2 en vuelo deja sin turno a los demas (handover 10 ms) (§6.2k)
 A21_JWC5_BAUD_TOPE=PASS_PHYSICAL      # informativo: 1 Mbps EXPMIX 0,724 ms sin errores; DECISION: se queda en 500 kbps (ficha del MAX13487E) (§6.2e)
 A21_JWC8_COEXISTENCIA_MODBUS=DEFERRED # 15/12: el jefe descarta que convivan en el mismo par; el puerto es Modbus RTU o JW-Bus (JB-D8, §6.4)
 ```
@@ -680,6 +681,56 @@ COM14, misma placa (192.168.0.159) y paquete alpha.20. Logs en `Bus_JW/resultado
 - En esta PC el arduino-cli del editor tenía alpha.19: se instaló `jwplc:esp32@2.1.0-alpha.20` desde
   `JWPLC/package_jwplc_index_dev.json` (no está en el índice de `main`).
 
+### 6.2k JWC15 · capacidad real del servidor Modbus TCP (15/12) [ejecutado]
+
+Caso real: runtime completo + JW-Bus en tarea en el núcleo 0 (montaje de JWC14-B4, PC-MASTER-RACE tal cual, maestro
+COM4, esclavo COM14, alpha.20, W5500 a 26 MHz sin tocar), 240 s de medición. Cliente nuevo `pc/jwb_tcp_capacidad.py`:
+FC03 de 125 registros, **sin ritmo fijo** (techo), escalones `CxN` (C conexiones al puerto 502, N pedidos en vuelo
+por conexión, pipelining) y `Cx1@MS` (cada conexión un pedido cada MS ms, como un HMI o SCADA); una conexión sin
+respuesta en 2 s se marca «sin turno». Script `pc/jwb_jwc15.sh <prefijo>` (escalones por `JWB_ESCALONES`).
+
+**Por qué no son equivalentes varios pedidos y varias conexiones [visto]:** `JWPLC_ModbusTCP` atiende un socket a la
+vez y solo cede a otro tras `JWPLC_MODBUS_TCP_HANDOVER_IDLE_MS` (10 ms) sin tramas del activo. Cada conexión es un
+socket del W5500 (8 en total); todas van al mismo puerto 502.
+
+**a) Techo, escalones de 30 s** (`jwb_jwc15.sh c`, logs en `Bus_JW/resultados_20261215_jwc15_capacidad_tcp/`,
+`RESUMEN_JWC15_CAPACIDAD_TCP.txt`):
+
+| Escalón | Total | Por conexión | Lat. prom / p95 / p99 / máx | Errores |
+|---|---|---|---|---|
+| 1 conexión, 1 en vuelo | 957,5 req/s | — | 1,04 / 1,41 / 4,13 / 13,1 ms | 0 |
+| 1 conexión, 2 en vuelo | 1229,5 | — | 1,62 / 2,08 / 5,80 / 14,4 ms | 0 |
+| 1 conexión, 4 en vuelo | 1267,5 | — | 3,15 / 4,06 / 7,70 / 15,8 ms | 0 |
+| 1 conexión, 8 en vuelo | **1279,8** | — | 6,24 / 10,3 / 11,7 / 23,4 ms | 0 |
+| 2 conexiones sin pausa | 930,5 | 840 / 90 | 2,14 / 6,81 / 18,4 / 281 ms | 0 |
+| 3 conexiones sin pausa | 902,3 | 792 / 0 / 110 | 2,21 / 8,70 / 17,2 / 232 ms | 1 sin turno |
+| 4 conexiones sin pausa | 892,3 | 840 / 0 / 0 / 52 | 2,23 / 5,35 / 31,5 / 320 ms | 2 sin turno |
+
+**b) Clientes a ritmo, escalones de 45 s** (`JWB_ESCALONES="4x1@100,4x1@10,1x1+3x1@100,1x2+3x1@100"
+JWB_SEG_ESCALON=45 jwb_jwc15.sh e`, logs en `Bus_JW/resultados_20261215_jwc15b_clientes_ritmo/`,
+`RESUMEN_JWC15B_CLIENTES_A_RITMO.txt`):
+
+| Escalón | Cliente(s) | req/s | Lat. prom / p99 / máx | > 1 s / timeouts |
+|---|---|---|---|---|
+| 4 HMI cada 100 ms | cada uno | 10,0 | 1,6–4,7 / 4,8–9,4 / 8,5–22,6 ms | 0 / 0 |
+| 4 clientes cada 10 ms | cada uno | 99,2–99,7 | 1,6–3,2 / 5,9–11,1 / 14,9–27,2 ms | 0 / 0 |
+| 1 sin pausa + 3 HMI a 100 ms | sin pausa | 806,5 | 1,23 / 5,23 / 21,5 ms | 0 / 0 |
+| | HMI | 8,5 / 9,6 / 9,9 | 22–58 / 100–450 / 182–820 ms | 0 / 0 |
+| 1 sin pausa con 2 en vuelo + 3 HMI | sin pausa | 1196,8 | 1,67 / 6,31 / 19,7 ms | 0 / 0 |
+| | HMI | 0,5 / 0,7 / 1,3 | primera respuesta a 1,5–1,9 s | 1–5 / 1 cada uno (sin turno) |
+
+- **Capacidad del servidor: ~1270–1280 pedidos/s de FC03/125** (~0,78 ms de servicio por pedido en la placa), ya con
+  2 en vuelo; más pedidos en vuelo solo suman espera. Con 1 en vuelo (Alpha14, SCADA típico) manda la ida y vuelta
+  (~1 ms): 958/s.
+- **Varias conexiones sin pausa no suman** (total 892–930) y se reparten mal: una acapara y otras quedan sin turno.
+- **Clientes con pausas (HMI/SCADA a 10–100 ms) conviven bien:** cada uno recibe lo que pide, latencias de pocos ms.
+- **Un cliente sin pausa degrada a los demás** de la misma placa: con 1 en vuelo los HMI esperan hasta 0,8 s; con 2 en
+  vuelo (nunca deja al servidor 10 ms ocioso) se quedan sin turno. Solo aplica con varios clientes en la **misma**
+  placa y uno pidiendo sin pausa (herramienta de prueba a máxima velocidad, otro PLC o SCADA mal configurado).
+  Corrección posible: ceder el turno tras cada respuesta si otro socket tiene datos (cambia la librería: con permiso).
+- El bus y el runtime no se enteran: 182 048 y 182 005 ciclos con 0 errores, 1,314–1,315 ms, máx. 1,41 ms; FRAM, SD
+  48/48, SPI y pantalla sin fallas, con TCP hasta 1280 pedidos/s.
+
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
 El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU medido en Alpha14). Contra este banco:
@@ -764,6 +815,12 @@ en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 - **Velocidad:** 500 kbps fijos para JW-Bus (JWC5).
 
 ## 8. Bitácora
+
+### 15/12/2026 · JWC15: capacidad real del servidor Modbus TCP
+
+- Con el runtime completo: techo ~1280 pedidos/s FC03/125 con pipelining (958 con 1 en vuelo). Varias conexiones no
+  suman y se reparten mal; HMI a 10–100 ms conviven bien; un cliente sin pausa con 2 en vuelo deja sin turno a los
+  demás (handover de 10 ms del servidor). Bus 0 errores. Cliente `pc/jwb_tcp_capacidad.py`, script `pc/jwb_jwc15.sh` (§6.2k).
 
 ### 15/12/2026 · JWC14-B4: desde la PC de Alpha14
 

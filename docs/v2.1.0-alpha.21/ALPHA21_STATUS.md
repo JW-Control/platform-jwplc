@@ -1,6 +1,6 @@
 # v2.1.0-alpha.21 — JWPLC Sim: estado vivo
 
-Actualizado: `2026-12-15` (JW-Bus: JWC14-B4, TCP desde la PC de Alpha14 951 req/s; JWC14, Modbus TCP con la PC por cable; antes, cierre de las features de carga por
+Actualizado: `2026-12-15` (JW-Bus: JWC15, capacidad del servidor TCP ~1280 req/s; JWC14-B4, TCP desde la PC de Alpha14 951 req/s; JWC14, Modbus TCP con la PC por cable; antes, cierre de las features de carga por
 Modbus TCP, configuración de la placa, sensores RTU, upstream 4.4.1 y manual de usuario).
 
 ## 1. Ramas y sincronización
@@ -81,6 +81,7 @@ A21_JWB3_DECISION_DEL_JEFE=PASS           # 15/12: JB-D1..D5 aprobadas; CHAIN co
 A21_JWC_CARACTERIZACION=IN_PROGRESS       # JWC1-4, JWC9, JWC10 y rescate PASS_PHYSICAL (15/12): CHAIN 1,359 ms x4,30 / 1,116 ms x9,85; picos = jwplcSystemTask; 500 kbps (JWC5); un protocolo por puerto (JB-D8); vs Alpha14 x4,55/x4,09 (JWC11); runtime completo x4,9-x5,2 (JWC12); bus en tarea nucleo 0 1,319 ms y ritmo 2 ms sin saltos (JWC13)
 A21_JWC14_TCP_CABLE=PASS_PHYSICAL         # PC por cable: TCP 752-795 req/s (Wi-Fi ~350); faltan ~0,3 ms/pedido vs Alpha14 (974)
 A21_JWC14B_TCP_LOS_0_3_MS=PASS_PHYSICAL   # era la PC: desde PC-MASTER-RACE 950,6 req/s 1,046 ms (98 % de Alpha14); solo TCP 875
+A21_JWC15_CAPACIDAD_TCP=PASS_PHYSICAL     # techo ~1280 req/s con pipelining; HMI a 10-100 ms conviven; cliente sin pausa deja sin turno (handover 10 ms)
 A21_RTU_PRECOMPILADAS_LENTAS=IN_PROGRESS  # .a de RS485/ModbusRTU (c7b23441): RTU 5,70 ms vs 5,22 desde fuente
 ```
 
@@ -127,7 +128,7 @@ Detalle en `A21_PENDIENTES_CARGA_MODBUS_TCP_20261210.md` §5 y en el plan de sen
    - fijar `PLATFORM_DESIGNER_SHA` al commit del Designer de A21;
    - si cambia el VPP, volver a firmar con permiso y mover `PLATFORM_VPP_SHA`.
 4. **Taller:** gates `PENDING` / `IN_PROGRESS` de §3 (B2 de F0, F5, S3 T6/T7, U1 T6). Prueba de la guía con un usuario
-   (U4, diferida). JW-Bus: el jefe revisa `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md` (JB-D6 formato v1, JB-D9 configuración de módulos, JB-D10 selección del protocolo); el motor del bus va en el núcleo 0 al integrar (JWC10, JWC12, JWC13; en el núcleo de loop() lo deja sin CPU); techo TCP ~350 req/s = Wi-Fi de la PC del banco; por cable 752–795 req/s (JWC14, plan §6.2j); con la PC afinada 852 (JWC14-B); desde PC-MASTER-RACE 951 req/s, 1,05 ms (JWC14-B4: la diferencia con Alpha14 era la laptop; medir TCP desde esa PC, maestro COM4 y esclavo COM14); perfilar el servidor TCP solo con permiso; JWC6 (desconectar un esclavo); placas COM3, COM7 y COM4 (en la laptop de JWC14: COM3 y COM6).
+   (U4, diferida). JW-Bus: el jefe revisa `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md` (JB-D6 formato v1, JB-D9 configuración de módulos, JB-D10 selección del protocolo); el motor del bus va en el núcleo 0 al integrar (JWC10, JWC12, JWC13; en el núcleo de loop() lo deja sin CPU); techo TCP ~350 req/s = Wi-Fi de la PC del banco; por cable 752–795 req/s (JWC14, plan §6.2j); con la PC afinada 852 (JWC14-B); desde PC-MASTER-RACE 951 req/s, 1,05 ms (JWC14-B4: la diferencia con Alpha14 era la laptop; medir TCP desde esa PC, maestro COM4 y esclavo COM14); capacidad del servidor ~1280 req/s y reparto entre clientes (JWC15, plan §6.2k, `pc/jwb_jwc15.sh`); cambiar el turno del servidor (ceder tras cada respuesta) solo con permiso; perfilar el servidor TCP solo con permiso; JWC6 (desconectar un esclavo); placas COM3, COM7 y COM4 (en la laptop de JWC14: COM3 y COM6).
 5. **Publicación:** feature de cierre (README de versión, `PRE_RELEASE.md`) → `…/main` → `release/v2.1.x`, con
    autorización. Tag del editor `jwplc-editor-v4.4.1-jwplc.1` y PDF del manual como adjunto de la Release.
 6. **Modelos futuros (ESP32-S3):** separar por modelo lo que hoy es del JWPLC Basic, empezando por lo que ya existe

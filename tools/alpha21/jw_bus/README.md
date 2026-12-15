@@ -159,6 +159,12 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    PC afinada 852 req/s (1,168 ms), desde fuente 720, solo TCP 627 (1,586 ms). Desde la PC de Alpha14
    (PC-MASTER-RACE, sin afinar; `jwb_jwc14b.sh d`, JWC14-B4): u1 950,6 req/s (1,046 ms, 98 % de Alpha14) y solo TCP
    875 (1,136 ms): la diferencia era la laptop. Con un pedido en vuelo el techo de la prueba es ~1000 req/s.
+18. **Capacidad del servidor Modbus TCP** (15/12, JWC15): `pc/jwb_tcp_capacidad.py --host <ip> --escalones <lista>
+   --segundos <s>` mide sin ritmo fijo. Escalón `CxN` = C conexiones con N pedidos en vuelo cada una; `Cx1@MS` = cada
+   conexión un pedido cada MS ms (HMI/SCADA); grupos unidos por `+` (`1x1+3x1@100`). `pc/jwb_jwc15.sh <prefijo>` sube
+   el runtime completo (240 s) y corre los escalones (`JWB_ESCALONES`, `JWB_SEG_ESCALON`). Resultado: techo ~1280
+   req/s (958 con 1 en vuelo); HMI a 10–100 ms conviven; un cliente sin pausa deja sin turno a los demás (el servidor
+   cede tras 10 ms sin tramas). Plan §6.2k.
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

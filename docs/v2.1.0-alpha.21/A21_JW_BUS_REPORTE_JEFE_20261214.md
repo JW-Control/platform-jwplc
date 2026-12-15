@@ -135,6 +135,13 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   lento que con todo el runtime, sin efecto en el caso real. Con un pedido a la vez el techo de la prueba es ~1000/s;
   la capacidad del servidor con varios pedidos y varias conexiones se mide aparte (JWC15).
 
+- **Capacidad real del servidor Modbus TCP (JWC15, 15/12),** con todo el runtime y el bus funcionando: la placa
+  atiende hasta **~1280 pedidos/s** de 125 registros si el cliente manda varios pedidos seguidos (958/s con uno a la
+  vez). Varios clientes a ritmo de HMI/SCADA (4 a 100 ms o a 10 ms) conviven sin problema, con respuestas de pocos ms.
+  Pero si un cliente de la **misma** placa pide sin pausa, los demás esperan hasta 0,8 s, y si además manda 2 pedidos
+  seguidos se quedan sin turno: el servidor atiende una conexión a la vez y solo cambia tras 10 ms sin pedidos.
+  Arreglarlo es un cambio de librería, pendiente de su permiso. El bus no se enteró: 0 errores.
+
 - **1 Mbps, informativo (JWC5, 15/12).** A 1 Mbps el ciclo de módulos mixtos bajó a 0,724 ms (DI/DO 0,604 ms) sin
   errores en este banco. **Por su decisión, JW-Bus se queda en 500 kbps**, como especifica la ficha del transceptor;
   2 Mbps no se probó.
@@ -415,6 +422,8 @@ slots (~3 ms cada uno) y ese ciclo llegaba a 25–38 ms. Ahora es un rescate por
 | u1–u3 | JWC14: TCP 1000 con la PC por cable (JW-Bus en el núcleo 0, a ritmo de 2 ms y RTU); maestro COM3, esclavo COM6 | `jwb_jwc14.sh u` | `resultados_20261215_jwc14_cable/` |
 | b1–b3 | JWC14-B: u1 de 60 s con la PC afinada (b1), con la pila TCP desde fuente (b2) y firmware solo TCP `JWBusTest_TcpSolo` (b3) | `jwb_jwc14b.sh b` | `resultados_20261215_jwc14_b/` |
 | d1, d3 | JWC14-B4: u1 de 60 s y firmware solo TCP desde la PC de Alpha14 (PC-MASTER-RACE, sin afinar); maestro COM4, esclavo COM14 | `jwb_jwc14b.sh d` | `resultados_20261215_jwc14_b4_escritorio/` |
+| c1 | JWC15: techo del servidor TCP con runtime completo, escalones de 30 s (1 conexión con 1/2/4/8 en vuelo; 2/3/4 conexiones) | `jwb_jwc15.sh c` | `resultados_20261215_jwc15_capacidad_tcp/` |
+| e1 | JWC15-b: clientes a ritmo (4 a 100 ms, 4 a 10 ms, 1 sin pausa + 3 HMI, 1 con 2 en vuelo + 3 HMI), 45 s | `jwb_jwc15.sh e` | `resultados_20261215_jwc15b_clientes_ritmo/` |
 | p1–p2 | JWC5: 1 Mbps (p2 cortada a los 20 s por la decisión de quedarse en 500 kbps) | `jwb_jwc5.sh p` | `resultados_20261215_jwc5/` |
 
 Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común (u1–u3: otra laptop, esclavo en COM6; d1/d3: PC-MASTER-RACE, maestro COM4 y esclavo COM14).
@@ -459,11 +468,12 @@ Decisiones del 15/12 (tarde):
    | JWC5 | Velocidad tope del transceptor actual (informativo) | **Hecho a 1 Mbps:** 0,724 ms sin errores. **Decisión: se queda en 500 kbps** (ficha) |
    | JWC12 | Rendimiento real con el maestro atendiendo TCP, FRAM, SD, pantalla y SPI | **Hecho:** ×4,9 a ×5,2 contra RTU, 0 errores. El techo TCP (~350–380/s) era del Wi-Fi de la PC (JWC14) |
    | JWC13 | Bus en su propia tarea y TCP 250 (contrato de Alpha14) | **Hecho:** núcleo 0 = 1,319 ms, peor 1,41 ms; ritmo fijo 10 y 2 ms sin saltos. Mismo núcleo con prioridad: descartado |
-| JWC14 | TCP con la PC por cable | **Hecho:** 752–795 pedidos/s con JW-Bus (Wi-Fi ~350), 679 con RTU. Con la PC afinada 852 (1,17 ms); desde la PC de Alpha14 **951 (1,05 ms), 98 % de Alpha14 (974)**: la diferencia era la laptop (JWC14-B4) |
+   | JWC14 | TCP con la PC por cable | **Hecho:** 752–795 pedidos/s con JW-Bus (Wi-Fi ~350), 679 con RTU. Con la PC afinada 852 (1,17 ms); desde la PC de Alpha14 **951 (1,05 ms), 98 % de Alpha14 (974)**: la diferencia era la laptop (JWC14-B4) |
+   | JWC15 | Capacidad real del servidor TCP (varios pedidos y varias conexiones) | **Hecho:** ~1280 pedidos/s con pedidos seguidos; HMI a 10–100 ms conviven; un cliente sin pausa deja sin turno a los demás (cambio de librería pendiente) |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 
    La caracterización de velocidad queda cerrada a 500 kbps. Detalle en el plan §6.1 (JWC1, JWC2 y rescate), §6.2
-   (JWC4), §6.2b (JWC3), §6.2c (JWC9), §6.2d (JWC10), §6.2e (JWC5), §6.2f (JWC11), §6.2g (JWC12), §6.2h (JWC13) y §6.2j (JWC14).
+   (JWC4), §6.2b (JWC3), §6.2c (JWC9), §6.2d (JWC10), §6.2e (JWC5), §6.2f (JWC11), §6.2g (JWC12), §6.2h (JWC13), §6.2j (JWC14) y §6.2k (JWC15).
 
    **Un protocolo por puerto (JB-D8):** Modbus RTU y JW-Bus no conviven en el mismo par; la coexistencia (JWC8) queda
    descartada. Siguiente paso: definir cómo se elige el protocolo del puerto en la librería (Arduino) y en la
