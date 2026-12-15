@@ -156,7 +156,9 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    Modbus TCP (mismos 1000 registros, sin bus ni runtime). `pc/jwb_jwc14b.sh <prefijo>` corre u1 de 60 s, u1 con la pila
    TCP desde fuente (si se da `JWB_LIBRARIES`) y el firmware solo TCP; `pc/jwb_ip_serial.py` lee su IP del monitor.
    Medir TCP con la PC en «Máximo rendimiento» y el adaptador sin moderación de interrupciones ni EEE. Resultado:
-   PC afinada 852 req/s (1,168 ms), desde fuente 720, solo TCP 627 (1,586 ms).
+   PC afinada 852 req/s (1,168 ms), desde fuente 720, solo TCP 627 (1,586 ms). Desde la PC de Alpha14
+   (PC-MASTER-RACE, sin afinar; `jwb_jwc14b.sh d`, JWC14-B4): u1 950,6 req/s (1,046 ms, 98 % de Alpha14) y solo TCP
+   875 (1,136 ms): la diferencia era la laptop. Con un pedido en vuelo el techo de la prueba es ~1000 req/s.
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

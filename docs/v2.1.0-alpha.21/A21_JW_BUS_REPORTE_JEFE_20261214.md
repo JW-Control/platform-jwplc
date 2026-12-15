@@ -129,8 +129,11 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   Alpha14, igual con los dos protocolos, así que no es el bus. El bus siguió en 1,31 ms sin un error y los
   periféricos sin fallas. Con la PC en «Máximo rendimiento» y el adaptador de red sin ahorro de energía ni moderación
   de interrupciones, TCP sube a **852 pedidos/s (1,17 ms)**: la PC explica la mitad. Con la placa solo atendiendo TCP
-  (sin bus ni nada más) responde más lento (627/s, 1,59 ms), lo que apunta al servidor TCP del paquete actual; falta
-  perfilarlo y repetir desde la PC de Alpha14.
+  (sin bus ni nada más) responde más lento (627/s, 1,59 ms).
+  **Desde la PC de Alpha14 (JWC14-B4, 15/12), sin afinar nada, TCP llega a 951 pedidos/s (1,05 ms)**, el 98 % de
+  Alpha14 (974): la diferencia era de la laptop, no de la placa ni del paquete. Solo TCP da 875/s (1,14 ms), algo más
+  lento que con todo el runtime, sin efecto en el caso real. Con un pedido a la vez el techo de la prueba es ~1000/s;
+  la capacidad del servidor con varios pedidos y varias conexiones se mide aparte (JWC15).
 
 - **1 Mbps, informativo (JWC5, 15/12).** A 1 Mbps el ciclo de módulos mixtos bajó a 0,724 ms (DI/DO 0,604 ms) sin
   errores en este banco. **Por su decisión, JW-Bus se queda en 500 kbps**, como especifica la ficha del transceptor;
@@ -411,9 +414,10 @@ slots (~3 ms cada uno) y ese ciclo llegaba a 25–38 ms. Ahora es un rescate por
 | t1 | Techo TCP: s8 con Ethernet, SPI y Modbus TCP desde fuente (no mejora: la causa es el Wi-Fi de la PC) | `jwb_full.sh` + `jwb_libs_fuente.sh` | `resultados_20261216_tcp_fuente/` |
 | u1–u3 | JWC14: TCP 1000 con la PC por cable (JW-Bus en el núcleo 0, a ritmo de 2 ms y RTU); maestro COM3, esclavo COM6 | `jwb_jwc14.sh u` | `resultados_20261215_jwc14_cable/` |
 | b1–b3 | JWC14-B: u1 de 60 s con la PC afinada (b1), con la pila TCP desde fuente (b2) y firmware solo TCP `JWBusTest_TcpSolo` (b3) | `jwb_jwc14b.sh b` | `resultados_20261215_jwc14_b/` |
+| d1, d3 | JWC14-B4: u1 de 60 s y firmware solo TCP desde la PC de Alpha14 (PC-MASTER-RACE, sin afinar); maestro COM4, esclavo COM14 | `jwb_jwc14b.sh d` | `resultados_20261215_jwc14_b4_escritorio/` |
 | p1–p2 | JWC5: 1 Mbps (p2 cortada a los 20 s por la decisión de quedarse en 500 kbps) | `jwb_jwc5.sh p` | `resultados_20261215_jwc5/` |
 
-Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común (u1–u3: otra laptop, esclavo en COM6).
+Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común (u1–u3: otra laptop, esclavo en COM6; d1/d3: PC-MASTER-RACE, maestro COM4 y esclavo COM14).
 
 ## 10. Decisiones (aprobadas el 15/12)
 
@@ -455,7 +459,7 @@ Decisiones del 15/12 (tarde):
    | JWC5 | Velocidad tope del transceptor actual (informativo) | **Hecho a 1 Mbps:** 0,724 ms sin errores. **Decisión: se queda en 500 kbps** (ficha) |
    | JWC12 | Rendimiento real con el maestro atendiendo TCP, FRAM, SD, pantalla y SPI | **Hecho:** ×4,9 a ×5,2 contra RTU, 0 errores. El techo TCP (~350–380/s) era del Wi-Fi de la PC (JWC14) |
    | JWC13 | Bus en su propia tarea y TCP 250 (contrato de Alpha14) | **Hecho:** núcleo 0 = 1,319 ms, peor 1,41 ms; ritmo fijo 10 y 2 ms sin saltos. Mismo núcleo con prioridad: descartado |
-| JWC14 | TCP con la PC por cable | **Hecho:** 752–795 pedidos/s con JW-Bus (Wi-Fi ~350), 679 con RTU. Con la PC afinada 852 (1,17 ms); faltan ~0,15 ms para Alpha14 (974): servidor TCP del paquete [inferido], falta perfilar |
+| JWC14 | TCP con la PC por cable | **Hecho:** 752–795 pedidos/s con JW-Bus (Wi-Fi ~350), 679 con RTU. Con la PC afinada 852 (1,17 ms); desde la PC de Alpha14 **951 (1,05 ms), 98 % de Alpha14 (974)**: la diferencia era la laptop (JWC14-B4) |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 
    La caracterización de velocidad queda cerrada a 500 kbps. Detalle en el plan §6.1 (JWC1, JWC2 y rescate), §6.2

@@ -39,8 +39,8 @@ Tiempo de un ciclo completo de E/S de 8 módulos (escribir salidas y leer entrad
 - **Con la PC por cable** (15/12, JWC14): TCP sube a 752 pedidos/s con el bus en el núcleo 0, 795 a ritmo fijo de 2 ms
   (0 saltados) y 679 con RTU, contra ~350 por Wi-Fi; latencia ~1,3 ms. Alpha14 llegaba a 974 (~1,0 ms): faltan ~0,3 ms
   por pedido, igual con los dos protocolos (no es el bus). Con la PC afinada (energía y adaptador de red) sube a 852
-  (1,17 ms): la PC explica la mitad; el resto apunta al servidor TCP del paquete (solo TCP responde más lento,
-  1,59 ms) [inferido]. Plan §6.2j.
+  (1,17 ms). **Desde la PC de Alpha14 (JWC14-B4), sin afinar, llega a 951 pedidos/s (1,05 ms), el 98 % de
+  Alpha14:** la diferencia era la laptop, no la placa ni el paquete. Plan §6.2j.
 - **El bus en su propia tarea** (16/12, JWC13, con TCP 250 como el contrato de Alpha14): en el núcleo 0 el ciclo es
   1,319 ms y el peor 1,41 ms (×5,7 sobre Alpha14); a ritmo fijo de 10 ms y de 2 ms no saltó ningún periodo, aun con
   1000 pedidos TCP/s. En el mismo núcleo que el programa, con más prioridad, lo deja sin CPU. Al integrar, el motor va

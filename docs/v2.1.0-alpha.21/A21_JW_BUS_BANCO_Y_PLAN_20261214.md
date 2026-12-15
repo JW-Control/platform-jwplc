@@ -27,7 +27,7 @@ A21_JWC11_COMPARATIVO_ALPHA14=PASS_PHYSICAL # 16/12: montaje Alpha14 (1 esclavo,
 A21_JWC12_FULL_RUNTIME=PASS_PHYSICAL  # 16/12: maestro con TCP+FRAM+SD+pantalla+SPI: lazo 1,525/2,379/2,369 ms (TCP 0/500/1000) vs RTU 7,501/12,433/12,342 (x4,9-x5,2); 0 errores JW-Bus (§6.2g)
 A21_JWC13_TCP250_TAREA=PASS_PHYSICAL  # 16/12: bus en tarea propia en el nucleo 0: 1,319 ms max 1,41 con TCP 250 (Alpha14 7,569, x5,74); ritmo 10 ms y 2 ms con 0 saltados; nucleo 1 con prioridad deja sin CPU a loop() (§6.2h)
 A21_JWC14_TCP_CABLE=PASS_PHYSICAL     # 15/12: PC por cable: TCP 752/795/679 req/s (u1/u2/u3) vs ~350 por Wi-Fi, latencia ~1,3 ms; confirmada en parte: quedan ~0,3 ms por pedido vs Alpha14 (974) (§6.2j)
-A21_JWC14B_TCP_LOS_0_3_MS=IN_PROGRESS # 15/12: PC afinada 852 req/s 1,168 ms (-0,15 ms); TCP desde fuente 720 (descartado); solo TCP 627 req/s 1,586 ms -> servidor TCP alpha.20 [inferido]; falta PC-MASTER-RACE y perfilar (§6.2j)
+A21_JWC14B_TCP_LOS_0_3_MS=PASS_PHYSICAL # 15/12: era la PC: desde PC-MASTER-RACE sin afinar u1 950,6 req/s 1,046 ms (98 % de R6); laptop afinada 852; solo TCP 875 (laptop 627) (§6.2j)
 A21_JWC5_BAUD_TOPE=PASS_PHYSICAL      # informativo: 1 Mbps EXPMIX 0,724 ms sin errores; DECISION: se queda en 500 kbps (ficha del MAX13487E) (§6.2e)
 A21_JWC8_COEXISTENCIA_MODBUS=DEFERRED # 15/12: el jefe descarta que convivan en el mismo par; el puerto es Modbus RTU o JW-Bus (JB-D8, §6.4)
 ```
@@ -630,7 +630,7 @@ Maestro COM3, esclavo COM6, paquete jwplc 2.1.0-alpha.20, RTU desde fuente. Scri
 - **Confirmado en parte:** no llega a los 900–1000 req/s de Alpha14 R6 (77 %, 82 % y 70 %). Quedan ~0,3 ms por pedido
   (toda la distribución corrida: p95 1,77 ms contra 1,45 ms en R6), igual con JW-Bus y con RTU: no lo pone el bus
   [inferido]. El firmware de R6 atiende TCP igual (el core, antes y después de cada `loop()`) y el cliente es el mismo
-  diseño (`a14_p5rtu_tcp_budget_frontier.run_paced_fc03`). Candidatos (ver JWC14-B abajo): la PC (plan de energía «Equilibrado»,
+  diseño (`a14_p5rtu_tcp_budget_frontier.run_paced_fc03`). Candidatos (ver JWC14-B abajo; resultado: era la PC, JWC14-B4): la PC (plan de energía «Equilibrado»,
   moderación de interrupciones y Energy Efficient Ethernet activos; Alpha14 ya vio caer TCP de ~998 a ~817 req/s con
   la PC cargada, `A14_FINAL_HOST_IDLE_RECHECK_PREP_20261002.md`), el router o el paquete alpha.20.
 - **El bus no se entera de TCP:** 1,314 ms en u1 (1,318 por Wi-Fi), 0 errores en las tres corridas, runtime sin fallas
@@ -654,9 +654,31 @@ Maestro COM3, esclavo COM6, paquete jwplc 2.1.0-alpha.20, RTU desde fuente. Scri
 - **TCP desde fuente no ayuda** (b2, igual que t1): descartado.
 - **Solo TCP responde más lento que con todo el runtime** (b3), con la misma PC: apunta al planificador del servidor
   TCP del paquete alpha.20 (`JWPLC_ModbusTCP.cpp`: modo INT/sondeo con estados de carga y huecos de 1,6–1,8 ms), que
-  atiende peor con `loop()` vacío [inferido]. Falta perfilarlo (`jwplcSchedulerProfile`) y repetir u1 desde la PC de
-  Alpha14 (PC-MASTER-RACE) para separar los ~0,15 ms que quedan entre la PC, el router y el servidor.
+  atiende peor con `loop()` vacío [inferido]. Desde la PC de Alpha14 la diferencia
+  casi desaparece (JWC14-B4, abajo): los ~0,15 ms que quedaban eran de la laptop.
 - Bus 1,315 ms con 0 errores y runtime sin fallas en b1 y b2; 0 timeouts TCP en las tres.
+
+**JWC14-B4 · desde la PC de Alpha14 (15/12) [ejecutado].** La misma prueba (`pc/jwb_jwc14b.sh d`, sin d2) desde
+PC-MASTER-RACE, **tal como está** (como se midió Alpha14): Realtek 2.5GbE a 1 Gbps, plan «Equilibrado», moderación de
+interrupciones activa, EEE desactivado; `ping -n 30` 0/0/0 ms; `Find-NetRoute` por Ethernet. Maestro COM4, esclavo
+COM14, misma placa (192.168.0.159) y paquete alpha.20. Logs en `Bus_JW/resultados_20261215_jwc14_b4_escritorio/`
+(`RESUMEN_JWC14_B4_ESCRITORIO.txt`):
+
+| Corrida | Alpha14 R6 | Laptop (cable) | **PC-MASTER-RACE (tal cual)** | Lat. prom / p95 / p99 |
+|---|---|---|---|---|
+| u1 / d1 (runtime completo, 60 s) | 974 req/s, 1,02 ms | u1 752; b1 afinada 852 req/s, 1,168 ms | **950,6 req/s** | 1,046 / 1,413 / 2,657 ms |
+| solo TCP / d3 (65 s) | ~998–1142 req/s | b3 627 req/s, 1,586 ms | **875,1 req/s** | 1,136 / 1,556 / 1,760 ms |
+
+- **Los ~0,15 ms eran de la PC (la laptop), no de la placa ni del paquete:** con la misma placa y firmware, desde
+  esta PC sin afinar d1 llega al 98 % de R6 (faltan ~0,03 ms por pedido). No hizo falta repetir con «Máximo
+  rendimiento». Para medir TCP del banco se usa esta PC (o una por cable equivalente).
+- Bus 1,314 ms (máx. 1,383), 0 errores; runtime sin fallas (FRAM 240/0, SD 12/12, SPI 591/0); 0 timeouts TCP.
+- Solo TCP sigue más lento que con el runtime (875 contra 951, +0,09 ms), el patrón de b3 pero mucho menor y por
+  debajo de Alpha14 solo TCP: planificador del servidor con `loop()` vacío [inferido]. No afecta al caso real.
+- Con 1 pedido en vuelo y 1000 req/s pedidos, el techo de la prueba es 1000: lo logrado ≈ 1/latencia. La capacidad
+  real del servidor (varios pedidos en vuelo, varias conexiones) se mide aparte (JWC15).
+- En esta PC el arduino-cli del editor tenía alpha.19: se instaló `jwplc:esp32@2.1.0-alpha.20` desde
+  `JWPLC/package_jwplc_index_dev.json` (no está en el índice de `main`).
 
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
@@ -742,6 +764,11 @@ en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 - **Velocidad:** 500 kbps fijos para JW-Bus (JWC5).
 
 ## 8. Bitácora
+
+### 15/12/2026 · JWC14-B4: desde la PC de Alpha14
+
+- PC-MASTER-RACE sin afinar: u1 950,6 req/s, 1,046 ms (R6: 974, 1,02); solo TCP 875 req/s. Los ~0,15 ms que faltaban
+  eran de la laptop; la placa y el paquete alpha.20 dan lo de Alpha14. Gate `A21_JWC14B_TCP_LOS_0_3_MS` cerrado (§6.2j).
 
 ### 15/12/2026 · JWC14-B: la PC y el servidor TCP
 
