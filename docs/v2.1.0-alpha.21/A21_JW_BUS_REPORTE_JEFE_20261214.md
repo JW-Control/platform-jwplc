@@ -59,6 +59,18 @@ El banco del 10/12 (`JWBusTest_Master` / `JWBusTest_Slave`) se corrió en dos JW
   Con fallas provocadas (un módulo que pierde el OUT o manda una respuesta dañada cada 500 ciclos) se recupera con un
   solo rescate por falla y el promedio no cambia. **El formato nuevo necesita su aprobación (JB-D6).**
 
+- **Maestro por interrupción (JWC9, 15/12), sobre lo anterior: el resultado actual.** El maestro también deja el
+  driver de Arduino: recibe con una interrupción propia y envía escribiendo directo en la UART.
+
+  | Perfil | Modbus RTU | JW-Bus CHAIN con maestro por interrupción | Ganancia | Ciclos por segundo |
+  |---|---|---|---|---|
+  | Módulos mixtos | 5,838 ms | **1,359 ms** | **×4,30** | ~735 |
+  | 8 módulos DI/DO | 10,994 ms | **1,116 ms** | **×9,85** | ~896 |
+
+  Fuera del arranque, todos los ciclos salieron buenos. Los picos que quedan (1,5–3,4 ms, aislados) son del maestro:
+  probablemente la tarea del sistema JWPLC (E/S, pantalla, Ethernet), que corre en el mismo núcleo con más prioridad.
+  Eso se mide en JWC10 y se resuelve al integrar, al darle al bus su propia tarea.
+
 - **Hallazgo aparte:** Modbus RTU es hoy ~9 % más lento que en Alpha14. La causa son las librerías RS-485 y
   Modbus RTU precompiladas desde el 27/11: desde fuente vuelve a 5,22 ms (§7).
 - **El banco original no daba corridas limpias en este hardware.** Se corrigieron dos valores de tiempo, sin tocar el
@@ -275,13 +287,60 @@ distinto para cada protocolo.
 | Scripts de PC | `tools/alpha21/jw_bus/pc/`: `jwb_run.sh` (una corrida), `jwb_lote.sh` (las 6) y `jwb_capture.py` (captura) |
 | Plan, diagnóstico y bitácora | `docs/v2.1.0-alpha.21/A21_JW_BUS_BANCO_Y_PLAN_20261214.md` |
 | Logs crudos de todas las corridas | `OpenPlc/Bus_JW/resultados_20261214/` (las líneas FINAL del juego B, en `RESUMEN_JUEGO_B_GND.txt`) |
-| Logs con 2 esclavos (JWB2) | `OpenPlc/Bus_JW/resultados_20261215_2esclavos/` (`RESUMEN_JWB2_2ESCLAVOS.txt`) |
-| Commits | `4eb23364` (revisión y compilación), `b360c37e` (correcciones y scripts), `b3d4a44b` (resultados), `330340b4` (segundo esclavo en los scripts) |
+| Logs del 15/12 | `OpenPlc/Bus_JW/resultados_20261215_*/`, una carpeta por lote (tabla de §9.1) |
+| Commits | `4eb23364` (revisión y compilación), `b360c37e` (correcciones y scripts), `b3d4a44b` (resultados), `330340b4` (segundo esclavo), `ad0c27ec` (desglose, fallas y rescate), `dd696340` (esclavo por interrupción), `42939005` (trama corta), maestro por interrupción (commit de esta entrega, ver la bitácora del plan) |
 
 Para repetir: conectar maestro y esclavo por USB y correr `bash tools/alpha21/jw_bus/pc/jwb_lote.sh g`. Los puertos
 se fijan con `JWB_MASTER_PORT` y `JWB_SLAVE_PORT` (por defecto COM3 y COM7). Tarda ~40 min y hace falta `pyserial`.
 No hay que tocar las placas mientras corre: un corte de USB invalida la corrida en curso. Con un segundo esclavo se
 agrega `JWB_SLAVE2_PORT` (ej. COM4); ese esclavo se sube con `MY_DEVICE=1`.
+
+### 9.1 Cómo leer los resultados
+
+**Ciclo.** El maestro manda el OUT con las salidas de todos los módulos y los 8 módulos responden, cada uno con sus
+entradas (trama IN). En CHAIN cada módulo responde apenas oye la respuesta del anterior. El tiempo de ciclo es desde
+que empieza el OUT hasta que llega la última IN.
+
+**Falla.** Algo sale mal en el bus: en una planta, ruido eléctrico, un cable flojo o interferencia. En las pruebas
+se provocan a propósito (fallas simuladas, `JWB_FALLA_*`) para medir cómo se recupera el bus:
+
+- tipo 1: un módulo hace como si no hubiera oído el OUT y no responde en su turno;
+- tipo 2: un módulo manda su respuesta con un byte dañado (CRC malo) y nadie la acepta.
+
+**Rescate (o recuperación, `recov` en los logs).** Si falta la respuesta de un módulo y el bus queda 3 ms en
+silencio, el maestro le pregunta a ese módulo directamente («módulo 2, ¿tu respuesta del ciclo N?»). El módulo
+responde, avisa si perdió el OUT, y la cadena sigue con los siguientes. Un rescate le cuesta ~3–4 ms a ese ciclo;
+los demás ciclos no se enteran.
+
+**Cascada.** El defecto corregido el 15/12: si un módulo perdía el OUT, había que rescatar uno por uno todos sus
+slots (~3 ms cada uno) y ese ciclo llegaba a 25–38 ms. Ahora es un rescate por falla.
+
+**Contadores de la línea FINAL:**
+
+| Contador | Qué cuenta |
+|---|---|
+| `cycles` / `ok` | Ciclos totales / ciclos en los que todo llegó bien y a tiempo |
+| `avg`, `p95`, `p99`, `max` | Tiempo de ciclo promedio, el que no supera el 95 % y el 99 % de los ciclos, y el peor |
+| `recov` | Rescates |
+| `timeouts` | El módulo no respondió ni al rescate (módulo caído) |
+| `verify` | La respuesta llegó, pero el módulo avisa que no aplicó las salidas de este ciclo o los datos no coinciden |
+| `seq` | La respuesta trae el número de otro ciclo (solo trama v0) |
+| `crc` | Tramas dañadas descartadas |
+
+**Lotes del 15/12.** Cada corrida se nombra con la letra de su lote y un número (k1 = primera corrida del lote k):
+
+| Lote | Qué probó | Script | Carpeta de logs (`OpenPlc/Bus_JW/`) |
+|---|---|---|---|
+| d1–d6 | JWB2: las 6 corridas oficiales con 2 esclavos | `jwb_lote.sh d` | `resultados_20261215_2esclavos/` |
+| c1–c5 | JWC1 (desglose del ciclo) y JWC2 (picos sin mensajes por USB) | `jwb_jwc12.sh c` | `resultados_20261215_jwc12/` |
+| e1–e2 | Control: las mismas corridas sin desglose (el desglose infla el tiempo) | `jwb_run.sh` | `resultados_20261215_jwc12/` |
+| g1–g2 | Fallas simuladas antes del arreglo de la cascada | `jwb_cascada.sh g` | `resultados_20261215_cascada/` |
+| h1–h4 | Las mismas fallas y corridas normales después del arreglo | `jwb_cascada.sh h` + `jwb_run.sh` | `resultados_20261215_cascada/` |
+| i1–i5 | JWC4: esclavo por interrupción propia | `jwb_jwc4.sh i` | `resultados_20261215_jwc4/` |
+| k1–k5 | JWC3: trama corta v1 sobre JWC4 | `jwb_jwc3.sh k` | `resultados_20261215_jwc3/` |
+| m1–m4 | JWC9: maestro por interrupción, con trama v1 y esclavos por interrupción | `jwb_maestro_isr.sh m` | `resultados_20261215_maestro_isr/` |
+
+Todos con maestro en COM3 y esclavos en COM7 (equipo 0) y COM4 (equipo 1), a 500 kbps y con GND común.
 
 ## 10. Decisiones (aprobadas el 15/12)
 
@@ -311,12 +370,13 @@ Aclaraciones del 15/12:
    | JWC2 | Picos: correr sin los mensajes por USB y ver si bajan el máximo y los rescates | **Hecho:** los mensajes no influyen; los picos eran rescates en cascada |
    | JWC3 | Trama de respuesta corta (4 bytes de sobrecarga en vez de 8). Cambia el formato: se trae al jefe | **Hecho en banco:** −0,7 ms; mixtos ×3,96, DI/DO ×8,97. Falta aprobar el formato (JB-D6) |
    | JWC4 | Reacción por interrupción propia en el esclavo, sin el driver de Arduino | **Hecho:** −1,0 ms; mixtos ×2,67, DI/DO ×5,56 |
+   | JWC9 | Maestro por interrupción propia, sin el driver de Arduino | **Hecho:** −0,11 ms; mixtos ×4,30, DI/DO ×9,85 |
+   | JWC10 | Medir cuánto le quita al bus la tarea del sistema JWPLC (picos de 1,5–3,4 ms del maestro) | Pendiente |
    | JWC5 | Velocidad tope del transceptor actual (1–2 Mbps, informativo) | Pendiente |
    | JWC6 | Robustez: esclavo desconectado en marcha, ruido, cable largo | **Rescate sin cascada hecho:** 1 rescate por trama perdida (antes ~4); falta desconectar un esclavo |
 
-   Lo que queda: el maestro todavía usa el driver de Arduino (~0,2 ms por ciclo y algún pico de ~5 ms al enviar el
-   OUT); pasarlo a interrupción como el esclavo es el siguiente paso. Detalle en el plan §6.1 (JWC1, JWC2 y rescate),
-   §6.2 (JWC4) y §6.2b (JWC3).
+   Lo que queda en velocidad: los picos aislados del maestro (JWC10) y probar 1–2 Mbps (JWC5). Detalle en el plan §6.1
+   (JWC1, JWC2 y rescate), §6.2 (JWC4), §6.2b (JWC3) y §6.2c (JWC9).
 
    **Sensores y expansiones en el mismo conector (versión ESP32-S3):** requisitos y propuesta en el plan §6.4. Hay que
    decidir el formato (JB-D6: tramas JW-Bus como tramas Modbus a una dirección reservada, para que los sensores las

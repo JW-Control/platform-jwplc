@@ -22,12 +22,26 @@
   JW-Bus v0 por ciclo: 1 trama OUT broadcast con las salidas de todos los
   slots y luego una respuesta IN por slot, consultada (POLL) o encadenada
   (CHAIN). Todos los slots responden, aunque no tengan entradas (estado).
+
+  -DJWB_MASTER_ISR=1: el maestro usa la UART2 sin el driver (interrupcion
+  propia para recibir, FIFO directo para enviar), ver jwbus_master_isr.h.
 */
 
 #include "jwbus_test_common.h"
 #include <JWPLC_RS485.h>
 #if TEST_PROTOCOL == PROTO_RTU
 #include <JWPLC_ModbusRTU.h>
+#endif
+
+// Maestro con UART2 propia (interrupcion + FIFO directo), ver jwbus_master_isr.h.
+#ifndef JWB_MASTER_ISR
+#define JWB_MASTER_ISR 0
+#endif
+#if JWB_MASTER_ISR
+#if TEST_PROTOCOL == PROTO_RTU
+#error "JWB_MASTER_ISR=1 es solo para JW-Bus (TEST_PROTOCOL=1)"
+#endif
+#include "jwbus_master_isr.h"
 #endif
 
 #ifndef TEST_DURATION_S
@@ -256,7 +270,11 @@ static void sendFrame(uint8_t type, uint8_t addr, const uint8_t *p, uint8_t len)
     const size_t n = jwbBuild(frame, type, addr, p, len);
 #endif
     if (JWB_TURNAROUND_US) delayMicroseconds(JWB_TURNAROUND_US);
+#if JWB_MASTER_ISR
+    jwmisr::write(frame, n); // FIFO directo + espera activa del ultimo bit
+#else
     JWPLC_RS485.write(frame, n); // bloqueante hasta el ultimo bit
+#endif
 }
 
 // Lote de recepcion persistente: si un lote trae el final de una respuesta y
@@ -264,10 +282,17 @@ static void sendFrame(uint8_t type, uint8_t addr, const uint8_t *p, uint8_t len)
 // proxima llamada a waitIn() en vez de perderse.
 static uint8_t rxBuf[64];
 static size_t rxPos = 0, rxLen = 0;
+#if JWB_MASTER_ISR
+static uint32_t rxTs[sizeof(rxBuf)]; // marca de cada byte, en ciclos de CPU
+#else
 static uint32_t rxBatchUs = 0;
+#endif
 
 static void dropRx()
 {
+#if JWB_MASTER_ISR
+    jwmisr::drop();
+#endif
     rxPos = rxLen = 0;
     parser.reset();
 }
@@ -286,17 +311,36 @@ static uint32_t arriveUs[NUM_SLOTS];
 static bool waitSlot(uint8_t want, uint32_t timeoutUs, bool quietRestart)
 {
     uint32_t t0 = micros();
-    while (!gotIn[want] && (rxPos < rxLen || (uint32_t)(micros() - t0) < timeoutUs))
+    while (!gotIn[want])
     {
         if (rxPos >= rxLen)
         {
+            // El plazo se mira ANTES de leer: si la tarea estuvo sin CPU mas que el plazo,
+            // lo que llego mientras tanto se procesa antes de rendirse (m4, 15/12: sin esto
+            // se rescataba un slot cuya IN ya estaba en el buffer).
+            const bool expired = (uint32_t)(micros() - t0) >= timeoutUs;
+#if JWB_MASTER_ISR
+            rxLen = jwmisr::read(rxBuf, rxTs, sizeof(rxBuf));
+#else
             rxLen = JWPLC_RS485.readAvailable(rxBuf, sizeof(rxBuf));
-            rxPos = 0;
             rxBatchUs = micros();
+#endif
+            rxPos = 0;
+            if (!rxLen)
+            {
+                if (expired) break;
+                continue;
+            }
         }
         while (rxPos < rxLen && !gotIn[want])
         {
-            if (!parser.feed(rxBuf[rxPos++], rxBatchUs)) continue;
+#if JWB_MASTER_ISR
+            const bool frameOk = parser.feed(rxBuf[rxPos], rxTs[rxPos], jwmisr::gapResetCycles);
+            rxPos++;
+#else
+            const bool frameOk = parser.feed(rxBuf[rxPos++], rxBatchUs);
+#endif
+            if (!frameOk) continue;
             if (parser.type != JWB_IN) continue; // eco propio de OUT/POLL
             if (parser.addr < 1 || parser.addr > NUM_SLOTS) continue;
             const uint8_t s = parser.addr - 1;
@@ -404,6 +448,13 @@ void setup()
         return;
     }
     JWPLC_RS485.serial().setRxFIFOFull(9); // FIFO maestro 9 (Alpha14)
+#elif JWB_MASTER_ISR
+    if (!jwmisr::begin(TEST_BAUD))
+    {
+        Serial.println("JWB_MASTER_ISR begin FAIL");
+        finished = true;
+        return;
+    }
 #else
     if (!JWPLC_RS485.begin(TEST_BAUD, TEST_SERIAL_CONFIG))
     {
@@ -417,6 +468,9 @@ void setup()
 
     Serial.printf("JWBusTest MASTER | %s | %s | %lu baud | NUM_DEVICES=%d | %d s\n",
                   protocolName(), profileName(), (unsigned long)TEST_BAUD, NUM_DEVICES, TEST_DURATION_S);
+#if JWB_MASTER_ISR
+    Serial.println("Maestro por interrupcion (JWB_MASTER_ISR=1)");
+#endif
     delay(500); // deja arrancar a los esclavos
     startMs = lastPrintMs = millis();
 }
@@ -467,6 +521,9 @@ void loop()
     {
 #if JWB_DESGLOSE && TEST_PROTOCOL == PROTO_JWBUS
         printDesglose(); // antes de FINAL: la captura de PC corta en FINAL
+#endif
+#if JWB_MASTER_ISR
+        jwmisr::printCounters();
 #endif
         printStats("FINAL", now - startMs);
         finished = true;

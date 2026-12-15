@@ -116,3 +116,22 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
 8. **Trama v1 corta** (`JWB_TRAMA=1`, JWC3, maestro + esclavo con `JWB_ISR=1`): `F8 seq salidas CRC` /
    `F9 slot+estado entradas CRC` / `FA slot seq CRC`, CRC Modbus sobre toda la trama y largo por tabla de slots.
    Script: `pc/jwb_jwc3.sh`.
+9. **Maestro por interrupción propia** (`JWB_MASTER_ISR=1`, JWC9, solo JW-Bus): `JWBusTest_Master/jwbus_master_isr.h`.
+   Una interrupción copia los bytes recibidos (con su marca de tiempo) a un buffer circular; el envío escribe directo
+   en el FIFO de TX y espera el último bit sin `flush()`. Al final imprime `MASTER-ISR` (tiempo de la interrupción,
+   desbordes, bytes perdidos, espera máxima del envío). Script: `pc/jwb_maestro_isr.sh`.
+10. **`waitSlot()` lee lo recibido antes de rendirse por plazo**: si la tarea se quedaba sin CPU más de 3 ms, se
+   rescataba un slot cuya respuesta ya estaba recibida.
+
+## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
+
+| Perfil | Modbus RTU | CHAIN v0 (mañana) | + esclavo por interrupción | + trama corta v1 | + maestro por interrupción |
+|---|---|---|---|---|---|
+| EXPMIX | 5,838 ms | 3,199 ms (×1,82) | 2,186 ms (×2,67) | 1,475 ms (×3,96) | **1,359 ms (×4,30)** |
+| DIDO | 10,994 ms | 2,986 ms (×3,68) | 1,977 ms (×5,56) | 1,226 ms (×8,97) | **1,116 ms (×9,85)** |
+
+Opciones: `-DJWB_ISR=1` (esclavo), `-DJWB_TRAMA=1` (trama v1, requiere `JWB_ISR=1` en el esclavo),
+`-DJWB_MASTER_ISR=1` (maestro). Script del último lote: `pc/jwb_maestro_isr.sh`.
+
+Qué es cada lote, qué cuenta cada contador y dónde están los logs: `docs/v2.1.0-alpha.21/A21_JW_BUS_REPORTE_JEFE_20261214.md`
+§9.1. Detalle técnico: plan §6.

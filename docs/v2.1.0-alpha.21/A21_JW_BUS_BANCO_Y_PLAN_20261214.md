@@ -21,6 +21,8 @@ A21_JWC2_PICOS=PASS_PHYSICAL          # 15/12: no son las lineas PARCIAL; los ma
 A21_JWC6_RESCATE_SIN_CASCADA=PASS_PHYSICAL # 15/12: 1 rescate por falla (antes ~4); max 8,3 ms sin fallas (antes 37,9)
 A21_JWC3_TRAMA_IN_CORTA=PASS_PHYSICAL # 15/12: trama v1 (JWB_TRAMA=1) + JWC4: EXPMIX 1,475 ms (x3,96), DIDO 1,226 ms (x8,97); formato a aprobar (JB-D6)
 A21_JWC4_ISR_PROPIA=PASS_PHYSICAL     # 15/12: esclavo por interrupcion propia: CHAIN EXPMIX 2,186 ms (x2,67), DIDO 1,977 ms (x5,56)
+A21_JWC9_MAESTRO_ISR=PASS_PHYSICAL    # 15/12: maestro por interrupcion + JWC3/JWC4: EXPMIX 1,359 ms (x4,30), DIDO 1,116 ms (x9,85) (§6.2c)
+A21_JWC10_TAREA_SISTEMA=PENDING       # picos de 1,5-3,4 ms del maestro: probable jwplcSystemTask (mismo nucleo, prioridad 2) [inferido]
 A21_JWC5_BAUD_TOPE=PENDING
 A21_JWC8_COEXISTENCIA_MODBUS=PENDING  # version ESP32-S3: sensores Modbus y expansiones JW-Bus en el mismo par (§6.4)
 ```
@@ -411,6 +413,37 @@ Resultados (`pc/jwb_jwc3.sh`, 2 esclavos por interrupción, logs en `Bus_JW/resu
   sin rescates, los picos que quedan son del maestro (driver de Arduino). Siguiente paso natural: maestro por
   interrupción, como el esclavo.
 
+### 6.2c JWC9 · maestro por interrupción (15/12) [ejecutado]
+
+`-DJWB_MASTER_ISR=1` (`JWBusTest_Master/jwbus_master_isr.h`): el maestro deja el driver de la UART2. Una interrupción
+propia copia cada byte recibido, con su marca de tiempo, a un buffer circular en DRAM; el envío escribe la trama
+directo en el FIFO de TX y espera el último bit en espera activa, sin el semáforo de `flush()`. El parser y la lógica
+del ciclo siguen en `loop()`. Los esclavos no cambian (JWC4 + trama v1).
+
+Resultados (`pc/jwb_maestro_isr.sh`, 2 esclavos, logs en `Bus_JW/resultados_20261215_maestro_isr/`):
+
+| Corrida | Maestro con driver (k) | **Maestro por interrupción (m)** | vs RTU (2 placas) |
+|---|---|---|---|
+| CHAIN EXPMIX | k1: 1,475 ms (p99 2,01) | **m1: 1,359 ms** (p99 1,68; 120 s; ~735 ciclos/s) | **×4,30** |
+| CHAIN DIDO | k2: 1,226 ms (p99 1,72) | **m2: 1,116 ms** (p99 1,47; 90 s; ~896 ciclos/s) | **×9,85** |
+| Falla sin OUT cada 500, 60 s | k3: 1,481 ms | m3: 1,357 ms; 83 fallas, 84 rescates, verify = 4 × 83, máx 6,8 ms | — |
+| Desglose, 60 s | k5: 1,605 ms | m4: 1,359 ms (el desglose ya casi no infla) | — |
+
+- Interrupción del maestro: 1,3 µs de promedio, 0 desbordes del FIFO, 0 bytes perdidos en el buffer.
+- Desglose m4 contra k5: extra del envío del OUT 75 → 13 µs (p50 70 → 10); reacción al OUT vista por el maestro
+  120 → 15 µs; saltos p50 10–20 µs.
+- En m1, m2 y m4, los rescates, el timeout y el CRC malo de m2 y los máximos (8–12 ms) cayeron todos en los primeros
+  10 s, mientras arrancaban las placas (el primer OUT sale antes de que un esclavo escuche: `rxOut` = ciclos − 1).
+  Desde ahí, todos los ciclos salieron buenos.
+- **Picos que quedan, del lado del maestro:** la espera del envío llegó a 1,4–3,4 ms (un OUT dura ~0,3 ms) y algún
+  salto aislado a 3–5 ms. El core arranca `jwplcSystemTask` (E/S, RTC, Ethernet y pantalla) en el mismo núcleo que
+  `loop()` y con prioridad 2 contra 1 (`cores/jwcontrol/main.cpp`): cuando despierta, le quita la CPU al maestro
+  [inferido; JWC10 lo mide]. En la integración, el motor del bus irá en su propia tarea y esto define su prioridad y
+  su núcleo.
+- Corrección del banco tras m4: `waitSlot()` miraba el plazo antes de leer lo recibido, así que si la tarea se quedaba
+  sin CPU más de 3 ms rescataba un slot cuya IN ya estaba en el buffer. Ahora lee una última vez antes de rendirse
+  (vale para los dos maestros) [compilado; no medido en placa].
+
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
 El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU medido en Alpha14). Contra este banco:
@@ -477,6 +510,13 @@ El Backplane ya da lo que JW-Bus necesita para armar el OUT: los bytes de entrad
 (`channelsByFormat`, bytes de configuración por slot).
 
 ## 8. Bitácora
+
+### 15/12/2026 · maestro por interrupción (JWC9) y guía de lectura
+
+- JWC9 en placa: EXPMIX 1,359 ms (×4,30 sobre RTU) y DIDO 1,116 ms (×9,85), sin ciclos malos fuera del arranque
+  (§6.2c). Los picos que quedan son del maestro; causa probable la tarea del sistema JWPLC (JWC10).
+- `waitSlot()` lee lo recibido antes de rendirse por plazo.
+- Reporte al jefe: §9.1 «Cómo leer los resultados» (ciclo, falla, rescate, cascada, contadores y lotes d–m).
 
 ### 15/12/2026 · JWC4 y JWC3 en placa
 
