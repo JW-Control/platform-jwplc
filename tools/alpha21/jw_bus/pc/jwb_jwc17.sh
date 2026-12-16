@@ -24,6 +24,9 @@
 #      cada JWB_CLI_PERIODOS ms (100,50,20,10,5), JWB_LARGO_S por escalon. Requiere JWB_PC_IP.
 #   x  SERVIDOR + CLIENTE a la vez (-DJWB_FULL_CLIENTE=2), mejor caso (tarea nucleo 1 prio 3): la PC pide al JWPLC
 #      a cada ritmo de JWB_RITMOS_MIXTO (100 500) y el JWPLC sondea a la PC cada JWB_CLI_MIXTO_MS (10). Requiere JWB_PC_IP.
+#   m  varios clientes (como JWC15-b, ahora con tarea nucleo 1 prio 3): JWB_MULTI (4x1@100+1x1@10 = 4 HMI cada 100 ms
+#      y un SCADA cada 10 ms, pc/jwb_tcp_capacidad.py) durante JWB_LARGO_S. Nadie debe quedar sin servicio.
+#   Cierre (30 min como A14_3): JWB_PASOS=x JWB_RITMOS_MIXTO=500 JWB_LARGO_S=1800.
 # Uso: jwb_jwc17.sh <prefijo>     (puertos: JWB_MASTER_PORT / JWB_SLAVE_PORT; un solo esclavo)
 #   JWB_PASOS="a b c d e f g h" por defecto (l aparte: JWB_PASOS=l, 5 min). JWB_REPO=<raiz del repo> (por defecto, la de
 #   este script). JWB_SEG=120. JWB_LIBS_TCP=<carpeta>: librerias fijas (ver abajo).
@@ -35,6 +38,7 @@ OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"; export JWB_OUT="$OUT" JW
 PASOS="${JWB_PASOS:-a b c d e f g h}"; SEG="${JWB_SEG:-120}"; LARGO="${JWB_LARGO_S:-300}"
 RITMOS="${JWB_RITMOS:-100 250 400 500 750 1000}"
 RITMOS_MIXTO="${JWB_RITMOS_MIXTO:-100 500}"; CLI_PER="${JWB_CLI_PERIODOS:-100,50,20,10,5}"; CLI_MIX="${JWB_CLI_MIXTO_MS:-10}"
+MULTI="${JWB_MULTI:-4x1@100+1x1@10}"
 
 # JWPLC_ModbusTCP del repo en modo fuente (el resto de librerias, del package instalado).
 # JWB_LIBS_TCP=<carpeta> usa esa carpeta de librerias tal cual, sin rearmarla (p. ej. una copia con precompiled=full y
@@ -84,6 +88,8 @@ corrida() {
   echo "$tag: $cli a $rate contra $ip durante $((dur + 5)) s"
   if [ "$cli" = "ninguno" ]; then
     :
+  elif [ "$cli" = "capacidad" ]; then
+    python -I "$HERE/jwb_tcp_capacidad.py" --host "$ip" --escalones "$rate" --segundos "$dur" --out "$OUT/$tag.tcp.txt"
   elif [ "$cli" = "coherencia" ]; then
     python -I "$HERE/jwb_tcp_coherencia.py" --host "$ip" --rate "$rate" --duration $((dur + 5)) --out "$OUT/$tag.tcp.txt"
   else
@@ -113,6 +119,7 @@ for paso in $PASOS; do
        servidor_pc "${P}y_cliente" $((d + 240)) || continue
        corrida "${P}y_cliente" "$d" "-DJWB_FULL_CLIENTE=1 $(cli_flags "$CLI_PER" "$LARGO")" ninguno 0
        parar_servidor_pc ;;
+    m) corrida "${P}m_varios_clientes" "$LARGO" "$T_N1" capacidad "$MULTI" ;;
     x) for r in $RITMOS_MIXTO; do
          servidor_pc "${P}x${r}_mixto" $((LARGO + 240)) || continue
          corrida "${P}x${r}_mixto" "$LARGO" "$T_N1 -DJWB_FULL_CLIENTE=2 $(cli_flags "$CLI_MIX" "$LARGO")" carga "$r"
