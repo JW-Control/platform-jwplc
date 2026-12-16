@@ -168,6 +168,10 @@ enum JWPLCModbusWordOrder : uint8_t
 
 // Cuánto espera el servidor (en modo tarea) a que el programa suelte las tablas
 // (lockData). Si no las suelta, responde la excepción 0x06 (Server Device Busy).
+#ifndef JWPLC_MODBUS_TCP_SYNC_PERIOD_US
+#define JWPLC_MODBUS_TCP_SYNC_PERIOD_US 1000UL // máx. espera de un valor de loop() hacia el SCADA
+#endif
+
 #ifndef JWPLC_MODBUS_TCP_DATA_LOCK_TIMEOUT_MS
 #define JWPLC_MODBUS_TCP_DATA_LOCK_TIMEOUT_MS 100UL
 #endif
@@ -414,6 +418,7 @@ private:
     bool bind(uint8_t area, uint16_t address, void *ptr, uint8_t type, uint16_t count);
     bool rebuildLayout();
     void syncData(bool wait);
+    bool syncDue();
     void syncBinding(const Binding &b, bool scadaWrote);
     static uint8_t regsPerItem(uint8_t type);
 
@@ -423,6 +428,7 @@ private:
     JWPLCModbusWordOrder _wordOrder = ABCD;
     volatile bool _layoutDirty = true;
     volatile bool _scadaWrote = false;
+    uint32_t _lastSyncUs = 0;
     // Copia de trabajo: lo que lee y escribe el servidor.
     uint8_t *_svCoils = nullptr;
     uint16_t _svCoilCount = 0;

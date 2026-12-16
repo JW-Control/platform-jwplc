@@ -167,16 +167,36 @@ void JWPLC_ModbusTCPClass::task()
     // esperar: si el servidor está respondiendo, se sincroniza en el próximo borde).
     if (_taskMode)
     {
-        syncData(false);
+        if (syncDue())
+        {
+            syncData(false);
+        }
         return;
     }
 
-    syncData(true);
+    if (syncDue())
+    {
+        syncData(true);
+    }
     serviceOnce();
     if (_scadaWrote)
     {
         syncData(true);
     }
+}
+
+bool JWPLC_ModbusTCPClass::syncDue()
+{
+    // Una escritura del SCADA o un mapa nuevo se sincronizan en el primer borde.
+    // Lo que cambia el programa sube a la copia como mucho cada
+    // JWPLC_MODBUS_TCP_SYNC_PERIOD_US: con un loop() muy rápido no se copian
+    // las tablas miles de veces por segundo (saltarse un borde no rompe la
+    // coherencia; solo retrasa un valor nuevo un poco).
+    if (_scadaWrote || _layoutDirty)
+    {
+        return true;
+    }
+    return (uint32_t)(micros() - _lastSyncUs) >= JWPLC_MODBUS_TCP_SYNC_PERIOD_US;
 }
 
 void JWPLC_ModbusTCPClass::serviceOnce()
@@ -2484,6 +2504,7 @@ void JWPLC_ModbusTCPClass::syncData(bool wait)
         return;
     }
 
+    _lastSyncUs = micros();
     if (_layoutDirty)
     {
         rebuildLayout();
