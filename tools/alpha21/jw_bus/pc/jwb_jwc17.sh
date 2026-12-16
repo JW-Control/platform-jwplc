@@ -18,6 +18,8 @@
 #   (b y e, en el nucleo 0, fallan con el JW-Bus continuo en ese nucleo: watchdog de IDLE0, JWC17 lote 1)
 #   h  tarea NO, coherencia con lockData()                                                    (control, debe dar 0)
 #   l  tarea SI (nucleo JWB_LARGO_NUCLEO, 1), FC03/125 a 1000 req/s durante JWB_LARGO_S (300 = 5 min; 1800 = 30 min como A14_3, solo al cierre)
+#   s  barrido del mejor caso (tarea nucleo 1 prio 3): FC03/125 a cada ritmo de JWB_RITMOS (100 250 400 500 750 1000)
+#      durante JWB_LARGO_S cada uno; con JWB_LIBS_TCP apuntando al .a local para medir la version precompilada
 # Uso: jwb_jwc17.sh <prefijo>     (puertos: JWB_MASTER_PORT / JWB_SLAVE_PORT; un solo esclavo)
 #   JWB_PASOS="a b c d e f g h" por defecto (l aparte: JWB_PASOS=l, 5 min). JWB_REPO=<raiz del repo> (por defecto, la de
 #   este script). JWB_SEG=120. JWB_LIBS_TCP=<carpeta>: librerias fijas (ver abajo).
@@ -27,6 +29,7 @@ P="${1:-k}"; HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="${JWB_REPO:-$(cd "$HERE/../../../.." && pwd)}"
 OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"; export JWB_OUT="$OUT" JWB_NUM_DEVICES=1; unset JWB_SLAVE2_PORT
 PASOS="${JWB_PASOS:-a b c d e f g h}"; SEG="${JWB_SEG:-120}"; LARGO="${JWB_LARGO_S:-300}"
+RITMOS="${JWB_RITMOS:-100 250 400 500 750 1000}"
 
 # JWPLC_ModbusTCP del repo en modo fuente (el resto de librerias, del package instalado).
 # JWB_LIBS_TCP=<carpeta> usa esa carpeta de librerias tal cual, sin rearmarla (p. ej. una copia con precompiled=full y
@@ -87,6 +90,7 @@ for paso in $PASOS; do
     h) corrida "${P}h_sin_tarea_coh_candado" "$SEG" "$T0 -DJWB_COHERENCIA=1" coherencia 400 ;;
     l) N="${JWB_LARGO_NUCLEO:-1}"; [ "$N" = "1" ] && TL="$T_N1" || TL="$T_N0"
        corrida "${P}l_tarea_n${N}_largo" "$LARGO" "$TL" carga 1000 ;;
+    s) for r in $RITMOS; do corrida "${P}s${r}_tarea_n1" "$LARGO" "$T_N1" carga "$r"; done ;;
     *) echo "paso desconocido: $paso" ;;
   esac
 done
