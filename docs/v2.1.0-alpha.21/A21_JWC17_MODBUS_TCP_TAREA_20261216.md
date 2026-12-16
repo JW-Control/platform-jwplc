@@ -7,7 +7,7 @@ propia tarea no se cruza con los otros periféricos SPI y probarlo con pruebas d
 ```text
 A21_JWC17_REVISION_SPI=PASS                 # [visto] en código, abajo
 A21_JWC17_TAREA_TCP_IMPLEMENTADA=PASS       # compila para ESP32 en la nube (ejemplos 01-03, plantilla, banco)
-A21_JWC17_PRUEBAS_ESFUERZO=IN_PROGRESS      # a–i, f–h hechos en placa (§6); faltan j y l (5 min)
+A21_JWC17_PRUEBAS_ESFUERZO=PASS_PHYSICAL    # núcleo 1: l 5 min 0 errores; abiertos: prioridad 2 vs 3, pico h, brecha .a
 PRODUCT_DEFAULT_CHANGED=NO                  # sin beginTask() todo sigue igual que hoy
 ```
 
@@ -129,6 +129,12 @@ todos los hitos y Alpha14: Claude Doc «JW-Bus y Modbus TCP: comparativa con Alp
 | f | tarea núcleo 1, coherencia sin candado, 400 pares/s | 400 | 0,75 / — / 3,64 / 33,1 | 0 | 0 err | 16962 desgarros vistos por la PC, 17980 por el PLC |
 | g | tarea núcleo 1, coherencia con lockData() | 400 | 0,79 / — / 3,61 / 24,0 | 0 | 0 err | 0 desgarros, 0 data_lock_timeouts |
 | h | sin tarea, coherencia con lockData() | 400 | 0,81 / — / 5,03 / 86,1 | 0 | 0 err | 0 desgarros (control) |
+| l | tarea núcleo 1 prio 3, 1000 req/s, **5 min** | 864,8 | 1,15 / 1,38 / 4,76 / 30,6 | 0 (263771 ok) | 227165 ciclos, 1,317 ms, 0 err | FRAM 1190 ciclos 0 fallas (máx 16,2 ms), SD 300/0 (máx 9,2), 60/60 verif. |
+| j | tarea núcleo 1 **prio 2**, 1000 req/s (lote 2, fddcba6) | 887,0 | 1,12 / 1,52 / 4,48 / 10,9 | 0 | 1,317 ms, 0 err | FRAM máx 9,8 ms; sonda SPI 7,5 ms (4 > 1 ms) |
+| i (2.ª) | igual que i, librería fddcba6 | 100 | 1,33 / 1,77 / 4,09 / 16,8 | 0 | 1,320 ms, 0 err | confirma i |
+| f (2.ª) | igual que f | 400 | 0,80 / — / 4,24 / 35,3 | 0 | 0 err | 17204 desgarros (PC), 17780 (PLC) |
+| g (2.ª) | igual que g | 400 | 1,13 / — / 10,2 / 29,9 | 0 | 0 err | 0 desgarros, 0 data_lock_timeouts |
+| h (2.ª) | igual que h | 400 | 1,01 / — / 10,0 / 202,8 | 0 | 0 err | 0 desgarros; pico de 203 ms sin explicar (FRAM 4,6 ms, SPI 0,13) |
 
 Lectura:
 - **Núcleo 0 descartado** [inferido del log]: en el banco el JW-Bus corre ciclos seguidos en el núcleo 0 con
@@ -144,4 +150,8 @@ Lectura:
   0). En modo tarea `lockData()` es obligatorio para valores de varios registros.
 - **Costo**: con tarea la FRAM sube su peor caso de ~4–5 ms a 10–15 ms (24 ms con loop pesado) por la competencia en el
   SPI; 0 fallas (su espera máxima es 50 ms).
+- **Abierto** (16/12): prioridad 2 contra 3 (j: mejor máximo y menos espera de FRAM, una sola corrida); el pico de
+  203 ms del control h (no viene del SPI); la brecha ~880 contra 951 req/s del `.a` de alpha.20 (mismo -Os; JWC14-B b2
+  ya mostró que las fuentes de alpha.20 compiladas en el sketch son más lentas que su `.a`), a medir con un `.a` de esta
+  rama solo para la prueba (no se sube: el `.a` se regenera al cierre).
 - En la PC los pasos f y g se corrieron con los nombres locales `m` y `n` (núcleo 1) antes de bajar este cambio.
