@@ -411,7 +411,6 @@ private:
     void syncBinding(const Binding &b, bool scadaWrote);
     static uint8_t regsPerItem(uint8_t type);
 
-    Binding _bindings[JWPLC_MODBUS_TCP_MAX_BINDINGS];
     uint8_t _bindingCount = 0;
     JWPLCModbusMotor _motor = ASYNC;
     JWPLCModbusWordOrder _wordOrder = ABCD;
@@ -573,6 +572,11 @@ private:
     static bool rangeValid(uint16_t start, uint16_t quantity, uint16_t count);
     static bool getPackedBit(const uint8_t *bits, uint16_t address);
     static void setPackedBit(uint8_t *bits, uint16_t address, bool value);
+
+    // Al final de la clase: el arreglo (768 B) no debe alejar los miembros que usa
+    // el camino de cada petición (rx/tx, stats, tablas) del rango de offset corto
+    // de las cargas de Xtensa (l32i llega a 1020 B).
+    Binding _bindings[JWPLC_MODBUS_TCP_MAX_BINDINGS];
 };
 
 extern JWPLC_ModbusTCPClass JWPLC_ModbusTCP;
