@@ -10,6 +10,7 @@
 #   c  tarea SI nucleo 1 prio 3, igual
 #   d  tarea NO, loop() pesado (30 ms ocupado cada 200 ms), FC03/125 a 100 req/s (cliente cada 10 ms)
 #   e  tarea SI nucleo 0, loop() pesado, igual
+#   i  tarea SI nucleo 1 prio 3, loop() pesado como d (el «e» en el nucleo 1)
 #   f  tarea SI nucleo 0, coherencia SIN candado (JWB_COHERENCIA=2): FC16 + FC03 a 400 pares/s  (busca el riesgo)
 #   g  tarea SI nucleo 0, coherencia CON lockData() (JWB_COHERENCIA=1)                       (debe dar 0)
 #   h  tarea NO, coherencia con lockData()                                                    (control, debe dar 0)
@@ -66,6 +67,7 @@ for paso in $PASOS; do
     c) corrida "${P}c_tarea_n1" "$SEG" "$T_N1" carga 1000 ;;
     d) corrida "${P}d_sin_tarea_pesado" "$SEG" "$T0 $PESADO" carga 100 ;;
     e) corrida "${P}e_tarea_n0_pesado" "$SEG" "$T_N0 $PESADO" carga 100 ;;
+    i) corrida "${P}i_tarea_n1_pesado" "$SEG" "$T_N1 $PESADO" carga 100 ;;
     f) corrida "${P}f_tarea_n0_coh_sin_candado" "$SEG" "$T_N0 -DJWB_COHERENCIA=2" coherencia 400 ;;
     g) corrida "${P}g_tarea_n0_coh_candado" "$SEG" "$T_N0 -DJWB_COHERENCIA=1" coherencia 400 ;;
     h) corrida "${P}h_sin_tarea_coh_candado" "$SEG" "$T0 -DJWB_COHERENCIA=1" coherencia 400 ;;

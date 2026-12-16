@@ -29,6 +29,7 @@ A21_JWC13_TCP250_TAREA=PASS_PHYSICAL  # 16/12: bus en tarea propia en el nucleo 
 A21_JWC14_TCP_CABLE=PASS_PHYSICAL     # 15/12: PC por cable: TCP 752/795/679 req/s (u1/u2/u3) vs ~350 por Wi-Fi, latencia ~1,3 ms; confirmada en parte: quedan ~0,3 ms por pedido vs Alpha14 (974) (§6.2j)
 A21_JWC14B_TCP_LOS_0_3_MS=PASS_PHYSICAL # 15/12: era la PC: desde PC-MASTER-RACE sin afinar u1 950,6 req/s 1,046 ms (98 % de R6); laptop afinada 852; solo TCP 875 (laptop 627) (§6.2j)
 A21_JWC15_CAPACIDAD_TCP=PASS_PHYSICAL  # 15/12: techo del servidor ~1280 req/s FC03/125 con pipelining (1 en vuelo 958); varias conexiones no suman; HMI a 10-100 ms conviven; un cliente sin pausa con 2 en vuelo deja sin turno a los demas (handover 10 ms) (§6.2k)
+A21_JWC16_CLIENTE_TCP=PASS_PHYSICAL    # 15/12: JWPLC como cliente FC03/125 con runtime completo: 10 ms 0 errores 1 saltado en 55 s, lat 1,8 ms; 5 ms 0 errores 0,05 % saltados (informativo); bus 0 errores (§6.2l)
 A21_JWC5_BAUD_TOPE=PASS_PHYSICAL      # informativo: 1 Mbps EXPMIX 0,724 ms sin errores; DECISION: se queda en 500 kbps (ficha del MAX13487E) (§6.2e)
 A21_JWC8_COEXISTENCIA_MODBUS=DEFERRED # 15/12: el jefe descarta que convivan en el mismo par; el puerto es Modbus RTU o JW-Bus (JB-D8, §6.4)
 ```
@@ -731,6 +732,35 @@ JWB_SEG_ESCALON=45 jwb_jwc15.sh e`, logs en `Bus_JW/resultados_20261215_jwc15b_c
 - El bus y el runtime no se enteran: 182 048 y 182 005 ciclos con 0 errores, 1,314–1,315 ms, máx. 1,41 ms; FRAM, SD
   48/48, SPI y pantalla sin fallas, con TCP hasta 1280 pedidos/s.
 
+### 6.2l JWC16 · el JWPLC como cliente Modbus TCP (15/12) [ejecutado]
+
+Lo comparable con un LOGO! 8 como cliente (~90–100 ms por intercambio según el foro de Siemens y guías de terceros; no
+es especificación oficial ni se midió aquí). El maestro, con runtime completo y JW-Bus en tarea en el núcleo 0, es
+**cliente**: `JWPLC_ModbusTCPClient` (API pública, sin cambios en la librería) lee FC03 de 125 registros a ritmo fijo
+de un servidor en la PC (`pc/jwb_tcp_servidor.py`, 192.168.0.4:502; requiere regla de firewall de entrada para Python
+en TCP 502, red Privada). Firmware: `JWBusTest_Master` con `-DJWB_FULL_CLIENTE=1` (`jwbus_full_runtime.h`, espacio
+`cli`: `JWB_CLI_IP`, `JWB_CLI_PERIODOS`, `JWB_CLI_ESCALON_S`); script `JWB_PC_IP=<ip> pc/jwb_jwc16.sh <prefijo>`.
+Escalones de 55 s, un pedido en vuelo; periodo de arranque a arranque; latencia desde que se pide hasta que `loop()`
+ve la respuesta. Logs en `Bus_JW/resultados_20261215_jwc16_cliente_tcp/` (`RESUMEN_JWC16_CLIENTE_TCP.txt`):
+
+| Periodo | Lecturas ok / errores | Saltados | Periodo real prom / máx / desvío p99 | Latencia prom / p95 / p99 / máx |
+|---|---|---|---|---|
+| 100 ms | 550 / 0 | 0 | 100,000 / 111,9 / 11,6 ms | 3,10 / 5,2 / 7,7 / 14,5 ms |
+| 20 ms | 2750 / 0 | 0 | 20,000 / 23,8 / 3,8 ms | 1,72 / 2,3 / 4,6 / 6,5 ms |
+| **10 ms** | **5498 / 0** | **1** | **10,002 / 25,4 / 2,7 ms** | **1,82 / 2,7 / 6,1 / 25,4 ms** |
+| 5 ms (informativo) | 10 992 / 0 | 6 (0,05 %) | 5,003 / 14,0 / 3,3 ms | 1,99 / 3,0 / 6,6 / 14,0 ms |
+
+- **Sondeo de 10 ms sostenido** (100 lecturas/s de 125 registros) con 0 errores, periodo medio exacto y 1 periodo
+  saltado en 55 s, con todo el runtime y el bus funcionando. A 5 ms también (200/s, 0 errores), con más jitter.
+- El servidor de la PC ve llegar los pedidos cada 10,01 ms (máx. 22 ms) y 5,00 ms (máx. 14 ms). Su propio servicio
+  (Python en Windows) tarda hasta 0,5–3,2 ms y entra en la latencia medida.
+- El jitter de cada pedido viene de `loop()`: el pedido sale cuando termina el trabajo del runtime de esa vuelta (FRAM
+  hasta 8,7 ms). El ritmo medio no deriva. A 100 ms el desvío y la latencia son mayores (11,6 y 3,1 ms) [no
+  explicado; posible efecto de la conexión ociosa, inferido].
+- Bus 168 336 ciclos, 0 errores, 1,315 ms (máx. 1,402); FRAM 888/0, SD 45/45, SPI 2212/0, pantalla sin fallas.
+- Límite: un servidor y una conexión; el cliente es cooperativo (`task()` en `loop()`): un programa de usuario con
+  `loop()` más pesado sube el jitter.
+
 ### 6.3 Reporte de Alpha14 «RS485_CONFIG_OPTIMA_JWBUS» (15/12, revisado)
 
 El jefe envió `Bus_JW/RS485_CONFIG_OPTIMA_JWBUS.md` (perfil FAST de Modbus RTU medido en Alpha14). Contra este banco:
@@ -815,6 +845,12 @@ en un puerto JW-Bus (JB-D9): `A21_JW_BUS_ESTADO_Y_PROPUESTA_PUERTO_20261215.md`.
 - **Velocidad:** 500 kbps fijos para JW-Bus (JWC5).
 
 ## 8. Bitácora
+
+### 15/12/2026 · JWC16: el JWPLC como cliente Modbus TCP
+
+- Cliente FC03/125 a ritmo fijo contra un servidor en la PC, con runtime completo y bus: 10 ms con 0 errores y 1
+  periodo saltado en 55 s (latencia 1,8 ms); 5 ms con 0 errores (informativo). Bus 0 errores. Modo
+  `-DJWB_FULL_CLIENTE=1`, `pc/jwb_tcp_servidor.py`, `pc/jwb_jwc16.sh` (§6.2l).
 
 ### 15/12/2026 · JWC15: capacidad real del servidor Modbus TCP
 

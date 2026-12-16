@@ -165,6 +165,11 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
    el runtime completo (240 s) y corre los escalones (`JWB_ESCALONES`, `JWB_SEG_ESCALON`). Resultado: techo ~1280
    req/s (958 con 1 en vuelo); HMI a 10–100 ms conviven; un cliente sin pausa deja sin turno a los demás (el servidor
    cede tras 10 ms sin tramas). Plan §6.2k.
+19. **El JWPLC como cliente Modbus TCP** (15/12, JWC16): `-DJWB_FULL_CLIENTE=1` (con `JWB_FULL=1`) hace del maestro un
+   cliente que lee FC03/125 a ritmo fijo de `JWB_CLI_IP`, en escalones de `JWB_CLI_ESCALON_S` s con los periodos de
+   `JWB_CLI_PERIODOS` (ms); imprime una línea `CLIENTE` por escalón. `pc/jwb_tcp_servidor.py` es el servidor en la PC
+   (holding 0..999 = 0x1000 + i) y `JWB_PC_IP=<ip> pc/jwb_jwc16.sh <prefijo>` corre todo. Requiere una regla de
+   firewall de entrada para Python en TCP 502. Resultado: 10 ms sin errores (1 saltado en 55 s), 5 ms informativo.
 
 ## Resultados del 2026-12-15 (1 maestro + 2 esclavos, 500 kbps, GND común)
 

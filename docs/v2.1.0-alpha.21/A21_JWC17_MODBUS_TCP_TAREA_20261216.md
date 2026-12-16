@@ -88,6 +88,7 @@ comparar limpio (desde fuente no es igual al `.a`, JWC14-B b2).
 | f | tarea, coherencia **sin** candado | FC16+FC03 a 400 pares/s | desgarros > 0 (confirma el riesgo) |
 | g | tarea, coherencia con `lockData()` | igual | 0 desgarros, 0 `data_lock_timeouts` |
 | h | sin tarea, coherencia con `lockData()` | igual | 0 desgarros (control) |
+| i | tarea núcleo 1, prio 3, mismo loop pesado que d | FC03/125 cada 10 ms | el «e» en el núcleo 1 |
 | l | tarea (mejor núcleo), FC03/125 a 1000 req/s, 30 min | `JWB_PASOS=l` | como A14_3 de 30 min: 0 errores |
 
 Lectura: `<etiqueta>.tcp.txt` (PC) y las líneas `JWC17 |` / `RUNTIME |` / `FINAL` del maestro. Pendiente para después

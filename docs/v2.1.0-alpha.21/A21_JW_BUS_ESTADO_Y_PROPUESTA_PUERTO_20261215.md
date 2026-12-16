@@ -44,6 +44,8 @@ Tiempo de un ciclo completo de E/S de 8 módulos (escribir salidas y leer entrad
 - **Capacidad del servidor TCP** (15/12, JWC15): hasta ~1280 pedidos/s con pedidos seguidos; varios HMI/SCADA a
   10–100 ms conviven bien; un cliente sin pausa en la misma placa deja sin turno a los demás (el servidor cambia de
   conexión tras 10 ms sin pedidos; arreglo de librería pendiente de permiso). Bus sin errores. Plan §6.2k.
+- **Como cliente Modbus TCP** (15/12, JWC16): lee 125 registros de otro equipo cada 10 ms sin errores (5 ms
+  informativo), con el runtime y el bus funcionando. Plan §6.2l.
 - **El bus en su propia tarea** (16/12, JWC13, con TCP 250 como el contrato de Alpha14): en el núcleo 0 el ciclo es
   1,319 ms y el peor 1,41 ms (×5,7 sobre Alpha14); a ritmo fijo de 10 ms y de 2 ms no saltó ningún periodo, aun con
   1000 pedidos TCP/s. En el mismo núcleo que el programa, con más prioridad, lo deja sin CPU. Al integrar, el motor va
