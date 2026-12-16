@@ -13,7 +13,10 @@ prefix = sys.argv[1]
 MASTER_PORT = sys.argv[2] if len(sys.argv) > 2 else "COM3"
 SLAVE_PORT = sys.argv[3] if len(sys.argv) > 3 else "COM7"
 SLAVE2_PORT = sys.argv[4] if len(sys.argv) > 4 else None
-TIMEOUT_S = 360
+TIMEOUT_S = 360  # minimo; despues sigue mientras el maestro imprima (PARCIAL cada 10 s)
+IDLE_S = 90  # sin lineas del maestro durante IDLE_S tras TIMEOUT_S -> se corta
+MAX_S = 4 * 3600
+last_master = [time.time()]
 stop = threading.Event()
 final_at = []  # instante de la linea FINAL del maestro
 AFTER_FINAL_S = 4  # los esclavos imprimen su resumen tras 2 s de bus en silencio
@@ -33,6 +36,8 @@ def capture(port, path, is_master):
             if not line:
                 continue
             f.write(line + "\n")
+            if is_master:
+                last_master[0] = time.time()
             f.flush()
             if is_master and ("PARCIAL" in line or "FINAL" in line or "MASTER" in line or "FAIL" in line
                               or line.startswith(("DESGLOSE", "PICO", "MASTER-ISR", "SISTEMA", "RUNTIME", "JWB_FULL", "PERIODO", "TAREA"))):
@@ -51,12 +56,12 @@ if SLAVE2_PORT:
 for t in threads:
     t.start()
 t0 = time.time()
-while time.time() - t0 < TIMEOUT_S:
+while time.time() - t0 < MAX_S and (time.time() - t0 < TIMEOUT_S or time.time() - last_master[0] < IDLE_S):
     if final_at and time.time() - final_at[0] >= AFTER_FINAL_S:
         break
     time.sleep(0.5)
 if not final_at:
-    print("SIN LINEA FINAL tras %d s" % TIMEOUT_S, flush=True)
+    print("SIN LINEA FINAL tras %d s" % (time.time() - t0), flush=True)
 stop.set()
 for t in threads:
     t.join()
