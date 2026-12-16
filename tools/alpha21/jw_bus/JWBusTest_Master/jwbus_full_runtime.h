@@ -12,6 +12,12 @@
 //
 // Se activa con -DJWB_FULL=1 en el maestro. Con -DJWB_FULL_ESPERA_TCP=1 la medicion empieza cuando se conecta el
 // cliente Modbus TCP de la PC, para que la ventana del bus y la de la carga TCP coincidan.
+//
+// JWC16 (-DJWB_FULL_CLIENTE=1): el maestro es CLIENTE Modbus TCP en vez de servidor. Con JWPLC_ModbusTCPClient sondea
+// a un servidor en la PC (pc/jwb_tcp_servidor.py, IP JWB_CLI_IP) con FC03 de 125 registros, a ritmo fijo, en escalones
+// de JWB_CLI_ESCALON_S segundos con los periodos de JWB_CLI_PERIODOS (ms). Mide el periodo real (arranque a arranque),
+// los periodos saltados y la latencia de cada pedido (desde que se pide hasta que loop() ve la respuesta). Con
+// JWB_FULL_ESPERA_TCP la medicion empieza con la primera respuesta correcta.
 #pragma once
 
 #include <JWPLC_Display.h>
@@ -26,6 +32,18 @@ extern "C"
 
 #ifndef JWB_FULL_ESPERA_TCP
 #define JWB_FULL_ESPERA_TCP 0
+#endif
+#ifndef JWB_FULL_CLIENTE
+#define JWB_FULL_CLIENTE 0
+#endif
+#ifndef JWB_CLI_IP
+#define JWB_CLI_IP 192, 168, 0, 4
+#endif
+#ifndef JWB_CLI_PERIODOS
+#define JWB_CLI_PERIODOS 100, 20, 10, 5
+#endif
+#ifndef JWB_CLI_ESCALON_S
+#define JWB_CLI_ESCALON_S 55
 #endif
 
 namespace jwfull
@@ -75,6 +93,155 @@ static const JWPLC_UIField FIELDS[] = {
     JWPLC_UIBoolField(F_SD, 165, 42, "SD", JWPLC_UIBoolText("FAIL", "OK")),
     JWPLC_UIBoolField(F_ETH, 165, 76, "ETH", JWPLC_UIBoolText("DOWN", "UP"))};
 
+#if JWB_FULL_CLIENTE
+// Cliente Modbus TCP a ritmo fijo (JWC16).
+namespace cli
+{
+static constexpr uint16_t QTY = 125;
+static constexpr uint32_t TIMEOUT_MS = 1000;
+static constexpr uint16_t PERIODS_MS[] = {JWB_CLI_PERIODOS};
+static constexpr uint8_t N_PERIODS = sizeof(PERIODS_MS) / sizeof(PERIODS_MS[0]);
+static constexpr uint16_t BINS = 600; // 100 us por casilla, hasta 60 ms; la ultima acumula el resto
+static uint16_t regs[QTY];
+static uint8_t step = 0;
+static bool active = false, stepsDone = false, inFlight = false;
+static uint32_t stepStartMs = 0, nextUs = 0, issueUs = 0, lastIssueUs = 0, probeMs = 0;
+struct StepStats
+{
+    uint32_t sent, ok, errors, timeouts, badData, skipped, late;
+    uint32_t perN, perMinUs, perMaxUs;
+    uint64_t perSumUs, latSumUs;
+    uint32_t latMaxUs;
+    uint32_t latHist[BINS + 1], perHist[BINS + 1];
+} st = {};
+static uint32_t totalOk = 0, totalErr = 0;
+
+static void resetStep()
+{
+    memset(&st, 0, sizeof(st));
+    st.perMinUs = UINT32_MAX;
+    lastIssueUs = 0;
+    nextUs = micros();
+}
+static void hist(uint32_t *h, uint32_t us) { const uint32_t b = us / 100U; h[b < BINS ? b : BINS]++; }
+static uint32_t pct(const uint32_t *h, uint32_t n, double q)
+{
+    if (!n) return 0;
+    const uint32_t target = (uint32_t)(q * n);
+    uint32_t acc = 0;
+    for (uint16_t i = 0; i <= BINS; i++)
+    {
+        acc += h[i];
+        if (acc > target) return (uint32_t)(i + 1) * 100U;
+    }
+    return (uint32_t)(BINS + 1) * 100U;
+}
+static bool dataOk() { return regs[0] == 0x1000U && regs[QTY - 1] == (uint16_t)(0x1000U + QTY - 1U); }
+
+static void printStep(uint32_t ms)
+{
+    const uint32_t p = PERIODS_MS[step];
+    Serial.printf("CLIENTE | periodo=%ums | %lus | pedidos=%lu ok=%lu errores=%lu timeouts=%lu datos_mal=%lu | saltados=%lu tarde(>periodo/2)=%lu"
+                  " | periodo_real prom=%.0fus min=%luus max=%luus desvio_p99=%luus | lat prom=%.0fus p95=%luus p99=%luus max=%luus\n",
+                  (unsigned)p, (unsigned long)(ms / 1000U), (unsigned long)st.sent, (unsigned long)st.ok,
+                  (unsigned long)st.errors, (unsigned long)st.timeouts, (unsigned long)st.badData, (unsigned long)st.skipped,
+                  (unsigned long)st.late, st.perN ? (double)st.perSumUs / st.perN : 0.0,
+                  (unsigned long)(st.perN ? st.perMinUs : 0), (unsigned long)st.perMaxUs, (unsigned long)pct(st.perHist, st.perN, 0.99),
+                  st.ok ? (double)st.latSumUs / st.ok : 0.0, (unsigned long)pct(st.latHist, st.ok, 0.95),
+                  (unsigned long)pct(st.latHist, st.ok, 0.99), (unsigned long)st.latMaxUs);
+}
+
+static void begin()
+{
+    IPAddress ip(JWB_CLI_IP);
+    const bool ok = JWPLC_ModbusTCPClient.begin(ip, 1, 502);
+    Serial.printf("CLIENTE | begin=%s servidor=%s:502 | periodos=", ok ? "SI" : "NO", ip.toString().c_str());
+    for (uint8_t i = 0; i < N_PERIODS; i++) Serial.printf("%u%s", (unsigned)PERIODS_MS[i], i + 1 < N_PERIODS ? "," : "");
+    Serial.printf("ms x %us\n", (unsigned)JWB_CLI_ESCALON_S);
+}
+
+// Antes de medir: un pedido de prueba cada 500 ms hasta la primera respuesta correcta.
+static bool probe()
+{
+    JWPLC_ModbusTCPClient.task();
+    if (JWPLC_ModbusTCPClient.done())
+    {
+        const bool good = JWPLC_ModbusTCPClient.succeeded() && dataOk();
+        JWPLC_ModbusTCPClient.clearResult();
+        if (good) return true;
+    }
+    const uint32_t now = millis();
+    if (!JWPLC_ModbusTCPClient.busy() && now - probeMs >= 500)
+    {
+        probeMs = now;
+        JWPLC_ModbusTCPClient.requestReadHoldingRegisters(0, QTY, regs, TIMEOUT_MS);
+    }
+    return false;
+}
+
+static void start()
+{
+    active = true;
+    step = 0;
+    stepStartMs = millis();
+    JWPLC_ModbusTCPClient.resetStats();
+    resetStep();
+}
+
+// En cada vuelta de loop(): atender el cliente, cerrar el pedido en vuelo y lanzar el siguiente a su hora.
+static void tick()
+{
+    if (!active || stepsDone) return;
+    JWPLC_ModbusTCPClient.task();
+    if (inFlight && JWPLC_ModbusTCPClient.done())
+    {
+        const uint32_t lat = micros() - issueUs;
+        inFlight = false;
+        if (JWPLC_ModbusTCPClient.succeeded())
+        {
+            if (dataOk()) { st.ok++; totalOk++; st.latSumUs += lat; if (lat > st.latMaxUs) st.latMaxUs = lat; hist(st.latHist, lat); }
+            else { st.badData++; totalErr++; }
+        }
+        else
+        {
+            st.errors++; totalErr++;
+            if (JWPLC_ModbusTCPClient.result() == JWPLC_MODBUS_TCP_CLIENT_TIMEOUT) st.timeouts++;
+        }
+        JWPLC_ModbusTCPClient.clearResult();
+    }
+    const uint32_t nowMs = millis();
+    if (nowMs - stepStartMs >= (uint32_t)JWB_CLI_ESCALON_S * 1000UL && !inFlight)
+    {
+        printStep(nowMs - stepStartMs);
+        if (++step >= N_PERIODS) { stepsDone = true; return; }
+        stepStartMs = nowMs;
+        resetStep();
+    }
+    if (inFlight || JWPLC_ModbusTCPClient.busy()) return;
+    const uint32_t now = micros();
+    if ((int32_t)(now - nextUs) < 0) return;
+    const uint32_t perUs = (uint32_t)PERIODS_MS[step] * 1000UL;
+    const uint32_t lateUs = now - nextUs;
+    const uint32_t missed = lateUs / perUs; // periodos enteros que no se pudieron lanzar
+    st.skipped += missed;
+    if (lateUs > perUs / 2) st.late++;
+    nextUs += (missed + 1U) * perUs;
+    if (lastIssueUs)
+    {
+        const uint32_t per = now - lastIssueUs;
+        st.perN++; st.perSumUs += per; hist(st.perHist, per > perUs ? per - perUs : perUs - per);
+        if (per < st.perMinUs) st.perMinUs = per;
+        if (per > st.perMaxUs) st.perMaxUs = per;
+    }
+    lastIssueUs = now;
+    issueUs = now;
+    st.sent++;
+    if (JWPLC_ModbusTCPClient.requestReadHoldingRegisters(0, QTY, regs, TIMEOUT_MS)) inFlight = true;
+    else { st.errors++; totalErr++; }
+}
+} // namespace cli
+#endif
+
 static inline void maxU32(uint32_t v, uint32_t &m)
 {
     if (v > m) m = v;
@@ -91,9 +258,14 @@ static bool framWrite(const uint8_t *data, size_t len)
 
 static void begin()
 {
+#if JWB_FULL_CLIENTE
+    cli::begin();
+    tcpReady = JWPLC_ModbusTCPClient.configured();
+#else
     for (uint16_t i = 0; i < HOLDING_COUNT; i++) holding[i] = (uint16_t)(0x1000U + i);
     JWPLC_ModbusTCP.setHoldingRegisters(holding, HOLDING_COUNT);
     tcpReady = JWPLC_ModbusTCP.beginServer(1, 502);
+#endif
 
     const uint32_t framSize = JWPLC_FRAM.size();
     framReady = framSize >= FRAM_BYTES + 32U;
@@ -129,6 +301,22 @@ static void begin()
 // true cuando la medicion corre. Con JWB_FULL_ESPERA_TCP, espera al cliente TCP de la PC.
 static bool gate()
 {
+#if JWB_FULL_CLIENTE
+    if (!announced && JWPLC_Ethernet.isReady() && JWPLC_Ethernet.linkUp() && (uint32_t)JWPLC_Ethernet.localIP() != 0)
+    {
+        announced = true;
+        Serial.print("JWB_FULL listo IP=");
+        Serial.println(JWPLC_Ethernet.localIP());
+    }
+    if (!measuring)
+    {
+        if (!announced || !cli::probe()) return false;
+        measuring = true;
+        cli::start();
+        Serial.println("JWB_FULL servidor TCP de la PC responde: empieza la medicion");
+    }
+    return measuring;
+#endif
     if (!announced && JWPLC_ModbusTCP.serverReady())
     {
         announced = true;
@@ -194,6 +382,9 @@ static void sdVerify()
 // Despues de cada ciclo del bus: como en Alpha14, como mucho un trabajo del runtime por vuelta.
 static void service(uint32_t busOk, uint32_t busFail)
 {
+#if JWB_FULL_CLIENTE
+    cli::tick(); // en cada vuelta, antes del trabajo del runtime
+#endif
     const uint32_t nowUs = micros();
     if (s.lastLoopUs) maxU32(nowUs - s.lastLoopUs, s.loopGapMaxUs);
     s.lastLoopUs = nowUs;
@@ -203,7 +394,11 @@ static void service(uint32_t busOk, uint32_t busFail)
     {
         lastDisplayMs = now;
         s.displayUpdates++;
+#if JWB_FULL_CLIENTE
+        JWPLC_Display.setValue(F_TCP_OK, cli::totalOk);
+#else
         JWPLC_Display.setValue(F_TCP_OK, JWPLC_ModbusTCP.stats().requestsOk);
+#endif
         JWPLC_Display.setValue(F_BUS_OK, busOk);
         JWPLC_Display.setValue(F_BUS_FAIL, busFail);
         JWPLC_Display.setBool(F_SD, sdOk());
@@ -220,6 +415,15 @@ static void service(uint32_t busOk, uint32_t busFail)
 static void print(uint32_t elapsedMs, uint32_t cycles)
 {
     if (sdReady) (void)sdLog.commit();
+#if JWB_FULL_CLIENTE
+    if (!cli::stepsDone) cli::printStep(millis() - cli::stepStartMs); // escalon cortado por TEST_DURATION_S
+    const JWPLCModbusTCPClientStats &c = JWPLC_ModbusTCPClient.stats();
+    Serial.printf("RUNTIME | cliente ok=%lu errores=%lu | lib: conexiones=%lu tx=%lu rx=%lu ok=%lu excepciones=%lu timeouts=%lu transporte=%lu protocolo=%lu bus_lock=%lu\n",
+                  (unsigned long)cli::totalOk, (unsigned long)cli::totalErr, (unsigned long)c.connections,
+                  (unsigned long)c.txFrames, (unsigned long)c.rxFrames, (unsigned long)c.requestsOk, (unsigned long)c.exceptions,
+                  (unsigned long)c.timeouts, (unsigned long)c.transportErrors, (unsigned long)c.protocolErrors,
+                  (unsigned long)c.busLockTimeouts);
+#endif
     const JWPLCModbusTCPStats &t = JWPLC_ModbusTCP.stats();
     const JW_SDDataLogStatus st = sdLog.status();
     const double periodUs = cycles ? (double)elapsedMs * 1000.0 / cycles : 0.0;
