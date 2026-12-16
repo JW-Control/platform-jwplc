@@ -93,6 +93,21 @@ comparar limpio (desde fuente no es igual al `.a`, JWC14-B b2).
 Lectura: `<etiqueta>.tcp.txt` (PC) y las líneas `JWC17 |` / `RUNTIME |` / `FINAL` del maestro. Pendiente para después
 de estos pasos: desconexión del cable y reaceptación (A14_3_TCP_REACCEPT) y SD escribiendo con pantalla a pleno.
 
+### Cómo correrlo en la PC de escritorio (PC-MASTER-RACE)
+
+1. Si en `jw-bus` hay cambios sin commit (JWC16), primero se termina ese commit y su push; no hacer stash ni
+   descartar nada.
+2. `git fetch origin v2.1.0-alpha.21/JWPLC-Sim/feature/modbus-tcp-tarea` y `git checkout` de esa rama (sin fusionar
+   `jw-bus`: eso se hace aparte).
+3. Lote 1, desde la raíz del repo (maestro COM4, esclavo COM14):
+   `JWB_MASTER_PORT=COM4 JWB_SLAVE_PORT=COM14 JWB_PASOS="a b d e" bash tools/alpha21/jw_bus/pc/jwb_jwc17.sh k`
+   El script arma solo la copia en modo fuente de `JWPLC_ModbusTCP` del repo y la usa en todos los pasos; si la
+   compilación falla contra el package alpha.20 instalado, parar y reportar el error.
+4. Reportar por paso la línea de `<etiqueta>.tcp.txt` y las líneas `JWC17 |`, `RUNTIME |` y `FINAL` del maestro.
+   Lotes siguientes, con OK del propietario: `JWB_PASOS="f g h"`, luego `"c"`, y `"l"` (30 min) solo si se pide.
+5. Reglas del banco: lotes cortos (USB), los logs no van al repo, sin push sin pedido, no matar procesos ajenos, no
+   tocar `main` ni `…/main`; si existe `Bus_JW/`, mantenerla igual a `tools/alpha21/jw_bus/` (sin `pc/`).
+
 ## 6. Resultados
 
 Pendiente (se completa al correr `pc/jwb_jwc17.sh` en la PC de escritorio, maestro COM4, esclavo COM14).
