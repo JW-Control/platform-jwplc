@@ -89,7 +89,7 @@ comparar limpio (desde fuente no es igual al `.a`, JWC14-B b2).
 | g | tarea, coherencia con `lockData()` | igual | 0 desgarros, 0 `data_lock_timeouts` |
 | h | sin tarea, coherencia con `lockData()` | igual | 0 desgarros (control) |
 | i | tarea núcleo 1, prio 3, mismo loop pesado que d | FC03/125 cada 10 ms | el «e» en el núcleo 1 |
-| l | tarea (mejor núcleo), FC03/125 a 1000 req/s, 30 min | `JWB_PASOS=l` | como A14_3 de 30 min: 0 errores |
+| l | tarea (mejor núcleo), FC03/125 a 1000 req/s, 5 min (`JWB_LARGO_S=1800` = 30 min solo al cierre) | `JWB_PASOS=l` | 0 errores; criterio de cada iteración (propietario, 16/12) |
 
 Lectura: `<etiqueta>.tcp.txt` (PC) y las líneas `JWC17 |` / `RUNTIME |` / `FINAL` del maestro. Pendiente para después
 de estos pasos: desconexión del cable y reaceptación (A14_3_TCP_REACCEPT) y SD escribiendo con pantalla a pleno.

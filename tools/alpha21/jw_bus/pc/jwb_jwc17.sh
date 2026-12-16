@@ -14,15 +14,15 @@
 #   f  tarea SI nucleo 0, coherencia SIN candado (JWB_COHERENCIA=2): FC16 + FC03 a 400 pares/s  (busca el riesgo)
 #   g  tarea SI nucleo 0, coherencia CON lockData() (JWB_COHERENCIA=1)                       (debe dar 0)
 #   h  tarea NO, coherencia con lockData()                                                    (control, debe dar 0)
-#   l  tarea SI (nucleo JWB_LARGO_NUCLEO, 0), FC03/125 a 1000 req/s durante JWB_LARGO_S (1800 = 30 min, A14_3)
+#   l  tarea SI (nucleo JWB_LARGO_NUCLEO, 0), FC03/125 a 1000 req/s durante JWB_LARGO_S (300 = 5 min; 1800 = 30 min como A14_3, solo al cierre)
 # Uso: jwb_jwc17.sh <prefijo>     (puertos: JWB_MASTER_PORT / JWB_SLAVE_PORT; un solo esclavo)
-#   JWB_PASOS="a b c d e f g h" por defecto (l aparte: JWB_PASOS=l). JWB_REPO=<raiz del repo> (por defecto, la de
+#   JWB_PASOS="a b c d e f g h" por defecto (l aparte: JWB_PASOS=l, 5 min). JWB_REPO=<raiz del repo> (por defecto, la de
 #   este script). JWB_SEG=120.
 set -u
 P="${1:-k}"; HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="${JWB_REPO:-$(cd "$HERE/../../../.." && pwd)}"
 OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"; export JWB_OUT="$OUT" JWB_NUM_DEVICES=1; unset JWB_SLAVE2_PORT
-PASOS="${JWB_PASOS:-a b c d e f g h}"; SEG="${JWB_SEG:-120}"; LARGO="${JWB_LARGO_S:-1800}"
+PASOS="${JWB_PASOS:-a b c d e f g h}"; SEG="${JWB_SEG:-120}"; LARGO="${JWB_LARGO_S:-300}"
 
 # JWPLC_ModbusTCP del repo en modo fuente (el resto de librerias, del package instalado).
 LIBS="$OUT/${P}_libs_tcp_tarea"
