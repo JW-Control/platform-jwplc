@@ -145,6 +145,15 @@ bool JWPLC_ModbusTCPClass::beginServer(uint8_t unitId, uint16_t port)
         setError(JWPLC_MODBUS_TCP_ETHERNET_NOT_READY);
     }
 
+    // Copia de trabajo lista antes de la primera petición.
+    syncData(true);
+
+    // Motor ASYNC (por defecto): el servidor pasa a su propia tarea.
+    if (_motor == ASYNC)
+    {
+        beginTask();
+    }
+
     // true significa configuración aceptada. La red puede seguir en DHCP y
     // serverReady() permite saber cuándo el socket 502 ya quedó operativo.
     return true;
@@ -152,14 +161,22 @@ bool JWPLC_ModbusTCPClass::beginServer(uint8_t unitId, uint16_t port)
 
 void JWPLC_ModbusTCPClass::task()
 {
-    // En modo tarea el servidor lo atiende su propia tarea: las llamadas desde
-    // loop() (o el gancho del core antes/después de loop()) no hacen nada.
+    // El core llama a task() antes y después de cada loop(): es el borde de la
+    // vuelta, donde se sincroniza la copia de trabajo con las variables.
+    // En ASYNC el servidor lo atiende su tarea y aquí solo se sincroniza (sin
+    // esperar: si el servidor está respondiendo, se sincroniza en el próximo borde).
     if (_taskMode)
     {
+        syncData(false);
         return;
     }
 
+    syncData(true);
     serviceOnce();
+    if (_scadaWrote)
+    {
+        syncData(true);
+    }
 }
 
 void JWPLC_ModbusTCPClass::serviceOnce()
@@ -303,6 +320,7 @@ bool JWPLC_ModbusTCPClass::beginTask(uint8_t core, uint8_t priority)
     }
 
     // Las tablas se toman desde ya: así la tarea arranca con el contrato puesto.
+    _motor = ASYNC;
     _taskMode = true;
 
     const BaseType_t pinned =
@@ -472,6 +490,7 @@ void JWPLC_ModbusTCPClass::setCoils(uint8_t *bits, uint16_t count)
 {
     _coils = bits;
     _coilCount = bits != nullptr ? count : 0;
+    _layoutDirty = true;
 }
 
 uint16_t JWPLC_ModbusTCPClass::coilCount() const
@@ -486,15 +505,9 @@ bool JWPLC_ModbusTCPClass::getCoil(uint16_t address, bool &value) const
         return false;
     }
 
-    if (_taskMode && !const_cast<JWPLC_ModbusTCPClass *>(this)->lockData())
-    {
-        return false;
-    }
+    // Las tablas del sketch solo se tocan desde loop() y desde la sincronización
+    // en el borde de loop(): no hace falta candado.
     value = getPackedBit(_coils, address);
-    if (_taskMode)
-    {
-        const_cast<JWPLC_ModbusTCPClass *>(this)->unlockData();
-    }
     return true;
 }
 
@@ -505,17 +518,7 @@ bool JWPLC_ModbusTCPClass::setCoil(uint16_t address, bool value)
         return false;
     }
 
-    // Escribir un bit es leer-modificar-escribir el byte: en modo tarea se hace
-    // con las tablas tomadas para no pisar un FC05/FC15 que entre a la vez.
-    if (_taskMode && !lockData())
-    {
-        return false;
-    }
     setPackedBit(_coils, address, value);
-    if (_taskMode)
-    {
-        unlockData();
-    }
     return true;
 }
 
@@ -523,6 +526,7 @@ void JWPLC_ModbusTCPClass::setDiscreteInputs(const uint8_t *bits, uint16_t count
 {
     _discreteInputs = bits;
     _discreteInputCount = bits != nullptr ? count : 0;
+    _layoutDirty = true;
 }
 
 uint16_t JWPLC_ModbusTCPClass::discreteInputCount() const
@@ -545,6 +549,7 @@ void JWPLC_ModbusTCPClass::setHoldingRegisters(uint16_t *registers, uint16_t cou
 {
     _holdingRegisters = registers;
     _holdingCount = registers != nullptr ? count : 0;
+    _layoutDirty = true;
 }
 
 uint16_t JWPLC_ModbusTCPClass::holdingRegisterCount() const
@@ -559,15 +564,7 @@ bool JWPLC_ModbusTCPClass::getHoldingRegister(uint16_t address, uint16_t &value)
         return false;
     }
 
-    if (_taskMode && !const_cast<JWPLC_ModbusTCPClass *>(this)->lockData())
-    {
-        return false;
-    }
     value = _holdingRegisters[address];
-    if (_taskMode)
-    {
-        const_cast<JWPLC_ModbusTCPClass *>(this)->unlockData();
-    }
     return true;
 }
 
@@ -578,15 +575,7 @@ bool JWPLC_ModbusTCPClass::setHoldingRegister(uint16_t address, uint16_t value)
         return false;
     }
 
-    if (_taskMode && !lockData())
-    {
-        return false;
-    }
     _holdingRegisters[address] = value;
-    if (_taskMode)
-    {
-        unlockData();
-    }
     return true;
 }
 
@@ -594,6 +583,7 @@ void JWPLC_ModbusTCPClass::setInputRegisters(const uint16_t *registers, uint16_t
 {
     _inputRegisters = registers;
     _inputCount = registers != nullptr ? count : 0;
+    _layoutDirty = true;
 }
 
 uint16_t JWPLC_ModbusTCPClass::inputRegisterCount() const
@@ -1824,8 +1814,8 @@ bool JWPLC_ModbusTCPClass::processFunction(uint8_t functionCode,
     {
     case 0x01:
         ok = processReadBits(functionCode,
-                             _coils,
-                             _coilCount,
+                             _svCoils,
+                             _svCoilCount,
                              pdu,
                              pduLength,
                              responseLength);
@@ -1833,8 +1823,8 @@ bool JWPLC_ModbusTCPClass::processFunction(uint8_t functionCode,
 
     case 0x02:
         ok = processReadBits(functionCode,
-                             _discreteInputs,
-                             _discreteInputCount,
+                             _svDiscrete,
+                             _svDiscreteCount,
                              pdu,
                              pduLength,
                              responseLength);
@@ -1842,8 +1832,8 @@ bool JWPLC_ModbusTCPClass::processFunction(uint8_t functionCode,
 
     case 0x03:
         ok = processReadRegisters(functionCode,
-                                  _holdingRegisters,
-                                  _holdingCount,
+                                  _svHolding,
+                                  _svHoldingCount,
                                   pdu,
                                   pduLength,
                                   responseLength);
@@ -1851,8 +1841,8 @@ bool JWPLC_ModbusTCPClass::processFunction(uint8_t functionCode,
 
     case 0x04:
         ok = processReadRegisters(functionCode,
-                                  _inputRegisters,
-                                  _inputCount,
+                                  _svInput,
+                                  _svInputCount,
                                   pdu,
                                   pduLength,
                                   responseLength);
@@ -2060,14 +2050,16 @@ bool JWPLC_ModbusTCPClass::processWriteSingleCoil(
                               responseLength);
     }
 
-    if (_coils == nullptr || address >= _coilCount)
+    if (_svCoils == nullptr || address >= _svCoilCount)
     {
         return buildException(functionCode,
                               JWPLC_MODBUS_TCP_EX_ILLEGAL_DATA_ADDRESS,
                               responseLength);
     }
 
-    setPackedBit(_coils, address, rawValue == 0xFF00U);
+    setPackedBit(_svCoils, address, rawValue == 0xFF00U);
+    setPackedBit(_wrCoils, address, true);
+    _scadaWrote = true;
     memcpy(&_txBuffer[7], pdu, 5);
     responseLength = 12;
     return true;
@@ -2090,14 +2082,16 @@ bool JWPLC_ModbusTCPClass::processWriteSingleRegister(
     const uint16_t address = readU16BE(&pdu[1]);
     const uint16_t value = readU16BE(&pdu[3]);
 
-    if (_holdingRegisters == nullptr || address >= _holdingCount)
+    if (_svHolding == nullptr || address >= _svHoldingCount)
     {
         return buildException(functionCode,
                               JWPLC_MODBUS_TCP_EX_ILLEGAL_DATA_ADDRESS,
                               responseLength);
     }
 
-    _holdingRegisters[address] = value;
+    _svHolding[address] = value;
+    setPackedBit(_wrHolding, address, true);
+    _scadaWrote = true;
     memcpy(&_txBuffer[7], pdu, 5);
     responseLength = 12;
     return true;
@@ -2131,7 +2125,7 @@ bool JWPLC_ModbusTCPClass::processWriteMultipleCoils(
                               responseLength);
     }
 
-    if (_coils == nullptr || !rangeValid(start, quantity, _coilCount))
+    if (_svCoils == nullptr || !rangeValid(start, quantity, _svCoilCount))
     {
         return buildException(functionCode,
                               JWPLC_MODBUS_TCP_EX_ILLEGAL_DATA_ADDRESS,
@@ -2142,8 +2136,10 @@ bool JWPLC_ModbusTCPClass::processWriteMultipleCoils(
     {
         const bool value = (pdu[6 + (i >> 3)] &
                             (uint8_t)(1U << (i & 0x07U))) != 0;
-        setPackedBit(_coils, (uint16_t)(start + i), value);
+        setPackedBit(_svCoils, (uint16_t)(start + i), value);
+        setPackedBit(_wrCoils, (uint16_t)(start + i), true);
     }
+    _scadaWrote = true;
 
     _txBuffer[7] = functionCode;
     writeU16BE(&_txBuffer[8], start);
@@ -2180,8 +2176,8 @@ bool JWPLC_ModbusTCPClass::processWriteMultipleRegisters(
                               responseLength);
     }
 
-    if (_holdingRegisters == nullptr ||
-        !rangeValid(start, quantity, _holdingCount))
+    if (_svHolding == nullptr ||
+        !rangeValid(start, quantity, _svHoldingCount))
     {
         return buildException(functionCode,
                               JWPLC_MODBUS_TCP_EX_ILLEGAL_DATA_ADDRESS,
@@ -2190,8 +2186,10 @@ bool JWPLC_ModbusTCPClass::processWriteMultipleRegisters(
 
     for (uint16_t i = 0; i < quantity; ++i)
     {
-        _holdingRegisters[start + i] = readU16BE(&pdu[6 + (i * 2U)]);
+        _svHolding[start + i] = readU16BE(&pdu[6 + (i * 2U)]);
+        setPackedBit(_wrHolding, (uint16_t)(start + i), true);
     }
+    _scadaWrote = true;
 
     _txBuffer[7] = functionCode;
     writeU16BE(&_txBuffer[8], start);
@@ -2222,6 +2220,358 @@ bool JWPLC_ModbusTCPClass::rangeValid(
     }
 
     return quantity <= (uint16_t)(count - start);
+}
+
+// =====================================================
+// Motor, vinculación y copia de trabajo (alpha.21)
+// =====================================================
+
+bool JWPLC_ModbusTCPClass::motor(JWPLCModbusMotor mode)
+{
+    if (mode == ASYNC)
+    {
+        _motor = ASYNC;
+        return _serverEnabled ? beginTask() : true;
+    }
+
+    // La tarea no se puede detener: SYNC se elige antes de beginServer().
+    if (_taskMode)
+    {
+        setError(JWPLC_MODBUS_TCP_BUSY);
+        return false;
+    }
+    _motor = SYNC;
+    return true;
+}
+
+JWPLCModbusMotor JWPLC_ModbusTCPClass::motor() const
+{
+    return _taskMode ? ASYNC : _motor;
+}
+
+void JWPLC_ModbusTCPClass::wordOrder(JWPLCModbusWordOrder order)
+{
+    _wordOrder = order;
+}
+
+JWPLCModbusWordOrder JWPLC_ModbusTCPClass::wordOrder() const
+{
+    return _wordOrder;
+}
+
+uint8_t JWPLC_ModbusTCPClass::regsPerItem(uint8_t type)
+{
+    return (type == BIND_U32 || type == BIND_S32 || type == BIND_F32) ? 2 : 1;
+}
+
+bool JWPLC_ModbusTCPClass::bind(uint8_t area, uint16_t address, void *ptr, uint8_t type, uint16_t count)
+{
+    const uint32_t end = (uint32_t)address + (uint32_t)count * regsPerItem(type);
+    if (ptr == nullptr || count == 0 || end > 0xFFFFUL)
+    {
+        setError(JWPLC_MODBUS_TCP_INVALID_REGISTER_MAP);
+        return false;
+    }
+
+    // Se agrega con la copia tomada: la tarea puede estar respondiendo.
+    const bool locked = _taskMode ? lockData() : true;
+    if (!locked)
+    {
+        setError(JWPLC_MODBUS_TCP_BUSY);
+        return false;
+    }
+
+    bool ok = false;
+    if (_bindingCount < JWPLC_MODBUS_TCP_MAX_BINDINGS)
+    {
+        Binding &b = _bindings[_bindingCount++];
+        b.ptr = ptr;
+        b.address = address;
+        b.count = count;
+        b.area = area;
+        b.type = type;
+        _layoutDirty = true;
+        ok = true;
+    }
+    else
+    {
+        setError(JWPLC_MODBUS_TCP_BUSY);
+    }
+
+    if (_taskMode)
+    {
+        unlockData();
+    }
+    return ok;
+}
+
+static bool jwplcGrowBuffer(void **buffer, size_t bytes)
+{
+    void *fresh = bytes != 0 ? calloc(1, bytes) : nullptr;
+    if (bytes != 0 && fresh == nullptr)
+    {
+        return false;
+    }
+    free(*buffer);
+    *buffer = fresh;
+    return true;
+}
+
+bool JWPLC_ModbusTCPClass::rebuildLayout()
+{
+    // Cada área de la copia cubre el arreglo del sketch y todas las variables vinculadas.
+    uint32_t coils = _coils != nullptr ? _coilCount : 0;
+    uint32_t discrete = _discreteInputs != nullptr ? _discreteInputCount : 0;
+    uint32_t holding = _holdingRegisters != nullptr ? _holdingCount : 0;
+    uint32_t input = _inputRegisters != nullptr ? _inputCount : 0;
+    for (uint8_t i = 0; i < _bindingCount; ++i)
+    {
+        const Binding &b = _bindings[i];
+        const uint32_t end = (uint32_t)b.address + (uint32_t)b.count * regsPerItem(b.type);
+        uint32_t *target = b.area == BIND_COIL       ? &coils
+                           : b.area == BIND_DISCRETE ? &discrete
+                           : b.area == BIND_HOLDING  ? &holding
+                                                     : &input;
+        if (end > *target)
+        {
+            *target = end;
+        }
+    }
+
+    _layoutDirty = false;
+    if (coils != _svCoilCount)
+    {
+        if (!jwplcGrowBuffer((void **)&_svCoils, (coils + 7U) / 8U) ||
+            !jwplcGrowBuffer((void **)&_wrCoils, (coils + 7U) / 8U))
+        {
+            _svCoilCount = 0;
+            setError(JWPLC_MODBUS_TCP_BUSY);
+            return false;
+        }
+        _svCoilCount = (uint16_t)coils;
+    }
+    if (discrete != _svDiscreteCount)
+    {
+        if (!jwplcGrowBuffer((void **)&_svDiscrete, (discrete + 7U) / 8U))
+        {
+            _svDiscreteCount = 0;
+            setError(JWPLC_MODBUS_TCP_BUSY);
+            return false;
+        }
+        _svDiscreteCount = (uint16_t)discrete;
+    }
+    if (holding != _svHoldingCount)
+    {
+        if (!jwplcGrowBuffer((void **)&_svHolding, holding * 2U) ||
+            !jwplcGrowBuffer((void **)&_wrHolding, (holding + 7U) / 8U))
+        {
+            _svHoldingCount = 0;
+            setError(JWPLC_MODBUS_TCP_BUSY);
+            return false;
+        }
+        _svHoldingCount = (uint16_t)holding;
+    }
+    if (input != _svInputCount)
+    {
+        if (!jwplcGrowBuffer((void **)&_svInput, input * 2U))
+        {
+            _svInputCount = 0;
+            setError(JWPLC_MODBUS_TCP_BUSY);
+            return false;
+        }
+        _svInputCount = (uint16_t)input;
+    }
+    return true;
+}
+
+static bool jwplcAnyBit(const uint8_t *bits, uint16_t start, uint16_t count)
+{
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        const uint16_t a = (uint16_t)(start + i);
+        if (bits[a >> 3] & (uint8_t)(1U << (a & 7U)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void JWPLC_ModbusTCPClass::syncBinding(const Binding &b, bool scadaWrote)
+{
+    const uint8_t rpi = regsPerItem(b.type);
+
+    if (b.area == BIND_COIL || b.area == BIND_DISCRETE)
+    {
+        bool *vars = static_cast<bool *>(b.ptr);
+        uint8_t *sv = b.area == BIND_COIL ? _svCoils : _svDiscrete;
+        for (uint16_t e = 0; e < b.count; ++e)
+        {
+            const uint16_t a = (uint16_t)(b.address + e);
+            if (b.area == BIND_COIL && scadaWrote && getPackedBit(_wrCoils, a))
+            {
+                vars[e] = getPackedBit(sv, a);
+            }
+            else
+            {
+                setPackedBit(sv, a, vars[e]);
+            }
+        }
+        return;
+    }
+
+    uint16_t *sv = b.area == BIND_HOLDING ? _svHolding : _svInput;
+    uint8_t *base = static_cast<uint8_t *>(b.ptr);
+    const size_t itemBytes = b.type == BIND_BOOL || b.type == BIND_U8 || b.type == BIND_S8 ? 1
+                             : rpi == 1                                                     ? 2
+                                                                                            : 4;
+    for (uint16_t e = 0; e < b.count; ++e)
+    {
+        const uint16_t a = (uint16_t)(b.address + e * rpi);
+        void *item = base + e * itemBytes;
+        const bool fromScada = b.area == BIND_HOLDING && scadaWrote && jwplcAnyBit(_wrHolding, a, rpi);
+
+        if (rpi == 2)
+        {
+            const uint8_t hiIdx = _wordOrder == ABCD ? 0 : 1;
+            uint32_t raw;
+            if (fromScada)
+            {
+                raw = ((uint32_t)sv[a + hiIdx] << 16) | sv[a + (1 - hiIdx)];
+                memcpy(item, &raw, 4); // una sola escritura de 32 bits
+            }
+            else
+            {
+                memcpy(&raw, item, 4);
+                sv[a + hiIdx] = (uint16_t)(raw >> 16);
+                sv[a + (1 - hiIdx)] = (uint16_t)(raw & 0xFFFFU);
+            }
+            continue;
+        }
+
+        if (fromScada)
+        {
+            const uint16_t v = sv[a];
+            switch (b.type)
+            {
+            case BIND_BOOL: *static_cast<bool *>(item) = v != 0; break;
+            case BIND_U8: *static_cast<uint8_t *>(item) = (uint8_t)v; break;
+            case BIND_S8: *static_cast<int8_t *>(item) = (int8_t)v; break;
+            case BIND_S16: *static_cast<int16_t *>(item) = (int16_t)v; break;
+            default: *static_cast<uint16_t *>(item) = v; break;
+            }
+        }
+        else
+        {
+            switch (b.type)
+            {
+            case BIND_BOOL: sv[a] = *static_cast<bool *>(item) ? 1U : 0U; break;
+            case BIND_U8: sv[a] = *static_cast<uint8_t *>(item); break;
+            case BIND_S8: sv[a] = (uint16_t)(int16_t)*static_cast<int8_t *>(item); break;
+            case BIND_S16: sv[a] = (uint16_t)*static_cast<int16_t *>(item); break;
+            default: sv[a] = *static_cast<uint16_t *>(item); break;
+            }
+        }
+    }
+}
+
+void JWPLC_ModbusTCPClass::syncData(bool wait)
+{
+    // En ASYNC la copia se comparte con la tarea del servidor. Sin esperar: si el
+    // servidor está respondiendo, la sincronización queda para el próximo borde.
+    if (_taskMode && !lockData(wait ? JWPLC_MODBUS_TCP_DATA_LOCK_TIMEOUT_MS : 0))
+    {
+        return;
+    }
+
+    if (_layoutDirty)
+    {
+        rebuildLayout();
+    }
+
+    const bool wrote = _scadaWrote;
+
+    // Holding registers del arreglo: los que escribió el SCADA bajan al sketch;
+    // el resto sube del sketch a la copia.
+    if (_holdingRegisters != nullptr && _svHolding != nullptr)
+    {
+        const uint16_t n = _holdingCount < _svHoldingCount ? _holdingCount : _svHoldingCount;
+        if (!wrote)
+        {
+            memcpy(_svHolding, _holdingRegisters, (size_t)n * 2U);
+        }
+        else
+        {
+            for (uint16_t i = 0; i < n; ++i)
+            {
+                if (getPackedBit(_wrHolding, i))
+                {
+                    _holdingRegisters[i] = _svHolding[i];
+                }
+                else
+                {
+                    _svHolding[i] = _holdingRegisters[i];
+                }
+            }
+        }
+    }
+
+    if (_inputRegisters != nullptr && _svInput != nullptr)
+    {
+        const uint16_t n = _inputCount < _svInputCount ? _inputCount : _svInputCount;
+        memcpy(_svInput, _inputRegisters, (size_t)n * 2U);
+    }
+
+    if (_coils != nullptr && _svCoils != nullptr)
+    {
+        const uint16_t n = _coilCount < _svCoilCount ? _coilCount : _svCoilCount;
+        for (uint16_t i = 0; i < n; ++i)
+        {
+            if (wrote && getPackedBit(_wrCoils, i))
+            {
+                setPackedBit(_coils, i, getPackedBit(_svCoils, i));
+            }
+            else
+            {
+                setPackedBit(_svCoils, i, getPackedBit(_coils, i));
+            }
+        }
+    }
+
+    if (_discreteInputs != nullptr && _svDiscrete != nullptr)
+    {
+        const uint16_t n = _discreteInputCount < _svDiscreteCount ? _discreteInputCount : _svDiscreteCount;
+        const uint16_t fullBytes = n / 8U;
+        memcpy(_svDiscrete, _discreteInputs, fullBytes);
+        for (uint16_t i = (uint16_t)(fullBytes * 8U); i < n; ++i)
+        {
+            setPackedBit(_svDiscrete, i, getPackedBit(_discreteInputs, i));
+        }
+    }
+
+    // Variables vinculadas (después de los arreglos: si se pisan, manda la variable).
+    for (uint8_t i = 0; i < _bindingCount; ++i)
+    {
+        syncBinding(_bindings[i], wrote);
+    }
+
+    if (wrote)
+    {
+        if (_wrHolding != nullptr)
+        {
+            memset(_wrHolding, 0, (_svHoldingCount + 7U) / 8U);
+        }
+        if (_wrCoils != nullptr)
+        {
+            memset(_wrCoils, 0, (_svCoilCount + 7U) / 8U);
+        }
+        _scadaWrote = false;
+    }
+
+    if (_taskMode)
+    {
+        unlockData();
+    }
 }
 
 bool JWPLC_ModbusTCPClass::getPackedBit(const uint8_t *bits, uint16_t address)

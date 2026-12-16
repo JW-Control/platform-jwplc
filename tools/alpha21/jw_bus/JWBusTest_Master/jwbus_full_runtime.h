@@ -303,6 +303,7 @@ static void begin()
     for (uint16_t i = 0; i < HOLDING_COUNT; i++) holding[i] = (uint16_t)(0x1000U + i);
     for (uint16_t i = 0; i < 2 * COH_N; i++) holding[COH_PC + i] = 0;
     JWPLC_ModbusTCP.setHoldingRegisters(holding, HOLDING_COUNT);
+    JWPLC_ModbusTCP.motor(SYNC);   // el banco elige nucleo/prioridad (o sin tarea) a mano
     tcpReady = JWPLC_ModbusTCP.beginServer(1, 502);
 #if JWB_TCP_TAREA
     tcpTask = tcpReady && JWPLC_ModbusTCP.beginTask(JWB_TCP_TAREA_NUCLEO, JWB_TCP_TAREA_PRIO);

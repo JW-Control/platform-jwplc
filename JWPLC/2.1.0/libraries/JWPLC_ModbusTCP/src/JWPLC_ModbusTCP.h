@@ -8,6 +8,33 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "JWPLC_ModbusTCP_Client.h"
+#include <type_traits>
+
+// Selector de motor comun del package (SYNC / ASYNC), el mismo de JWPLC_ModbusRTU.
+#if __has_include(<jwplc_modbus_motor.h>)
+#include <jwplc_modbus_motor.h>
+#elif !defined(JWPLC_MODBUS_MOTOR_H)
+#define JWPLC_MODBUS_MOTOR_H
+enum JWPLCModbusMotor : uint8_t
+{
+    SYNC = 0,
+    ASYNC = 1
+};
+#endif
+
+// Orden de las dos palabras de un valor de 32 bits (float, int32, uint32).
+// ABCD: palabra alta primero (Modbus clasico, la mayoria de SCADA).
+// CDAB: palabra baja primero (LOGO! y algunos SCADA).
+enum JWPLCModbusWordOrder : uint8_t
+{
+    ABCD = 0,
+    CDAB = 1
+};
+
+// Variables vinculadas con holding()/input()/coil()/discrete().
+#ifndef JWPLC_MODBUS_TCP_MAX_BINDINGS
+#define JWPLC_MODBUS_TCP_MAX_BINDINGS 64
+#endif
 
 #ifndef JWPLC_MODBUS_TCP_DEFAULT_PORT
 #define JWPLC_MODBUS_TCP_DEFAULT_PORT 502
@@ -229,18 +256,54 @@ public:
     void task();
     void poll();
 
-    // Modo tarea (opcional). Llamar después de beginServer(): desde ese momento
-    // el servidor corre en su propia tarea (núcleo y prioridad configurables) y
-    // task()/poll() desde loop() no hacen nada. No se puede apagar sin reiniciar.
-    // El W5500 sigue compartiendo el bus SPI con pantalla, SD y FRAM por el mutex
-    // JWPLC, como hoy con la tarea del sistema.
-    //
-    // En modo tarea una petición puede llegar en medio de loop(). Las tablas se
-    // protegen con lockData()/unlockData(): el servidor las toma para leer o
-    // escribir y el programa debe tomarlas para actualizar un valor de varios
-    // registros (float, 32 bits) o varios bits de un mismo byte de coils.
-    // getCoil/setCoil/getHoldingRegister/setHoldingRegister ya las toman solas.
-    // Sin modo tarea lockData() también funciona (no hace falta).
+    // Motor del servidor, el mismo selector que JWPLC_ModbusRTU:
+    //   ASYNC (por defecto): el servidor corre en su propia tarea (núcleo 1,
+    //     prioridad 3) y responde aunque loop() esté ocupado.
+    //   SYNC: el servidor responde entre vueltas de loop(), como hasta alpha.20.
+    // En los dos motores el servidor responde desde una copia de trabajo de las
+    // tablas que se sincroniza con las variables del sketch entre vueltas de
+    // loop(): el SCADA nunca ve un valor de varios registros a medio escribir y
+    // lo que escribe el SCADA llega al sketch al terminar la vuelta. Si el SCADA
+    // y el sketch cambian el mismo registro en la misma vuelta, gana el SCADA.
+    // SYNC se elige antes de beginServer(); ASYNC se puede pedir en cualquier momento.
+    bool motor(JWPLCModbusMotor mode);
+    JWPLCModbusMotor motor() const;
+
+    // Orden de palabras de los valores de 32 bits vinculados (ABCD por defecto).
+    void wordOrder(JWPLCModbusWordOrder order);
+    JWPLCModbusWordOrder wordOrder() const;
+
+    // Vinculación de variables: la dirección Modbus (offset desde 0) y la variable
+    // o arreglo del sketch. Sirven bool, enteros de 8/16/32 bits y float; los de
+    // 32 bits y float ocupan dos registros. Ejemplo:
+    //   JWPLC_ModbusTCP.holding(2, temperatura);   // HR 2 y 3
+    //   JWPLC_ModbusTCP.holding(10, consignas);    // float consignas[4] -> HR 10..17
+    //   JWPLC_ModbusTCP.coil(0, marcha);           // bool
+    // holding() y coil(): el SCADA lee y escribe. input() y discrete(): solo lee.
+    template <typename T>
+    bool holding(uint16_t address, T &variable) { return bind(BIND_HOLDING, address, (void *)&variable, typeOf<T>(), 1); }
+    template <typename T, size_t N>
+    bool holding(uint16_t address, T (&values)[N]) { return bind(BIND_HOLDING, address, (void *)values, typeOf<T>(), (uint16_t)N); }
+    template <typename T>
+    bool input(uint16_t address, T &variable) { return bind(BIND_INPUT, address, (void *)&variable, typeOf<T>(), 1); }
+    template <typename T, size_t N>
+    bool input(uint16_t address, T (&values)[N]) { return bind(BIND_INPUT, address, (void *)values, typeOf<T>(), (uint16_t)N); }
+    template <typename T>
+    bool coil(uint16_t address, T &variable) { return bind(BIND_COIL, address, (void *)&variable, bitTypeOf<T>(), 1); }
+    template <typename T, size_t N>
+    bool coil(uint16_t address, T (&values)[N]) { return bind(BIND_COIL, address, (void *)values, bitTypeOf<T>(), (uint16_t)N); }
+    template <typename T>
+    bool discrete(uint16_t address, T &variable) { return bind(BIND_DISCRETE, address, (void *)&variable, bitTypeOf<T>(), 1); }
+    template <typename T, size_t N>
+    bool discrete(uint16_t address, T (&values)[N]) { return bind(BIND_DISCRETE, address, (void *)values, bitTypeOf<T>(), (uint16_t)N); }
+
+    // Avanzado: arranca la tarea con otro núcleo o prioridad. Con motor(ASYNC)
+    // (por defecto) beginServer() ya la arranca en el núcleo 1, prioridad 3;
+    // para elegir otros valores: motor(SYNC), beginServer() y luego beginTask().
+    // El servidor atiende sus propias copias de las tablas y las sincroniza con
+    // las del programa (y las variables vinculadas) al borde de cada loop(): el
+    // programa no necesita lockData() para escribir desde loop(), solo para
+    // tocar las tablas desde otra tarea suya. No se puede apagar sin reiniciar.
     bool beginTask(uint8_t core = JWPLC_MODBUS_TCP_TASK_CORE,
                    uint8_t priority = JWPLC_MODBUS_TCP_TASK_PRIORITY);
     bool taskRunning() const;
@@ -302,6 +365,76 @@ public:
     void printStatus(Print &out) const;
 
 private:
+    enum : uint8_t
+    {
+        BIND_COIL = 0,
+        BIND_DISCRETE = 1,
+        BIND_HOLDING = 2,
+        BIND_INPUT = 3
+    };
+    enum : uint8_t
+    {
+        BIND_BOOL = 0,
+        BIND_U8,
+        BIND_S8,
+        BIND_U16,
+        BIND_S16,
+        BIND_U32,
+        BIND_S32,
+        BIND_F32
+    };
+    template <typename T>
+    static constexpr uint8_t typeOf()
+    {
+        typedef typename std::remove_cv<T>::type U;
+        static_assert(std::is_same<U, bool>::value || std::is_same<U, float>::value ||
+                          (std::is_integral<U>::value && (sizeof(U) == 1 || sizeof(U) == 2 || sizeof(U) == 4)),
+                      "JWPLC_ModbusTCP: usa bool, enteros de 8/16/32 bits o float");
+        return std::is_same<U, bool>::value    ? (uint8_t)BIND_BOOL
+               : std::is_same<U, float>::value ? (uint8_t)BIND_F32
+               : sizeof(U) == 1                ? (std::is_signed<U>::value ? (uint8_t)BIND_S8 : (uint8_t)BIND_U8)
+               : sizeof(U) == 2                ? (std::is_signed<U>::value ? (uint8_t)BIND_S16 : (uint8_t)BIND_U16)
+                                               : (std::is_signed<U>::value ? (uint8_t)BIND_S32 : (uint8_t)BIND_U32);
+    }
+    template <typename T>
+    static constexpr uint8_t bitTypeOf()
+    {
+        static_assert(std::is_same<typename std::remove_cv<T>::type, bool>::value,
+                      "JWPLC_ModbusTCP: coil() y discrete() vinculan variables bool");
+        return BIND_BOOL;
+    }
+    struct Binding
+    {
+        void *ptr;
+        uint16_t address;
+        uint16_t count;
+        uint8_t area;
+        uint8_t type;
+    };
+    bool bind(uint8_t area, uint16_t address, void *ptr, uint8_t type, uint16_t count);
+    bool rebuildLayout();
+    void syncData(bool wait);
+    void syncBinding(const Binding &b, bool scadaWrote);
+    static uint8_t regsPerItem(uint8_t type);
+
+    Binding _bindings[JWPLC_MODBUS_TCP_MAX_BINDINGS];
+    uint8_t _bindingCount = 0;
+    JWPLCModbusMotor _motor = ASYNC;
+    JWPLCModbusWordOrder _wordOrder = ABCD;
+    volatile bool _layoutDirty = true;
+    volatile bool _scadaWrote = false;
+    // Copia de trabajo: lo que lee y escribe el servidor.
+    uint8_t *_svCoils = nullptr;
+    uint16_t _svCoilCount = 0;
+    uint8_t *_svDiscrete = nullptr;
+    uint16_t _svDiscreteCount = 0;
+    uint16_t *_svHolding = nullptr;
+    uint16_t _svHoldingCount = 0;
+    uint16_t *_svInput = nullptr;
+    uint16_t _svInputCount = 0;
+    uint8_t *_wrCoils = nullptr;   // bits que escribió el SCADA desde la última sincronización
+    uint8_t *_wrHolding = nullptr; // un bit por holding register
+
     // Modo tarea (alpha.21).
     volatile bool _taskMode = false;
     TaskHandle_t _taskHandle = nullptr;
