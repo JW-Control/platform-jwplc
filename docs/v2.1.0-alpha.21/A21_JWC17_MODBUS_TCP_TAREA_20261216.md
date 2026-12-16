@@ -231,7 +231,7 @@ A21_JWC17_ROBUSTEZ=PENDING                   # con Jeykco en el banco
 A21_JWC17_API_VINCULADAS=PASS_PHYSICAL (coherencia sin lockData)
 A21_JWC17_CLIENTE_MOTOR=IMPLEMENTADO (compila; sin prueba física propia)
 A21_JWC17_A_OFICIAL=757a402 (desde 55ced5e, ABI_COMPAT=PASS, sha 440e0a83…)
-A21_JWC17_CIERRE_757A402=IN_PROGRESS
+A21_JWC17_CIERRE_757A402=PASS_PHYSICAL
 ```
 
 Decisión del propietario (tarjeta 16/12): vincular variables, como el `motor()` de RTU.
@@ -270,3 +270,13 @@ los arreglos grandes van al final y los miembros de cada petición al principio.
 Pausas de `loop()` de ~31 ms (diagnóstico `JWB_GAP_DIAG` del banco, sin commit): ~20 ms son la línea PARCIAL
 que el banco imprime por Serial cada 10 s; en uso real el peor caso (~20 ms) lo pone la pantalla (setValue de
 6 campos), luego el tick del cliente esperando SPI y la FRAM (13,5 ms). No las causa la librería TCP.
+
+### Cierre con el `.a` oficial 757a402 (PC-MASTER-RACE, 16/12 tarde)
+
+| Paso | Resultado |
+|---|---|
+| Mixto 30 min (servidor 500 + cliente 10 ms) | servidor 902 501 ok, 0 err, 1,07 / 1,25 / 4,57 ms (prom/p95/p99), máx 516 ms en un único evento de red a t≈700 s; cliente 178 336 ok, 0,9 % saltados, p99 18,4 ms; JW-Bus 1 361 695 ciclos 0 err; FRAM/SD 0 fallas, SD 360/360; sin reinicios |
+| s a 1000 req/s, 5 min | 1000,0 req/s, 0,97 / 1,17 / 1,64 / 8,9 ms, 0 err |
+| f coherencia sin `lockData()`, 5 min | 0 desgarros (PC y 605 693 revisiones en firmware), máx 11,2 ms |
+
+Frente al cierre con 350e501 («of»): mismo servidor, cliente mejor (0,9 % contra 1,6 % de turnos saltados).
