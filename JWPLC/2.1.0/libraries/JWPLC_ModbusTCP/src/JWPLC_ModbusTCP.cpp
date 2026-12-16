@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "jwplc_spi_bus.h"
+#include "esp_timer.h"
 
 static constexpr uint8_t JWPLC_MODBUS_TCP_LOAD_IDLE_INT = 0U;
 static constexpr uint8_t JWPLC_MODBUS_TCP_LOAD_WARM = 1U;
@@ -151,6 +152,18 @@ bool JWPLC_ModbusTCPClass::beginServer(uint8_t unitId, uint16_t port)
 
 void JWPLC_ModbusTCPClass::task()
 {
+    // En modo tarea el servidor lo atiende su propia tarea: las llamadas desde
+    // loop() (o el gancho del core antes/después de loop()) no hacen nada.
+    if (_taskMode)
+    {
+        return;
+    }
+
+    serviceOnce();
+}
+
+void JWPLC_ModbusTCPClass::serviceOnce()
+{
     // El cierre pendiente se atiende incluso si Ethernet deja de READY.
     if (_jwplcDropPending && !serviceDeferredDrop()) return;
     if (!_serverEnabled)
@@ -191,6 +204,196 @@ void JWPLC_ModbusTCPClass::task()
 void JWPLC_ModbusTCPClass::poll()
 {
     task();
+}
+
+// =====================================================
+// Modo tarea (alpha.21, opcional)
+// =====================================================
+
+static portMUX_TYPE g_jwplcModbusTcpDataMux = portMUX_INITIALIZER_UNLOCKED;
+
+bool JWPLC_ModbusTCPClass::ensureDataMutex()
+{
+    if (_dataMutex != nullptr)
+    {
+        return true;
+    }
+
+    // Se crea una sola vez aunque dos tareas lleguen a la vez.
+    SemaphoreHandle_t created = xSemaphoreCreateRecursiveMutex();
+    if (created == nullptr)
+    {
+        return false;
+    }
+
+    bool keep = false;
+    portENTER_CRITICAL(&g_jwplcModbusTcpDataMux);
+    if (_dataMutex == nullptr)
+    {
+        _dataMutex = created;
+        keep = true;
+    }
+    portEXIT_CRITICAL(&g_jwplcModbusTcpDataMux);
+
+    if (!keep)
+    {
+        vSemaphoreDelete(created);
+    }
+    return true;
+}
+
+bool JWPLC_ModbusTCPClass::lockData(uint32_t timeoutMs)
+{
+    if (!ensureDataMutex())
+    {
+        return false;
+    }
+
+    const TickType_t ticks =
+        timeoutMs == 0xFFFFFFFFUL ? portMAX_DELAY : pdMS_TO_TICKS(timeoutMs);
+    return xSemaphoreTakeRecursive(_dataMutex, ticks) == pdTRUE;
+}
+
+void JWPLC_ModbusTCPClass::unlockData()
+{
+    if (_dataMutex != nullptr)
+    {
+        xSemaphoreGiveRecursive(_dataMutex);
+    }
+}
+
+bool JWPLC_ModbusTCPClass::taskRunning() const
+{
+    return _taskMode;
+}
+
+void JWPLC_ModbusTCPClass::hotTimerCallback(void *arg)
+{
+    TaskHandle_t handle = static_cast<TaskHandle_t>(arg);
+    if (handle != nullptr)
+    {
+        xTaskNotifyGive(handle);
+    }
+}
+
+void JWPLC_ModbusTCPClass::taskEntry(void *arg)
+{
+    static_cast<JWPLC_ModbusTCPClass *>(arg)->taskLoop();
+}
+
+bool JWPLC_ModbusTCPClass::beginTask(uint8_t core, uint8_t priority)
+{
+    if (_taskMode)
+    {
+        return true;
+    }
+
+    // El servidor se configura antes (beginServer) para que la tarea nunca
+    // corra a la vez que esa configuración.
+    if (!_serverEnabled)
+    {
+        setError(JWPLC_MODBUS_TCP_NOT_STARTED);
+        return false;
+    }
+
+    if (!ensureDataMutex())
+    {
+        setError(JWPLC_MODBUS_TCP_BUSY);
+        return false;
+    }
+
+    // Las tablas se toman desde ya: así la tarea arranca con el contrato puesto.
+    _taskMode = true;
+
+    const BaseType_t pinned =
+        core > 1 ? tskNO_AFFINITY : (BaseType_t)core;
+    TaskHandle_t handle = nullptr;
+    const BaseType_t created = xTaskCreatePinnedToCore(
+        taskEntry,
+        "jwplc_mbtcp",
+        JWPLC_MODBUS_TCP_TASK_STACK,
+        this,
+        priority,
+        &handle,
+        pinned);
+
+    if (created != pdPASS)
+    {
+        _taskMode = false;
+        setError(JWPLC_MODBUS_TCP_BUSY);
+        return false;
+    }
+
+    _taskHandle = handle;
+    return true;
+}
+
+void JWPLC_ModbusTCPClass::waitHotPoll()
+{
+    esp_timer_handle_t timer = static_cast<esp_timer_handle_t>(_hotTimer);
+    if (timer == nullptr)
+    {
+        vTaskDelay(1);
+        return;
+    }
+
+    (void)esp_timer_stop(timer); // por si el anterior venció por el tick de respaldo
+    if (esp_timer_start_once(timer, JWPLC_MODBUS_TCP_TASK_HOT_POLL_US) != ESP_OK)
+    {
+        vTaskDelay(1);
+        return;
+    }
+
+    // Respaldo: aunque el temporizador falle, la tarea despierta en 2 ticks.
+    (void)ulTaskNotifyTake(pdTRUE, 2);
+}
+
+void JWPLC_ModbusTCPClass::taskLoop()
+{
+    // El temporizador de sondeo rápido notifica a esta tarea.
+    esp_timer_create_args_t args = {};
+    args.callback = hotTimerCallback;
+    args.arg = xTaskGetCurrentTaskHandle();
+    args.dispatch_method = ESP_TIMER_TASK;
+    args.name = "jwplc_mbtcp_hot";
+    esp_timer_handle_t timer = nullptr;
+    if (esp_timer_create(&args, &timer) == ESP_OK)
+    {
+        _hotTimer = timer;
+    }
+
+    uint32_t lastFrames = _stats.rxFrames;
+    uint32_t lastActivityMs = millis();
+    bool hot = false;
+
+    for (;;)
+    {
+        serviceOnce();
+
+        const uint32_t now = millis();
+        const uint32_t frames = _stats.rxFrames;
+        if (frames != lastFrames || _rxLength > 0)
+        {
+            // Trama atendida o a medio llegar: seguir revisando seguido.
+            lastFrames = frames;
+            lastActivityMs = now;
+            hot = true;
+        }
+        else if (hot &&
+                 (uint32_t)(now - lastActivityMs) >= JWPLC_MODBUS_TCP_TASK_HOT_WINDOW_MS)
+        {
+            hot = false;
+        }
+
+        if (hot)
+        {
+            waitHotPoll();
+        }
+        else
+        {
+            vTaskDelay(1);
+        }
+    }
 }
 
 bool JWPLC_ModbusTCPClass::serverEnabled() const
@@ -283,7 +486,15 @@ bool JWPLC_ModbusTCPClass::getCoil(uint16_t address, bool &value) const
         return false;
     }
 
+    if (_taskMode && !const_cast<JWPLC_ModbusTCPClass *>(this)->lockData())
+    {
+        return false;
+    }
     value = getPackedBit(_coils, address);
+    if (_taskMode)
+    {
+        const_cast<JWPLC_ModbusTCPClass *>(this)->unlockData();
+    }
     return true;
 }
 
@@ -294,7 +505,17 @@ bool JWPLC_ModbusTCPClass::setCoil(uint16_t address, bool value)
         return false;
     }
 
+    // Escribir un bit es leer-modificar-escribir el byte: en modo tarea se hace
+    // con las tablas tomadas para no pisar un FC05/FC15 que entre a la vez.
+    if (_taskMode && !lockData())
+    {
+        return false;
+    }
     setPackedBit(_coils, address, value);
+    if (_taskMode)
+    {
+        unlockData();
+    }
     return true;
 }
 
@@ -338,7 +559,15 @@ bool JWPLC_ModbusTCPClass::getHoldingRegister(uint16_t address, uint16_t &value)
         return false;
     }
 
+    if (_taskMode && !const_cast<JWPLC_ModbusTCPClass *>(this)->lockData())
+    {
+        return false;
+    }
     value = _holdingRegisters[address];
+    if (_taskMode)
+    {
+        const_cast<JWPLC_ModbusTCPClass *>(this)->unlockData();
+    }
     return true;
 }
 
@@ -349,7 +578,15 @@ bool JWPLC_ModbusTCPClass::setHoldingRegister(uint16_t address, uint16_t value)
         return false;
     }
 
+    if (_taskMode && !lockData())
+    {
+        return false;
+    }
     _holdingRegisters[address] = value;
+    if (_taskMode)
+    {
+        unlockData();
+    }
     return true;
 }
 
@@ -458,6 +695,8 @@ void JWPLC_ModbusTCPClass::printStatus(Print &out) const
     out.print(_stats.requestsOk);
     out.print('/');
     out.println(_stats.exceptionsSent);
+    out.print("Task: ");
+    out.println(_taskMode ? "ON" : "OFF (loop)");
 }
 
 bool JWPLC_ModbusTCPClass::acquireBus(uint32_t timeoutMs)
@@ -1529,6 +1768,58 @@ bool JWPLC_ModbusTCPClass::processRequest(uint16_t aduLength, uint16_t &response
 
     bool ok = false;
 
+    // Modo tarea: la petición puede llegar en medio de loop(); las tablas se
+    // leen/escriben con el candado tomado (el programa usa lockData()).
+    if (_taskMode)
+    {
+        if (lockData(JWPLC_MODBUS_TCP_DATA_LOCK_TIMEOUT_MS))
+        {
+            ok = processFunction(functionCode, pdu, pduLength, responseLength);
+            unlockData();
+        }
+        else
+        {
+            _stats.dataLockTimeouts++;
+            ok = buildException(functionCode,
+                                JWPLC_MODBUS_TCP_EX_SERVER_DEVICE_BUSY,
+                                responseLength);
+        }
+    }
+    else
+    {
+        ok = processFunction(functionCode, pdu, pduLength, responseLength);
+    }
+
+    if (!ok)
+    {
+        return false;
+    }
+
+    if (responseLength < 8 || responseLength > JWPLC_MODBUS_TCP_MAX_ADU)
+    {
+        _stats.protocolErrors++;
+        setError(JWPLC_MODBUS_TCP_INVALID_LENGTH);
+        return false;
+    }
+
+    writeU16BE(&_txBuffer[4], (uint16_t)(responseLength - 6));
+
+    if ((_txBuffer[7] & 0x80U) == 0)
+    {
+        _stats.requestsOk++;
+        clearError();
+    }
+
+    return true;
+}
+
+bool JWPLC_ModbusTCPClass::processFunction(uint8_t functionCode,
+                                           const uint8_t *pdu,
+                                           uint16_t pduLength,
+                                           uint16_t &responseLength)
+{
+    bool ok = false;
+
     switch (functionCode)
     {
     case 0x01:
@@ -1590,27 +1881,7 @@ bool JWPLC_ModbusTCPClass::processRequest(uint16_t aduLength, uint16_t &response
         break;
     }
 
-    if (!ok)
-    {
-        return false;
-    }
-
-    if (responseLength < 8 || responseLength > JWPLC_MODBUS_TCP_MAX_ADU)
-    {
-        _stats.protocolErrors++;
-        setError(JWPLC_MODBUS_TCP_INVALID_LENGTH);
-        return false;
-    }
-
-    writeU16BE(&_txBuffer[4], (uint16_t)(responseLength - 6));
-
-    if ((_txBuffer[7] & 0x80U) == 0)
-    {
-        _stats.requestsOk++;
-        clearError();
-    }
-
-    return true;
+    return ok;
 }
 
 bool JWPLC_ModbusTCPClass::buildException(

@@ -4,6 +4,9 @@
 #include <Arduino.h>
 #include <IPAddress.h>
 #include <JWPLC_Ethernet.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "JWPLC_ModbusTCP_Client.h"
 
 #ifndef JWPLC_MODBUS_TCP_DEFAULT_PORT
@@ -107,6 +110,38 @@
 #error "RSR-drain E1 is exclusive with D2/D3 policies"
 #endif
 
+// Tarea propia del servidor (alpha.21, OPCIONAL, apagada por defecto).
+// Con beginTask() el servidor deja de atenderse antes/después de loop() y pasa
+// a una tarea FreeRTOS: responde aunque loop() tarde. Ver beginTask().
+#ifndef JWPLC_MODBUS_TCP_TASK_CORE
+#define JWPLC_MODBUS_TCP_TASK_CORE 0
+#endif
+
+#ifndef JWPLC_MODBUS_TCP_TASK_PRIORITY
+#define JWPLC_MODBUS_TCP_TASK_PRIORITY 2
+#endif
+
+#ifndef JWPLC_MODBUS_TCP_TASK_STACK
+#define JWPLC_MODBUS_TCP_TASK_STACK 4096
+#endif
+
+// Con tráfico reciente la tarea revisa el W5500 cada HOT_POLL_US (temporizador
+// esp_timer, sin espera activa); sin tráfico durante HOT_WINDOW_MS vuelve a
+// revisar una vez por tick (1 ms).
+#ifndef JWPLC_MODBUS_TCP_TASK_HOT_POLL_US
+#define JWPLC_MODBUS_TCP_TASK_HOT_POLL_US 200UL
+#endif
+
+#ifndef JWPLC_MODBUS_TCP_TASK_HOT_WINDOW_MS
+#define JWPLC_MODBUS_TCP_TASK_HOT_WINDOW_MS 20UL
+#endif
+
+// Cuánto espera el servidor (en modo tarea) a que el programa suelte las tablas
+// (lockData). Si no las suelta, responde la excepción 0x06 (Server Device Busy).
+#ifndef JWPLC_MODBUS_TCP_DATA_LOCK_TIMEOUT_MS
+#define JWPLC_MODBUS_TCP_DATA_LOCK_TIMEOUT_MS 100UL
+#endif
+
 enum JWPLCModbusTCPError : uint8_t
 {
     JWPLC_MODBUS_TCP_OK = 0,
@@ -137,7 +172,8 @@ enum JWPLCModbusTCPExceptionCode : uint8_t
     JWPLC_MODBUS_TCP_EX_ILLEGAL_FUNCTION = 0x01,
     JWPLC_MODBUS_TCP_EX_ILLEGAL_DATA_ADDRESS = 0x02,
     JWPLC_MODBUS_TCP_EX_ILLEGAL_DATA_VALUE = 0x03,
-    JWPLC_MODBUS_TCP_EX_SERVER_DEVICE_FAILURE = 0x04
+    JWPLC_MODBUS_TCP_EX_SERVER_DEVICE_FAILURE = 0x04,
+    JWPLC_MODBUS_TCP_EX_SERVER_DEVICE_BUSY = 0x06
 };
 
 struct JWPLCModbusTCPStats
@@ -150,6 +186,7 @@ struct JWPLCModbusTCPStats
     uint32_t protocolErrors;
     uint32_t frameTimeouts;
     uint32_t busLockTimeouts;
+    uint32_t dataLockTimeouts; // modo tarea: tablas retenidas por el programa
 };
 
 #if JWPLC_MODBUS_TCP_ENABLE_PROFILE_HOOKS
@@ -188,6 +225,24 @@ public:
     // habilitado. Cada pasada limita el trabajo de RX para no monopolizar SPI.
     void task();
     void poll();
+
+    // Modo tarea (opcional). Llamar después de beginServer(): desde ese momento
+    // el servidor corre en su propia tarea (núcleo y prioridad configurables) y
+    // task()/poll() desde loop() no hacen nada. No se puede apagar sin reiniciar.
+    // El W5500 sigue compartiendo el bus SPI con pantalla, SD y FRAM por el mutex
+    // JWPLC, como hoy con la tarea del sistema.
+    //
+    // En modo tarea una petición puede llegar en medio de loop(). Las tablas se
+    // protegen con lockData()/unlockData(): el servidor las toma para leer o
+    // escribir y el programa debe tomarlas para actualizar un valor de varios
+    // registros (float, 32 bits) o varios bits de un mismo byte de coils.
+    // getCoil/setCoil/getHoldingRegister/setHoldingRegister ya las toman solas.
+    // Sin modo tarea lockData() también funciona (no hace falta).
+    bool beginTask(uint8_t core = JWPLC_MODBUS_TCP_TASK_CORE,
+                   uint8_t priority = JWPLC_MODBUS_TCP_TASK_PRIORITY);
+    bool taskRunning() const;
+    bool lockData(uint32_t timeoutMs = JWPLC_MODBUS_TCP_DATA_LOCK_TIMEOUT_MS);
+    void unlockData();
 
     bool serverEnabled() const;
     bool serverReady() const;
@@ -244,6 +299,22 @@ public:
     void printStatus(Print &out) const;
 
 private:
+    // Modo tarea (alpha.21).
+    volatile bool _taskMode = false;
+    TaskHandle_t _taskHandle = nullptr;
+    SemaphoreHandle_t _dataMutex = nullptr;
+    void *_hotTimer = nullptr; // esp_timer_handle_t
+    bool ensureDataMutex();
+    void serviceOnce();
+    void taskLoop();
+    void waitHotPoll();
+    static void taskEntry(void *arg);
+    static void hotTimerCallback(void *arg);
+    bool processFunction(uint8_t functionCode,
+                         const uint8_t *pdu,
+                         uint16_t pduLength,
+                         uint16_t &responseLength);
+
     bool _serverEnabled;
     bool _serverListening;
     bool _clientActive;

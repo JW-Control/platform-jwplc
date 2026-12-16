@@ -12,6 +12,15 @@
 //
 // Se activa con -DJWB_FULL=1 en el maestro. Con -DJWB_FULL_ESPERA_TCP=1 la medicion empieza cuando se conecta el
 // cliente Modbus TCP de la PC, para que la ventana del bus y la de la carga TCP coincidan.
+//
+// JWC17 (tarea propia de Modbus TCP, feature/modbus-tcp-tarea):
+//   -DJWB_TCP_TAREA=1           el servidor corre en su tarea (JWPLC_ModbusTCP.beginTask) y no antes/despues de loop()
+//   -DJWB_TCP_TAREA_NUCLEO=0|1  nucleo de esa tarea (0 por defecto, junto al bus JW-Bus de prioridad 3)
+//   -DJWB_TCP_TAREA_PRIO=N      prioridad (2 por defecto)
+//   -DJWB_COHERENCIA=1|2        prueba de valores a medias: la PC escribe HR1000..1007 todos iguales (FC16) y lee
+//                               HR1008..1015, que loop() escribe todos iguales registro por registro; loop() revisa
+//                               HR1000..1007. 1 = con lockData(), 2 = sin candado (para ver el riesgo).
+//   -DJWB_LOOP_BLOQUEO_MS=N     loop() pesado a proposito: cada JWB_LOOP_BLOQUEO_CADA_MS (200) se queda N ms ocupado.
 #pragma once
 
 #include <JWPLC_Display.h>
@@ -27,6 +36,24 @@ extern "C"
 #ifndef JWB_FULL_ESPERA_TCP
 #define JWB_FULL_ESPERA_TCP 0
 #endif
+#ifndef JWB_TCP_TAREA
+#define JWB_TCP_TAREA 0
+#endif
+#ifndef JWB_TCP_TAREA_NUCLEO
+#define JWB_TCP_TAREA_NUCLEO 0
+#endif
+#ifndef JWB_TCP_TAREA_PRIO
+#define JWB_TCP_TAREA_PRIO 2
+#endif
+#ifndef JWB_COHERENCIA
+#define JWB_COHERENCIA 0
+#endif
+#ifndef JWB_LOOP_BLOQUEO_MS
+#define JWB_LOOP_BLOQUEO_MS 0
+#endif
+#ifndef JWB_LOOP_BLOQUEO_CADA_MS
+#define JWB_LOOP_BLOQUEO_CADA_MS 200
+#endif
 
 namespace jwfull
 {
@@ -38,7 +65,10 @@ static constexpr uint32_t SD_VERIFY_PERIOD_MS = 5000;
 static constexpr size_t FRAM_BYTES = 32;
 static constexpr size_t SD_RECORD_BYTES = 32;
 static const char SD_PATH[] = "/JWB12.LOG";
-static constexpr uint16_t HOLDING_COUNT = 1000;
+static constexpr uint16_t HOLDING_COUNT = 1024;
+static constexpr uint16_t COH_PC = 1000;   // HR1000..1007: los escribe la PC (FC16), todos iguales
+static constexpr uint16_t COH_LOOP = 1008; // HR1008..1015: los escribe loop(), todos iguales
+static constexpr uint16_t COH_N = 8;
 
 static uint16_t holding[HOLDING_COUNT];
 static bool tcpReady = false, framReady = false, sdReady = false, displayReady = false, announced = false;
@@ -49,6 +79,9 @@ static JWPLCDataLog sdLog;
 static uint32_t sdSeq = 0;
 
 static uint32_t lastDisplayMs = 0, lastSpiMs = 0, lastFramMs = 0, lastSdMs = 0, lastSdVerifyMs = 0;
+[[maybe_unused]] static uint32_t lastBlockMs = 0;
+static bool tcpTask = false;
+[[maybe_unused]] static uint16_t cohValue = 0;
 
 struct Stats
 {
@@ -56,6 +89,7 @@ struct Stats
     uint32_t framCycles, framFails, framMaxUs;
     uint32_t sdAppends, sdAppendFails, sdAppendMaxUs, sdVerifies, sdVerifyFails;
     uint32_t loopGapMaxUs, lastLoopUs;
+    uint32_t cohChecks, cohTorn, cohWrites, cohLockFails, blocks;
 } s = {};
 
 enum FieldId : uint8_t
@@ -92,8 +126,12 @@ static bool framWrite(const uint8_t *data, size_t len)
 static void begin()
 {
     for (uint16_t i = 0; i < HOLDING_COUNT; i++) holding[i] = (uint16_t)(0x1000U + i);
+    for (uint16_t i = 0; i < 2 * COH_N; i++) holding[COH_PC + i] = 0;
     JWPLC_ModbusTCP.setHoldingRegisters(holding, HOLDING_COUNT);
     tcpReady = JWPLC_ModbusTCP.beginServer(1, 502);
+#if JWB_TCP_TAREA
+    tcpTask = tcpReady && JWPLC_ModbusTCP.beginTask(JWB_TCP_TAREA_NUCLEO, JWB_TCP_TAREA_PRIO);
+#endif
 
     const uint32_t framSize = JWPLC_FRAM.size();
     framReady = framSize >= FRAM_BYTES + 32U;
@@ -124,6 +162,9 @@ static void begin()
 
     Serial.printf("JWB_FULL | tcp=%s fram=%s sd=%s pantalla=%s | espera_tcp=%d\n", tcpReady ? "SI" : "NO",
                   framReady ? "SI" : "NO", sdReady ? "SI" : "NO", displayReady ? "SI" : "NO", JWB_FULL_ESPERA_TCP);
+    Serial.printf("JWC17 | tcp_tarea=%s nucleo=%d prio=%d | coherencia=%d | loop_bloqueo=%d ms cada %d ms\n",
+                  tcpTask ? "SI" : "NO", JWB_TCP_TAREA_NUCLEO, JWB_TCP_TAREA_PRIO, JWB_COHERENCIA, JWB_LOOP_BLOQUEO_MS,
+                  JWB_LOOP_BLOQUEO_CADA_MS);
 }
 
 // true cuando la medicion corre. Con JWB_FULL_ESPERA_TCP, espera al cliente TCP de la PC.
@@ -191,6 +232,52 @@ static void sdVerify()
     if (!(sdReady && st.active && sdOk() && st.failedCommits == 0 && st.lastError == JW_SD_OK)) s.sdVerifyFails++;
 }
 
+#if JWB_COHERENCIA
+// Pausa corta entre registros: agranda la ventana en la que una peticion TCP podria entrar a medias.
+static inline void cohPause() { delayMicroseconds(5); }
+
+static bool cohLock()
+{
+#if JWB_COHERENCIA == 1
+    if (!JWPLC_ModbusTCP.lockData(50)) { s.cohLockFails++; return false; }
+#endif
+    return true;
+}
+
+static void cohUnlock()
+{
+#if JWB_COHERENCIA == 1
+    JWPLC_ModbusTCP.unlockData();
+#endif
+}
+
+// En cada vuelta: revisa el bloque que escribe la PC y reescribe el propio con un valor nuevo.
+static void coherence()
+{
+    if (!cohLock()) return;
+    const uint16_t first = holding[COH_PC];
+    bool torn = false;
+    for (uint16_t i = 1; i < COH_N; i++)
+    {
+        cohPause();
+        if (holding[COH_PC + i] != first) torn = true;
+    }
+    cohUnlock();
+    s.cohChecks++;
+    if (torn) s.cohTorn++;
+
+    if (!cohLock()) return;
+    cohValue++;
+    for (uint16_t i = 0; i < COH_N; i++)
+    {
+        holding[COH_LOOP + i] = cohValue;
+        cohPause();
+    }
+    cohUnlock();
+    s.cohWrites++;
+}
+#endif
+
 // Despues de cada ciclo del bus: como en Alpha14, como mucho un trabajo del runtime por vuelta.
 static void service(uint32_t busOk, uint32_t busFail)
 {
@@ -199,6 +286,21 @@ static void service(uint32_t busOk, uint32_t busFail)
     s.lastLoopUs = nowUs;
 
     const uint32_t now = millis();
+#if JWB_COHERENCIA
+    coherence();
+#endif
+#if JWB_LOOP_BLOQUEO_MS
+    // Programa pesado a proposito: ocupa la CPU sin ceder (como un calculo largo o una libreria bloqueante).
+    if (now - lastBlockMs >= JWB_LOOP_BLOQUEO_CADA_MS)
+    {
+        lastBlockMs = now;
+        s.blocks++;
+        const uint32_t t0 = micros();
+        while (micros() - t0 < (uint32_t)JWB_LOOP_BLOQUEO_MS * 1000UL) { }
+        s.lastLoopUs = micros(); // el hueco medido es el del resto del runtime, no el bloqueo pedido
+        return;
+    }
+#endif
     if (displayReady && now - lastDisplayMs >= DISPLAY_PERIOD_MS)
     {
         lastDisplayMs = now;
@@ -234,6 +336,10 @@ static void print(uint32_t elapsedMs, uint32_t cycles)
                   (unsigned long)s.sdAppends, (unsigned long)s.sdAppendFails, (unsigned long)s.sdAppendMaxUs,
                   (unsigned long)(s.sdVerifies - s.sdVerifyFails), (unsigned long)s.sdVerifies,
                   (unsigned long)st.commitCount, (unsigned long)st.failedCommits);
+    Serial.printf("JWC17 | tcp_tarea=%s data_lock_timeouts=%lu | coherencia revisiones=%lu desgarros=%lu escrituras=%lu candado_fallas=%lu | bloqueos=%lu\n",
+                  tcpTask ? "SI" : "NO", (unsigned long)t.dataLockTimeouts, (unsigned long)s.cohChecks,
+                  (unsigned long)s.cohTorn, (unsigned long)s.cohWrites, (unsigned long)s.cohLockFails,
+                  (unsigned long)s.blocks);
     Serial.printf("RUNTIME | spi muestras=%lu fallas=%lu >1ms=%lu espera_max=%luus | pantalla actualizaciones=%lu | eth=%s sd=%s\n",
                   (unsigned long)s.spiSamples, (unsigned long)s.spiFails, (unsigned long)s.spiOver1ms,
                   (unsigned long)s.spiMaxWaitUs, (unsigned long)s.displayUpdates,

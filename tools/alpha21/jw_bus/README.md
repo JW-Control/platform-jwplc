@@ -178,3 +178,13 @@ Opciones: `-DJWB_ISR=1` (esclavo), `-DJWB_TRAMA=1` (trama v1, requiere `JWB_ISR=
 
 Qué es cada lote, qué cuenta cada contador y dónde están los logs: `docs/v2.1.0-alpha.21/A21_JW_BUS_REPORTE_JEFE_20261214.md`
 §9.1. Detalle técnico: plan §6.
+
+## JWC17: servidor Modbus TCP en tarea propia (rama `v2.1.0-alpha.21/JWPLC-Sim/feature/modbus-tcp-tarea`)
+
+`JWPLC_ModbusTCP.beginTask(nucleo, prioridad)` (opcional, después de `beginServer`) saca el servidor de antes/después
+de `loop()` y lo pone en su tarea; las tablas se protegen con `lockData()`/`unlockData()`. La librería queda en modo
+fuente en esa rama. Opciones del maestro (con `JWB_FULL=1`): `JWB_TCP_TAREA=1`, `JWB_TCP_TAREA_NUCLEO` (0),
+`JWB_TCP_TAREA_PRIO` (2), `JWB_COHERENCIA=1|2` (FC16/FC03 sobre HR1000..1015, con o sin candado) y
+`JWB_LOOP_BLOQUEO_MS` / `JWB_LOOP_BLOQUEO_CADA_MS` (loop() pesado a propósito). PC: `pc/jwb_tcp_coherencia.py` y
+`pc/jwb_jwc17.sh <prefijo>` (pasos a–h de 120 s, `JWB_PASOS=l` para los 30 min), que compila `JWPLC_ModbusTCP` desde
+el repo en todos los pasos. Plan y resultados: `docs/v2.1.0-alpha.21/A21_JWC17_MODBUS_TCP_TAREA_20261216.md`.

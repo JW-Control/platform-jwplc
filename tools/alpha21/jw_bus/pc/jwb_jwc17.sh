@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# JWC17: servidor Modbus TCP en tarea propia (JWPLC_ModbusTCP.beginTask, rama feature/modbus-tcp-tarea), pruebas
+# de esfuerzo al estilo Alpha14 con el caso real (runtime completo + JW-Bus en tarea, nucleo 0, prioridad 3).
+# JWPLC_ModbusTCP se compila DESDE EL REPO en modo fuente en TODOS los pasos (con y sin tarea): la comparacion es
+# limpia aunque compilar desde fuente cambie un poco los tiempos frente al .a (JWC14-B b2).
+#
+# Pasos (120 s cada uno, salvo l):
+#   a  tarea NO, FC03/125 a 1000 req/s                       (referencia: B4 d1 951 req/s, 1,046 ms)
+#   b  tarea SI nucleo 0 prio 2, igual
+#   c  tarea SI nucleo 1 prio 3, igual
+#   d  tarea NO, loop() pesado (30 ms ocupado cada 200 ms), FC03/125 a 100 req/s (cliente cada 10 ms)
+#   e  tarea SI nucleo 0, loop() pesado, igual
+#   f  tarea SI nucleo 0, coherencia SIN candado (JWB_COHERENCIA=2): FC16 + FC03 a 400 pares/s  (busca el riesgo)
+#   g  tarea SI nucleo 0, coherencia CON lockData() (JWB_COHERENCIA=1)                       (debe dar 0)
+#   h  tarea NO, coherencia con lockData()                                                    (control, debe dar 0)
+#   l  tarea SI (nucleo JWB_LARGO_NUCLEO, 0), FC03/125 a 1000 req/s durante JWB_LARGO_S (1800 = 30 min, A14_3)
+# Uso: jwb_jwc17.sh <prefijo>     (puertos: JWB_MASTER_PORT / JWB_SLAVE_PORT; un solo esclavo)
+#   JWB_PASOS="a b c d e f g h" por defecto (l aparte: JWB_PASOS=l). JWB_REPO=<raiz del repo> (por defecto, la de
+#   este script). JWB_SEG=120.
+set -u
+P="${1:-k}"; HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="${JWB_REPO:-$(cd "$HERE/../../../.." && pwd)}"
+OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"; export JWB_OUT="$OUT" JWB_NUM_DEVICES=1; unset JWB_SLAVE2_PORT
+PASOS="${JWB_PASOS:-a b c d e f g h}"; SEG="${JWB_SEG:-120}"; LARGO="${JWB_LARGO_S:-1800}"
+
+# JWPLC_ModbusTCP del repo en modo fuente (el resto de librerias, del package instalado).
+LIBS="$OUT/${P}_libs_tcp_tarea"
+if [ ! -d "$LIBS/JWPLC_ModbusTCP" ]; then
+  JWB_PKG="$REPO/JWPLC/2.1.0/libraries" bash "$HERE/jwb_libs_fuente.sh" "$LIBS" JWPLC_ModbusTCP || exit 1
+fi
+grep -q "beginTask" "$LIBS/JWPLC_ModbusTCP/src/JWPLC_ModbusTCP.h" || { echo "FALLO: $LIBS no trae beginTask (¿rama?)"; exit 1; }
+export JWB_LIBRARIES="$LIBS"
+
+BASE="-DTEST_PROTOCOL=1 -DJWB_MASTER_ISR=1 -DJWB_ISR=1 -DJWB_TRAMA=1 -DJWBUS_MODE=1 -DTEST_PROFILE=1 -DJWB_TAREA=2"
+T0="-DJWB_TCP_TAREA=0"
+T_N0="-DJWB_TCP_TAREA=1 -DJWB_TCP_TAREA_NUCLEO=0 -DJWB_TCP_TAREA_PRIO=2"
+T_N1="-DJWB_TCP_TAREA=1 -DJWB_TCP_TAREA_NUCLEO=1 -DJWB_TCP_TAREA_PRIO=3"
+PESADO="-DJWB_LOOP_BLOQUEO_MS=30 -DJWB_LOOP_BLOQUEO_CADA_MS=200"
+
+# corrida <etiqueta> <segundos> "<defines>" <cliente: carga|coherencia> <ritmo>
+corrida() {
+  local tag="$1" dur="$2" flags="$3" cli="$4" rate="$5"
+  bash "$HERE/jwb_run.sh" "$tag" "$BASE -DTEST_DURATION_S=$dur $flags -DJWB_FULL=1 -DJWB_FULL_ESPERA_TCP=1" &
+  local run=$! log="$OUT/$tag.master.log" ip=""
+  for _ in $(seq 1 240); do
+    [ -f "$log" ] && ip=$(sed -n 's/.*JWB_FULL listo IP=\([0-9.]*\).*/\1/p' "$log" | head -1)
+    [ -n "$ip" ] && break
+    kill -0 "$run" 2>/dev/null || break
+    sleep 1
+  done
+  if [ -z "$ip" ]; then echo "FALLO: $tag no anuncio su IP"; wait "$run"; return 1; fi
+  echo "$tag: $cli a $rate contra $ip durante $((dur + 5)) s"
+  if [ "$cli" = "coherencia" ]; then
+    python -I "$HERE/jwb_tcp_coherencia.py" --host "$ip" --rate "$rate" --duration $((dur + 5)) --out "$OUT/$tag.tcp.txt"
+  else
+    python -I "$HERE/jwb_tcp_carga.py" --host "$ip" --rate "$rate" --duration $((dur + 5)) --out "$OUT/$tag.tcp.txt"
+  fi
+  wait "$run"
+  grep -h "JWC17 |" "$log" | tail -1
+}
+
+for paso in $PASOS; do
+  case "$paso" in
+    a) corrida "${P}a_sin_tarea" "$SEG" "$T0" carga 1000 ;;
+    b) corrida "${P}b_tarea_n0" "$SEG" "$T_N0" carga 1000 ;;
+    c) corrida "${P}c_tarea_n1" "$SEG" "$T_N1" carga 1000 ;;
+    d) corrida "${P}d_sin_tarea_pesado" "$SEG" "$T0 $PESADO" carga 100 ;;
+    e) corrida "${P}e_tarea_n0_pesado" "$SEG" "$T_N0 $PESADO" carga 100 ;;
+    f) corrida "${P}f_tarea_n0_coh_sin_candado" "$SEG" "$T_N0 -DJWB_COHERENCIA=2" coherencia 400 ;;
+    g) corrida "${P}g_tarea_n0_coh_candado" "$SEG" "$T_N0 -DJWB_COHERENCIA=1" coherencia 400 ;;
+    h) corrida "${P}h_sin_tarea_coh_candado" "$SEG" "$T0 -DJWB_COHERENCIA=1" coherencia 400 ;;
+    l) N="${JWB_LARGO_NUCLEO:-0}"; [ "$N" = "1" ] && TL="$T_N1" || TL="$T_N0"
+       corrida "${P}l_tarea_n${N}_largo" "$LARGO" "$TL" carga 1000 ;;
+    *) echo "paso desconocido: $paso" ;;
+  esac
+done
+echo "### JWC17 TERMINADO"
