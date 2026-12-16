@@ -7,7 +7,7 @@ propia tarea no se cruza con los otros periféricos SPI y probarlo con pruebas d
 ```text
 A21_JWC17_REVISION_SPI=PASS                 # [visto] en código, abajo
 A21_JWC17_TAREA_TCP_IMPLEMENTADA=PASS       # compila para ESP32 en la nube (ejemplos 01-03, plantilla, banco)
-A21_JWC17_PRUEBAS_ESFUERZO=IN_PROGRESS      # lote 1 + c hechos en placa (§6); faltan i, j, f, g, h y l
+A21_JWC17_PRUEBAS_ESFUERZO=IN_PROGRESS      # a–i, f–h hechos en placa (§6); faltan j y l (5 min)
 PRODUCT_DEFAULT_CHANGED=NO                  # sin beginTask() todo sigue igual que hoy
 ```
 
@@ -124,6 +124,11 @@ todos los hitos y Alpha14: Claude Doc «JW-Bus y Modbus TCP: comparativa con Alp
 | d | sin tarea, loop 30 ms/200 ms, 100 req/s | 100 | 3,0 / 14,7 / 29,9 / 65 | 0 | 0 err | TCP espera a loop() (600 bloqueos) |
 | e | tarea núcleo 0, loop pesado | ~10 | ~90–113 | reinicio | — | **FALLA** igual que b |
 | c | tarea núcleo 1, prio 3 | 922,4 | 1,08 / 1,30 / 4,3 / 23,6 | 0 | 1,316 ms, 0 err | FRAM máx 13,0 ms, SD 8,4, sonda SPI 8,4 (2 > 1 ms); 0 fallas |
+| c (2.ª) | igual que c, repetición | 876,9 | 1,14 / 1,39 / 4,58 / 30,0 | 0 | 1,317 ms, 0 err | el +5 % de la 1.ª no se repite |
+| i | tarea núcleo 1, loop pesado como d, 100 req/s | 100 | 1,39 / 1,74 / 4,29 / 25,2 | 0 | 1,320 ms, 0 err | **TCP independiente de loop()** (d: p99 29,9) |
+| f | tarea núcleo 1, coherencia sin candado, 400 pares/s | 400 | 0,75 / — / 3,64 / 33,1 | 0 | 0 err | 16962 desgarros vistos por la PC, 17980 por el PLC |
+| g | tarea núcleo 1, coherencia con lockData() | 400 | 0,79 / — / 3,61 / 24,0 | 0 | 0 err | 0 desgarros, 0 data_lock_timeouts |
+| h | sin tarea, coherencia con lockData() | 400 | 0,81 / — / 5,03 / 86,1 | 0 | 0 err | 0 desgarros (control) |
 
 Lectura:
 - **Núcleo 0 descartado** [inferido del log]: en el banco el JW-Bus corre ciclos seguidos en el núcleo 0 con
@@ -132,3 +137,11 @@ Lectura:
 - **Núcleo 1 funciona**: +5 % frente a a (922 vs 876 req/s) y colas más cortas (p99 4,3 vs 5,2 ms; máx 23,6 vs 76).
   El costo: con TCP a 920 req/s y prioridad 3, FRAM, SD y la sonda esperan más el bus SPI (peor caso 13 ms), sin
   fallas. A ritmo de HMI debería bajar; el paso j (prioridad 2) lo compara.
+- **Objetivo cumplido (i contra d)**: con un loop() que se queda 30 ms ocupado cada 200 ms, p95 14,7 → 1,7 ms, p99
+  29,9 → 4,3 ms, máx 65 → 25 ms. A 1000 req/s el rendimiento es el mismo que sin tarea (922 y 877 en dos corridas, contra
+  876); mejoran las colas.
+- **Coherencia**: sin candado el riesgo es real (~17 mil valores a medias en 2 min, f); con `lockData()` desaparece (g:
+  0). En modo tarea `lockData()` es obligatorio para valores de varios registros.
+- **Costo**: con tarea la FRAM sube su peor caso de ~4–5 ms a 10–15 ms (24 ms con loop pesado) por la competencia en el
+  SPI; 0 fallas (su espera máxima es 50 ms).
+- En la PC los pasos f y g se corrieron con los nombres locales `m` y `n` (núcleo 1) antes de bajar este cambio.
