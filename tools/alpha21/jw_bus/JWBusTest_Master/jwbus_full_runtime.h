@@ -27,6 +27,10 @@
 //                               HR1008..1015, que loop() escribe todos iguales registro por registro; loop() revisa
 //                               HR1000..1007. 1 = con lockData(), 2 = sin candado (para ver el riesgo).
 //   -DJWB_LOOP_BLOQUEO_MS=N     loop() pesado a proposito: cada JWB_LOOP_BLOQUEO_CADA_MS (200) se queda N ms ocupado.
+//   -DJWB_FULL_CLIENTE=2        servidor Y cliente a la vez (uso real: un SCADA lee al JWPLC mientras el JWPLC lee un
+//                               variador). El servidor atiende a la PC (con tarea si JWB_TCP_TAREA) y el cliente sondea
+//                               pc/jwb_tcp_servidor.py como en JWC16. La medicion empieza cuando la PC se conecta al
+//                               servidor y su servidor responde al cliente.
 #pragma once
 
 #include <JWPLC_Display.h>
@@ -292,7 +296,7 @@ static bool framWrite(const uint8_t *data, size_t len)
 
 static void begin()
 {
-#if JWB_FULL_CLIENTE
+#if JWB_FULL_CLIENTE == 1
     cli::begin();
     tcpReady = JWPLC_ModbusTCPClient.configured();
 #else
@@ -302,6 +306,10 @@ static void begin()
     tcpReady = JWPLC_ModbusTCP.beginServer(1, 502);
 #if JWB_TCP_TAREA
     tcpTask = tcpReady && JWPLC_ModbusTCP.beginTask(JWB_TCP_TAREA_NUCLEO, JWB_TCP_TAREA_PRIO);
+#endif
+#if JWB_FULL_CLIENTE == 2
+    cli::begin();
+    tcpReady = tcpReady && JWPLC_ModbusTCPClient.configured();
 #endif
 #endif
 
@@ -342,7 +350,7 @@ static void begin()
 // true cuando la medicion corre. Con JWB_FULL_ESPERA_TCP, espera al cliente TCP de la PC.
 static bool gate()
 {
-#if JWB_FULL_CLIENTE
+#if JWB_FULL_CLIENTE == 1
     if (!announced && JWPLC_Ethernet.isReady() && JWPLC_Ethernet.linkUp() && (uint32_t)JWPLC_Ethernet.localIP() != 0)
     {
         announced = true;
@@ -364,12 +372,23 @@ static bool gate()
         Serial.print("JWB_FULL listo IP=");
         Serial.println(JWPLC_Ethernet.localIP());
     }
+#if JWB_FULL_CLIENTE == 2
+    // Los dos lados listos: la PC conectada al servidor y el servidor de la PC respondiendo al cliente.
+    if (!measuring && announced && JWPLC_ModbusTCP.clientConnected() && cli::probe())
+    {
+        measuring = true;
+        JWPLC_ModbusTCP.resetStats();
+        cli::start();
+        Serial.println("JWB_FULL cliente de la PC conectado y servidor de la PC responde: empieza la medicion");
+    }
+#else
     if (!measuring && JWPLC_ModbusTCP.clientConnected())
     {
         measuring = true;
         JWPLC_ModbusTCP.resetStats();
         Serial.println("JWB_FULL cliente TCP conectado: empieza la medicion");
     }
+#endif
     return measuring;
 }
 
@@ -496,7 +515,7 @@ static void service(uint32_t busOk, uint32_t busFail)
     {
         lastDisplayMs = now;
         s.displayUpdates++;
-#if JWB_FULL_CLIENTE
+#if JWB_FULL_CLIENTE == 1
         JWPLC_Display.setValue(F_TCP_OK, cli::totalOk);
 #else
         JWPLC_Display.setValue(F_TCP_OK, JWPLC_ModbusTCP.stats().requestsOk);

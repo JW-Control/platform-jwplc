@@ -95,6 +95,11 @@ comparar limpio (desde fuente no es igual al `.a`, JWC14-B b2).
 Lectura: `<etiqueta>.tcp.txt` (PC) y las líneas `JWC17 |` / `RUNTIME |` / `FINAL` del maestro. Pendiente para después
 de estos pasos: desconexión del cable y reaceptación (A14_3_TCP_REACCEPT) y SD escribiendo con pantalla a pleno.
 
+Pasos de cierre (16/12, mejor caso: tarea núcleo 1 prio 3, librería como `.a` con `JWB_LIBS_TCP`, 5 min por punto):
+`s` servidor a 100/250/400/500/750/1000 req/s (`JWB_RITMOS`); `y` solo cliente cada 100/50/20/10/5 ms
+(`JWB_CLI_PERIODOS`, como JWC16 pero con la librería de la rama); `x` servidor + cliente a la vez
+(`-DJWB_FULL_CLIENTE=2`: la PC pide a 100 y 500 req/s y el JWPLC la sondea cada 10 ms). `y` y `x` necesitan `JWB_PC_IP`.
+
 ### Cómo correrlo en la PC de escritorio (PC-MASTER-RACE)
 
 1. Si en `jw-bus` hay cambios sin commit (JWC16), primero se termina ese commit y su push; no hacer stash ni

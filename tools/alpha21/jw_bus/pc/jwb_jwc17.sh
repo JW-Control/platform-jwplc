@@ -20,6 +20,10 @@
 #   l  tarea SI (nucleo JWB_LARGO_NUCLEO, 1), FC03/125 a 1000 req/s durante JWB_LARGO_S (300 = 5 min; 1800 = 30 min como A14_3, solo al cierre)
 #   s  barrido del mejor caso (tarea nucleo 1 prio 3): FC03/125 a cada ritmo de JWB_RITMOS (100 250 400 500 750 1000)
 #      durante JWB_LARGO_S cada uno; con JWB_LIBS_TCP apuntando al .a local para medir la version precompilada
+#   y  CLIENTE solo (como JWC16, con la libreria de esta rama): el JWPLC sondea a pc/jwb_tcp_servidor.py con FC03/125
+#      cada JWB_CLI_PERIODOS ms (100,50,20,10,5), JWB_LARGO_S por escalon. Requiere JWB_PC_IP.
+#   x  SERVIDOR + CLIENTE a la vez (-DJWB_FULL_CLIENTE=2), mejor caso (tarea nucleo 1 prio 3): la PC pide al JWPLC
+#      a cada ritmo de JWB_RITMOS_MIXTO (100 500) y el JWPLC sondea a la PC cada JWB_CLI_MIXTO_MS (10). Requiere JWB_PC_IP.
 # Uso: jwb_jwc17.sh <prefijo>     (puertos: JWB_MASTER_PORT / JWB_SLAVE_PORT; un solo esclavo)
 #   JWB_PASOS="a b c d e f g h" por defecto (l aparte: JWB_PASOS=l, 5 min). JWB_REPO=<raiz del repo> (por defecto, la de
 #   este script). JWB_SEG=120. JWB_LIBS_TCP=<carpeta>: librerias fijas (ver abajo).
@@ -30,6 +34,7 @@ REPO="${JWB_REPO:-$(cd "$HERE/../../../.." && pwd)}"
 OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"; export JWB_OUT="$OUT" JWB_NUM_DEVICES=1; unset JWB_SLAVE2_PORT
 PASOS="${JWB_PASOS:-a b c d e f g h}"; SEG="${JWB_SEG:-120}"; LARGO="${JWB_LARGO_S:-300}"
 RITMOS="${JWB_RITMOS:-100 250 400 500 750 1000}"
+RITMOS_MIXTO="${JWB_RITMOS_MIXTO:-100 500}"; CLI_PER="${JWB_CLI_PERIODOS:-100,50,20,10,5}"; CLI_MIX="${JWB_CLI_MIXTO_MS:-10}"
 
 # JWPLC_ModbusTCP del repo en modo fuente (el resto de librerias, del package instalado).
 # JWB_LIBS_TCP=<carpeta> usa esa carpeta de librerias tal cual, sin rearmarla (p. ej. una copia con precompiled=full y
@@ -53,7 +58,18 @@ T_N1="-DJWB_TCP_TAREA=1 -DJWB_TCP_TAREA_NUCLEO=1 -DJWB_TCP_TAREA_PRIO=3"
 T_N1P2="-DJWB_TCP_TAREA=1 -DJWB_TCP_TAREA_NUCLEO=1 -DJWB_TCP_TAREA_PRIO=2"
 PESADO="-DJWB_LOOP_BLOQUEO_MS=30 -DJWB_LOOP_BLOQUEO_CADA_MS=200"
 
-# corrida <etiqueta> <segundos> "<defines>" <cliente: carga|coherencia> <ritmo>
+# Servidor Modbus TCP de la PC para los pasos con el JWPLC como cliente (y, x).
+SRV=""
+servidor_pc() {
+  : "${JWB_PC_IP:?falta JWB_PC_IP (IP de esta PC en la red de la placa) para los pasos y/x}"
+  python -I "$HERE/jwb_tcp_servidor.py" --duracion "$2" --out "$OUT/$1.servidor.txt" > "$OUT/$1.servidor.log" 2>&1 &
+  SRV=$!; sleep 1
+  kill -0 "$SRV" 2>/dev/null || { echo "FALLO: el servidor de la PC no arranco"; cat "$OUT/$1.servidor.log"; SRV=""; return 1; }
+}
+parar_servidor_pc() { [ -n "$SRV" ] && { kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null; }; SRV=""; }
+cli_flags() { echo "-DJWB_CLI_IP=${JWB_PC_IP//./,} -DJWB_CLI_PERIODOS=$1 -DJWB_CLI_ESCALON_S=$2"; }
+
+# corrida <etiqueta> <segundos> "<defines>" <cliente de la PC: carga|coherencia|ninguno> <ritmo>
 corrida() {
   local tag="$1" dur="$2" flags="$3" cli="$4" rate="$5"
   bash "$HERE/jwb_run.sh" "$tag" "$BASE -DTEST_DURATION_S=$dur $flags -DJWB_FULL=1 -DJWB_FULL_ESPERA_TCP=1" &
@@ -66,13 +82,15 @@ corrida() {
   done
   if [ -z "$ip" ]; then echo "FALLO: $tag no anuncio su IP"; wait "$run"; return 1; fi
   echo "$tag: $cli a $rate contra $ip durante $((dur + 5)) s"
-  if [ "$cli" = "coherencia" ]; then
+  if [ "$cli" = "ninguno" ]; then
+    :
+  elif [ "$cli" = "coherencia" ]; then
     python -I "$HERE/jwb_tcp_coherencia.py" --host "$ip" --rate "$rate" --duration $((dur + 5)) --out "$OUT/$tag.tcp.txt"
   else
     python -I "$HERE/jwb_tcp_carga.py" --host "$ip" --rate "$rate" --duration $((dur + 5)) --out "$OUT/$tag.tcp.txt"
   fi
   wait "$run"
-  grep -h "JWC17 |" "$log" | tail -1
+  grep -h "JWC17 |\|CLIENTE | periodo" "$log" | tail -6
 }
 
 for paso in $PASOS; do
@@ -91,6 +109,15 @@ for paso in $PASOS; do
     l) N="${JWB_LARGO_NUCLEO:-1}"; [ "$N" = "1" ] && TL="$T_N1" || TL="$T_N0"
        corrida "${P}l_tarea_n${N}_largo" "$LARGO" "$TL" carga 1000 ;;
     s) for r in $RITMOS; do corrida "${P}s${r}_tarea_n1" "$LARGO" "$T_N1" carga "$r"; done ;;
+    y) n=$(awk -F, '{print NF}' <<<"$CLI_PER"); d=$((n * LARGO + 2))
+       servidor_pc "${P}y_cliente" $((d + 240)) || continue
+       corrida "${P}y_cliente" "$d" "-DJWB_FULL_CLIENTE=1 $(cli_flags "$CLI_PER" "$LARGO")" ninguno 0
+       parar_servidor_pc ;;
+    x) for r in $RITMOS_MIXTO; do
+         servidor_pc "${P}x${r}_mixto" $((LARGO + 240)) || continue
+         corrida "${P}x${r}_mixto" "$LARGO" "$T_N1 -DJWB_FULL_CLIENTE=2 $(cli_flags "$CLI_MIX" "$LARGO")" carga "$r"
+         parar_servidor_pc
+       done ;;
     *) echo "paso desconocido: $paso" ;;
   esac
 done
