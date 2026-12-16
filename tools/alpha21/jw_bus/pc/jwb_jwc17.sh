@@ -12,6 +12,7 @@
 #   e  tarea SI nucleo 0, loop() pesado, igual
 #   i  tarea SI nucleo 1 prio 3, loop() pesado como d (el «e» en el nucleo 1)
 #   j  tarea SI nucleo 1 prio 2 (igual que la tarea del sistema), FC03/125 a 1000 req/s
+#   q  tarea SI nucleo 1 prio 2, loop() pesado como d (el «i» con prioridad 2)
 #   f  tarea SI nucleo 1 prio 3, coherencia SIN candado (JWB_COHERENCIA=2): FC16 + FC03 a 400 pares/s  (busca el riesgo)
 #   g  tarea SI nucleo 1 prio 3, coherencia CON lockData() (JWB_COHERENCIA=1)                       (debe dar 0)
 #   (b y e, en el nucleo 0, fallan con el JW-Bus continuo en ese nucleo: watchdog de IDLE0, JWC17 lote 1)
@@ -72,6 +73,7 @@ for paso in $PASOS; do
     e) corrida "${P}e_tarea_n0_pesado" "$SEG" "$T_N0 $PESADO" carga 100 ;;
     i) corrida "${P}i_tarea_n1_pesado" "$SEG" "$T_N1 $PESADO" carga 100 ;;
     j) corrida "${P}j_tarea_n1_p2" "$SEG" "$T_N1P2" carga 1000 ;;
+    q) corrida "${P}q_tarea_n1_p2_pesado" "$SEG" "$T_N1P2 $PESADO" carga 100 ;;
     f) corrida "${P}f_tarea_n1_coh_sin_candado" "$SEG" "$T_N1 -DJWB_COHERENCIA=2" coherencia 400 ;;
     g) corrida "${P}g_tarea_n1_coh_candado" "$SEG" "$T_N1 -DJWB_COHERENCIA=1" coherencia 400 ;;
     h) corrida "${P}h_sin_tarea_coh_candado" "$SEG" "$T0 -DJWB_COHERENCIA=1" coherencia 400 ;;
