@@ -11,10 +11,12 @@
 #   d  tarea NO, loop() pesado (30 ms ocupado cada 200 ms), FC03/125 a 100 req/s (cliente cada 10 ms)
 #   e  tarea SI nucleo 0, loop() pesado, igual
 #   i  tarea SI nucleo 1 prio 3, loop() pesado como d (el «e» en el nucleo 1)
-#   f  tarea SI nucleo 0, coherencia SIN candado (JWB_COHERENCIA=2): FC16 + FC03 a 400 pares/s  (busca el riesgo)
-#   g  tarea SI nucleo 0, coherencia CON lockData() (JWB_COHERENCIA=1)                       (debe dar 0)
+#   j  tarea SI nucleo 1 prio 2 (igual que la tarea del sistema), FC03/125 a 1000 req/s
+#   f  tarea SI nucleo 1 prio 3, coherencia SIN candado (JWB_COHERENCIA=2): FC16 + FC03 a 400 pares/s  (busca el riesgo)
+#   g  tarea SI nucleo 1 prio 3, coherencia CON lockData() (JWB_COHERENCIA=1)                       (debe dar 0)
+#   (b y e, en el nucleo 0, fallan con el JW-Bus continuo en ese nucleo: watchdog de IDLE0, JWC17 lote 1)
 #   h  tarea NO, coherencia con lockData()                                                    (control, debe dar 0)
-#   l  tarea SI (nucleo JWB_LARGO_NUCLEO, 0), FC03/125 a 1000 req/s durante JWB_LARGO_S (300 = 5 min; 1800 = 30 min como A14_3, solo al cierre)
+#   l  tarea SI (nucleo JWB_LARGO_NUCLEO, 1), FC03/125 a 1000 req/s durante JWB_LARGO_S (300 = 5 min; 1800 = 30 min como A14_3, solo al cierre)
 # Uso: jwb_jwc17.sh <prefijo>     (puertos: JWB_MASTER_PORT / JWB_SLAVE_PORT; un solo esclavo)
 #   JWB_PASOS="a b c d e f g h" por defecto (l aparte: JWB_PASOS=l, 5 min). JWB_REPO=<raiz del repo> (por defecto, la de
 #   este script). JWB_SEG=120.
@@ -26,9 +28,9 @@ PASOS="${JWB_PASOS:-a b c d e f g h}"; SEG="${JWB_SEG:-120}"; LARGO="${JWB_LARGO
 
 # JWPLC_ModbusTCP del repo en modo fuente (el resto de librerias, del package instalado).
 LIBS="$OUT/${P}_libs_tcp_tarea"
-if [ ! -d "$LIBS/JWPLC_ModbusTCP" ]; then
-  JWB_PKG="$REPO/JWPLC/2.1.0/libraries" bash "$HERE/jwb_libs_fuente.sh" "$LIBS" JWPLC_ModbusTCP || exit 1
-fi
+# Se rearma en cada corrida del script: siempre la libreria del commit actual (la carpeta es solo de este script).
+rm -rf "$LIBS"
+JWB_PKG="$REPO/JWPLC/2.1.0/libraries" bash "$HERE/jwb_libs_fuente.sh" "$LIBS" JWPLC_ModbusTCP || exit 1
 grep -q "beginTask" "$LIBS/JWPLC_ModbusTCP/src/JWPLC_ModbusTCP.h" || { echo "FALLO: $LIBS no trae beginTask (¿rama?)"; exit 1; }
 export JWB_LIBRARIES="$LIBS"
 
@@ -36,6 +38,7 @@ BASE="-DTEST_PROTOCOL=1 -DJWB_MASTER_ISR=1 -DJWB_ISR=1 -DJWB_TRAMA=1 -DJWBUS_MOD
 T0="-DJWB_TCP_TAREA=0"
 T_N0="-DJWB_TCP_TAREA=1 -DJWB_TCP_TAREA_NUCLEO=0 -DJWB_TCP_TAREA_PRIO=2"
 T_N1="-DJWB_TCP_TAREA=1 -DJWB_TCP_TAREA_NUCLEO=1 -DJWB_TCP_TAREA_PRIO=3"
+T_N1P2="-DJWB_TCP_TAREA=1 -DJWB_TCP_TAREA_NUCLEO=1 -DJWB_TCP_TAREA_PRIO=2"
 PESADO="-DJWB_LOOP_BLOQUEO_MS=30 -DJWB_LOOP_BLOQUEO_CADA_MS=200"
 
 # corrida <etiqueta> <segundos> "<defines>" <cliente: carga|coherencia> <ritmo>
@@ -68,10 +71,11 @@ for paso in $PASOS; do
     d) corrida "${P}d_sin_tarea_pesado" "$SEG" "$T0 $PESADO" carga 100 ;;
     e) corrida "${P}e_tarea_n0_pesado" "$SEG" "$T_N0 $PESADO" carga 100 ;;
     i) corrida "${P}i_tarea_n1_pesado" "$SEG" "$T_N1 $PESADO" carga 100 ;;
-    f) corrida "${P}f_tarea_n0_coh_sin_candado" "$SEG" "$T_N0 -DJWB_COHERENCIA=2" coherencia 400 ;;
-    g) corrida "${P}g_tarea_n0_coh_candado" "$SEG" "$T_N0 -DJWB_COHERENCIA=1" coherencia 400 ;;
+    j) corrida "${P}j_tarea_n1_p2" "$SEG" "$T_N1P2" carga 1000 ;;
+    f) corrida "${P}f_tarea_n1_coh_sin_candado" "$SEG" "$T_N1 -DJWB_COHERENCIA=2" coherencia 400 ;;
+    g) corrida "${P}g_tarea_n1_coh_candado" "$SEG" "$T_N1 -DJWB_COHERENCIA=1" coherencia 400 ;;
     h) corrida "${P}h_sin_tarea_coh_candado" "$SEG" "$T0 -DJWB_COHERENCIA=1" coherencia 400 ;;
-    l) N="${JWB_LARGO_NUCLEO:-0}"; [ "$N" = "1" ] && TL="$T_N1" || TL="$T_N0"
+    l) N="${JWB_LARGO_NUCLEO:-1}"; [ "$N" = "1" ] && TL="$T_N1" || TL="$T_N0"
        corrida "${P}l_tarea_n${N}_largo" "$LARGO" "$TL" carga 1000 ;;
     *) echo "paso desconocido: $paso" ;;
   esac

@@ -7,7 +7,7 @@ propia tarea no se cruza con los otros periféricos SPI y probarlo con pruebas d
 ```text
 A21_JWC17_REVISION_SPI=PASS                 # [visto] en código, abajo
 A21_JWC17_TAREA_TCP_IMPLEMENTADA=PASS       # compila para ESP32 en la nube (ejemplos 01-03, plantilla, banco)
-A21_JWC17_PRUEBAS_ESFUERZO=PENDING          # [no verificado] requiere la placa: pc/jwb_jwc17.sh
+A21_JWC17_PRUEBAS_ESFUERZO=IN_PROGRESS      # lote 1 + c hechos en placa (§6); faltan i, j, f, g, h y l
 PRODUCT_DEFAULT_CHANGED=NO                  # sin beginTask() todo sigue igual que hoy
 ```
 
@@ -52,7 +52,7 @@ holding[10] = alto; holding[11] = bajo;
 JWPLC_ModbusTCP.unlockData();
 ```
 
-- `beginTask(nucleo, prioridad)`: solo después de `beginServer` (si no, `NOT_STARTED`); no se apaga sin reiniciar. Desde
+- `beginTask(nucleo, prioridad)` (por defecto núcleo 1, prioridad 3 desde el lote 1; ver §6): solo después de `beginServer` (si no, `NOT_STARTED`); no se apaga sin reiniciar. Desde
   ahí `task()`/`poll()` y el gancho del core no hacen nada; el cuerpo de siempre (`serviceOnce()`) lo corre la tarea
   `jwplc_mbtcp`.
 - Ritmo de la tarea: con tráfico en los últimos `JWPLC_MODBUS_TCP_TASK_HOT_WINDOW_MS` (20 ms) revisa el W5500 cada
@@ -81,12 +81,13 @@ comparar limpio (desde fuente no es igual al `.a`, JWC14-B b2).
 | Paso | Configuración | Cliente PC | Qué se espera |
 |---|---|---|---|
 | a | sin tarea | FC03/125 a 1000 req/s, 120 s | referencia (B4 d1: 951 req/s, 1,046 ms) |
-| b | tarea núcleo 0, prio 2 | igual | igual o mejor que a, 0 errores, bus sin cambios |
+| b | tarea núcleo 0, prio 2 | igual | igual o mejor que a (resultado: falla, §6) |
 | c | tarea núcleo 1, prio 3 | igual | comparar núcleo |
 | d | sin tarea, loop() 30 ms ocupado cada 200 ms | FC03/125 cada 10 ms | máx ~30 ms (TCP espera a loop) |
 | e | tarea núcleo 0, mismo loop pesado | igual | máx de pocos ms: TCP independiente de loop |
-| f | tarea, coherencia **sin** candado | FC16+FC03 a 400 pares/s | desgarros > 0 (confirma el riesgo) |
-| g | tarea, coherencia con `lockData()` | igual | 0 desgarros, 0 `data_lock_timeouts` |
+| j | tarea núcleo 1, prio 2 | FC03/125 a 1000 req/s | comparar espera SPI de FRAM/SD con c |
+| f | tarea núcleo 1, coherencia **sin** candado | FC16+FC03 a 400 pares/s | desgarros > 0 (confirma el riesgo) |
+| g | tarea núcleo 1, coherencia con `lockData()` | igual | 0 desgarros, 0 `data_lock_timeouts` |
 | h | sin tarea, coherencia con `lockData()` | igual | 0 desgarros (control) |
 | i | tarea núcleo 1, prio 3, mismo loop pesado que d | FC03/125 cada 10 ms | el «e» en el núcleo 1 |
 | l | tarea (mejor núcleo), FC03/125 a 1000 req/s, 5 min (`JWB_LARGO_S=1800` = 30 min solo al cierre) | `JWB_PASOS=l` | 0 errores; criterio de cada iteración (propietario, 16/12) |
@@ -102,6 +103,7 @@ de estos pasos: desconexión del cable y reaceptación (A14_3_TCP_REACCEPT) y SD
    `jw-bus`: eso se hace aparte).
 3. Lote 1, desde la raíz del repo (maestro COM4, esclavo COM14):
    `JWB_MASTER_PORT=COM4 JWB_SLAVE_PORT=COM14 JWB_PASOS="a b d e" bash tools/alpha21/jw_bus/pc/jwb_jwc17.sh k`
+   (hecho, más c). Lote 2: `JWB_PASOS="i j f g h"`.
    El script arma solo la copia en modo fuente de `JWPLC_ModbusTCP` del repo y la usa en todos los pasos; si la
    compilación falla contra el package alpha.20 instalado, parar y reportar el error.
 4. Reportar por paso la línea de `<etiqueta>.tcp.txt` y las líneas `JWC17 |`, `RUNTIME |` y `FINAL` del maestro.
@@ -111,4 +113,22 @@ de estos pasos: desconexión del cable y reaceptación (A14_3_TCP_REACCEPT) y SD
 
 ## 6. Resultados
 
-Pendiente (se completa al correr `pc/jwb_jwc17.sh` en la PC de escritorio, maestro COM4, esclavo COM14).
+PC de escritorio por cable, maestro COM4, esclavo COM14, package alpha.20 + `JWPLC_ModbusTCP` del repo desde fuente,
+120 s por paso. Logs en la PC: `Bus_JW/resultados_20261215_jwc17_lote1` (no van al repo). Tabla comparativa con
+todos los hitos y Alpha14: Claude Doc «JW-Bus y Modbus TCP: comparativa con Alpha14».
+
+| Paso | Configuración | TCP req/s | prom / p95 / p99 / máx (ms) | Errores | JW-Bus | Notas |
+|---|---|---|---|---|---|---|
+| a | sin tarea | 876,1 | 1,14 / 1,69 / 5,2 / 76 | 0 | 1,314 ms, 0 err | FRAM máx 4,9 ms, SD 0,12, sonda SPI 0,17 |
+| b | tarea núcleo 0, prio 2 | 9,8 | ~85 / — / — / 108 | 1 timeout | — | **FALLA**: watchdog IDLE0 reinicia a ~20 s |
+| d | sin tarea, loop 30 ms/200 ms, 100 req/s | 100 | 3,0 / 14,7 / 29,9 / 65 | 0 | 0 err | TCP espera a loop() (600 bloqueos) |
+| e | tarea núcleo 0, loop pesado | ~10 | ~90–113 | reinicio | — | **FALLA** igual que b |
+| c | tarea núcleo 1, prio 3 | 922,4 | 1,08 / 1,30 / 4,3 / 23,6 | 0 | 1,316 ms, 0 err | FRAM máx 13,0 ms, SD 8,4, sonda SPI 8,4 (2 > 1 ms); 0 fallas |
+
+Lectura:
+- **Núcleo 0 descartado** [inferido del log]: en el banco el JW-Bus corre ciclos seguidos en el núcleo 0 con
+  prioridad 3 y solo descansa mientras espera respuestas; la tarea TCP ocupaba esos huecos y la tarea ociosa del núcleo
+  0 se quedó sin CPU (`task_wdt: IDLE0 … CPU 0: jwbus`). Los valores por defecto pasan a núcleo 1, prioridad 3.
+- **Núcleo 1 funciona**: +5 % frente a a (922 vs 876 req/s) y colas más cortas (p99 4,3 vs 5,2 ms; máx 23,6 vs 76).
+  El costo: con TCP a 920 req/s y prioridad 3, FRAM, SD y la sonda esperan más el bus SPI (peor caso 13 ms), sin
+  fallas. A ritmo de HMI debería bajar; el paso j (prioridad 2) lo compara.

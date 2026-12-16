@@ -113,12 +113,15 @@
 // Tarea propia del servidor (alpha.21, OPCIONAL, apagada por defecto).
 // Con beginTask() el servidor deja de atenderse antes/después de loop() y pasa
 // a una tarea FreeRTOS: responde aunque loop() tarde. Ver beginTask().
+// Núcleo 1 (el de loop()): en el núcleo 0 choca con un JW-Bus continuo de prioridad 3 y el watchdog de la tarea
+// ociosa reinicia la placa (JWC17 b/e). Prioridad 3: por encima de la tarea del sistema (2) y de loop() (1);
+// la tarea se bloquea entre revisiones (JWC17 c: 922 req/s, 0 errores, con runtime completo + JW-Bus).
 #ifndef JWPLC_MODBUS_TCP_TASK_CORE
-#define JWPLC_MODBUS_TCP_TASK_CORE 0
+#define JWPLC_MODBUS_TCP_TASK_CORE 1
 #endif
 
 #ifndef JWPLC_MODBUS_TCP_TASK_PRIORITY
-#define JWPLC_MODBUS_TCP_TASK_PRIORITY 2
+#define JWPLC_MODBUS_TCP_TASK_PRIORITY 3
 #endif
 
 #ifndef JWPLC_MODBUS_TCP_TASK_STACK
