@@ -184,3 +184,43 @@ Lectura:
 - **Abierto**: el pico de 203 ms del control h (no repetido, no viene del SPI); corrida de 30 min solo al cierre, con el
   `.a` regenerado.
 - En la PC los pasos f y g se corrieron con los nombres locales `m` y `n` (núcleo 1) antes de bajar este cambio.
+
+## 7. Benchmark de cierre del mejor caso (16/12 noche)
+
+Mejor caso: `beginTask()` en núcleo 1, prioridad 3, `.a` local de esta rama (`JWB_LIBS_TCP`), runtime completo +
+JW-Bus en tarea (núcleo 0). Pasos `s`, `y`, `x`, `m`, `g` y cierre `x` de 30 min de `pc/jwb_jwc17.sh`. Resumen y logs
+en la PC: `Bus_JW/resultados_20261216_jwc17_barrido/RESUMEN_JWC17_CIERRE_NOCTURNO.txt`. Tabla viva: Claude Doc
+«Benchmark JWPLC Basic v2.0: JW-Bus y Modbus TCP». En ninguna corrida hubo watchdog, reinicios, fallas de FRAM/SD/SPI
+ni errores del JW-Bus (1,32 ms por ciclo en todas).
+
+| Paso | Condición | TCP (prom / p95 / p99 / máx ms) | Errores |
+|---|---|---|---|
+| s100 | servidor 100 req/s | 100,0 · 1,43 / 2,80 / 8,46 / 30,0 | 0 |
+| s250 | servidor 250 | 250,0 · 1,53 / 4,05 / 6,52 / 17,2 | 0 |
+| s400 | servidor 400 | 400,0 · 1,29 / 2,93 / 5,47 / 18,2 | 0 |
+| s500 | servidor 500 | 500,0 · 1,18 / 1,80 / 4,86 / 24,9 | 0 |
+| s750 | servidor 750 | 750,0 · 1,01 / 1,18 / 4,21 / 11,1 | 0 |
+| s1000 | servidor 1000 | 1000,0 · 0,98 / 1,14 / 1,77 / 8,7 | 0 (305000 ok) |
+| y | cliente 100 / 50 / 20 / 10 / 5 ms | saltados 0 / 0 / 0 / 2 (0,007 %) / 65 (0,11 %); p99 6,7–7,7 | 0 |
+| x100 | servidor 100 + cliente 10 ms | srv 1,66 / 4,44 / 10,1 / 28,0 · cli 0,42 % saltados, p99 14,3 | 0 |
+| x500 | servidor 500 + cliente 10 ms | srv 1,40 / 3,76 / 6,58 / 18,0 · cli 2,4 % saltados, p99 20,2 | 0 |
+| m | 4 HMI a 100 ms + SCADA a 10 ms | 139,9 req/s; HMI p99 5,8–8,7, SCADA p99 4,2; nadie > 1 s | 0 timeouts |
+| g | coherencia con lockData(), 400 pares/s | 122001 pares, 0 desgarros, 0 data_lock_timeouts · 0,72 / — / 3,40 / 15,7 | 0 |
+| **cierre** | **x500 + cliente 10 ms, 30 min** | **srv 902501 ok · 1,09 / 1,28 / 4,63 / 17,0 · cli 177076 ok, 1,6 % saltados, p99 19,2** | **0**; bus 1361967 ciclos 0 err |
+
+Lectura:
+- Servidor: 100 % del ritmo y 0 errores de 100 a 1000 req/s. A 1000 supera a Alpha14 (R6 97,4 %; LR600 p99 2,49 contra
+  1,77) con el bus de campo ×8,6 más rápido. A 100–400 req/s el p95 (2,8–4,1 ms) queda peor que A14 (1,43): con poco
+  tráfico la tarea deja el sondeo de 200 µs [inferido]; mejora opcional (ventana rápida).
+- Cliente solo: limpio hasta 10 ms, usable a 5 ms. Con el servidor cargado el cliente (en loop(), prioridad 1) pierde
+  0,4–2,4 % de turnos a 10 ms, sin errores.
+- Cierre de 30 min: p95 igual que A14 LR600 con más carga integrada; FRAM peor 13,0 ms, SD 360/360 verificados.
+- Ficha propuesta: servidor hasta 1000 req/s (FC03/125) con runtime completo; cliente cada 10 ms (20 ms si además atiende
+  un SCADA a 500 req/s); varios HMI simultáneos.
+- Pendiente: robustez manual (cable, esclavo, corte de energía); `.a` oficial al cierre del alpha y repetir el cierre;
+  `pc/jwb_capture.py` cortaba a 360 s fijos (arreglado en la PC, sin commit).
+
+```text
+A21_JWC17_BENCHMARK_CIERRE=PASS_PHYSICAL     # .a local; repetir con el .a oficial al cierre
+A21_JWC17_ROBUSTEZ=PENDING                   # con Jeykco en el banco
+```
