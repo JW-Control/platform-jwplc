@@ -7,7 +7,7 @@ propia tarea no se cruza con los otros periféricos SPI y probarlo con pruebas d
 ```text
 A21_JWC17_REVISION_SPI=PASS                 # [visto] en código, abajo
 A21_JWC17_TAREA_TCP_IMPLEMENTADA=PASS       # compila para ESP32 en la nube (ejemplos 01-03, plantilla, banco)
-A21_JWC17_PRUEBAS_ESFUERZO=PASS_PHYSICAL    # núcleo 1: l 5 min 0 errores; abiertos: prioridad 2 vs 3, pico h, brecha .a
+A21_JWC17_PRUEBAS_ESFUERZO=PASS_PHYSICAL    # núcleo 1 prio 3: l 5 min 0 errores; con .a 969,8 req/s (sin tarea 1000)
 PRODUCT_DEFAULT_CHANGED=NO                  # sin beginTask() todo sigue igual que hoy
 ```
 
@@ -136,6 +136,21 @@ todos los hitos y Alpha14: Claude Doc «JW-Bus y Modbus TCP: comparativa con Alp
 | g (2.ª) | igual que g | 400 | 1,13 / — / 10,2 / 29,9 | 0 | 0 err | 0 desgarros, 0 data_lock_timeouts |
 | h (2.ª) | igual que h | 400 | 1,01 / — / 10,0 / 202,8 | 0 | 0 err | 0 desgarros; pico de 203 ms sin explicar (FRAM 4,6 ms, SPI 0,13) |
 
+Lote 3 (16/12 noche, mismos equipos; logs `Bus_JW/resultados_20261216_jwc17_lote2`, no van al repo). Filas «.a»: copia
+local de `JWPLC_ModbusTCP` de esta rama precompilada (`libs_tcp_tarea_a_local`, `JWB_LIBS_TCP`), solo para la prueba;
+el `.a` no se sube (se regenera al cierre).
+
+| Paso | Configuración | TCP req/s | prom / p95 / p99 / máx (ms) | Errores | JW-Bus | Notas |
+|---|---|---|---|---|---|---|
+| c (3.ª) | tarea núcleo 1 prio 3, fuente | 849,9 | dentro de 1,08–1,17 / 1,30–2,04 / 4,3–4,8 / 24–30 | 0 | 0 err | las tres c: 922, 877, 850 |
+| j (2.ª) | tarea núcleo 1 prio 2, fuente | 739,3 | 1,35 / 2,51 / 6,74 / 28,4 | 0 | 0 err | j: 887 y 739 → irregular |
+| h (3.ª) | sin tarea, coherencia con lockData() | 400 | 0,81 / — / 4,74 / 74 | 0 | 0 err | 0 desgarros; el pico de 203 ms no se repite |
+| q | tarea núcleo 1 **prio 2**, loop pesado como d | 100 | 1,59 / 3,15 / 6,63 / 61,6 | 0 | 0 err | frente a i (prio 3): p99 4,1–4,3, máx 17–25 |
+| l (2.ª) | tarea núcleo 1 prio 3, 5 min, fuente | 863,1 | 1,15 / 1,47 / 4,64 / 50,0 | 0 (263260 ok) | 0 err | FRAM máx 15,9 ms, SD 11,8; 0 fallas |
+| l (3.ª) | igual, fuente | 811 | 1,23 / 2,12 / 4,9 / 115 | 0 | 0 err | la corrida se cortó al final (script editado mientras corría); datos completos |
+| **l .a** | tarea núcleo 1 prio 3, 5 min, **.a local** | **969,8** | **1,03 / 1,17 / 4,47 / 22,0** | 0 (295801 ok) | 227103 ciclos, 1,317 ms, 0 err | 99,5 % de A14 R6; mejor p95 medido |
+| **a .a** | sin tarea, 150 s, **.a local** | **1000,0** | **0,93 / 1,30 / 2,96 / 79,1** | 0 | 1,314 ms, 0 err | igual o mejor que A14 LR600 y R6 |
+
 Lectura:
 - **Núcleo 0 descartado** [inferido del log]: en el banco el JW-Bus corre ciclos seguidos en el núcleo 0 con
   prioridad 3 y solo descansa mientras espera respuestas; la tarea TCP ocupaba esos huecos y la tarea ociosa del núcleo
@@ -150,8 +165,17 @@ Lectura:
   0). En modo tarea `lockData()` es obligatorio para valores de varios registros.
 - **Costo**: con tarea la FRAM sube su peor caso de ~4–5 ms a 10–15 ms (24 ms con loop pesado) por la competencia en el
   SPI; 0 fallas (su espera máxima es 50 ms).
-- **Abierto** (16/12): prioridad 2 contra 3 (j: mejor máximo y menos espera de FRAM, una sola corrida); el pico de
-  203 ms del control h (no viene del SPI); la brecha ~880 contra 951 req/s del `.a` de alpha.20 (mismo -Os; JWC14-B b2
-  ya mostró que las fuentes de alpha.20 compiladas en el sketch son más lentas que su `.a`), a medir con un `.a` de esta
-  rama solo para la prueba (no se sube: el `.a` se regenera al cierre).
+- **Prioridad 3 decidida** (lote 3): con prioridad 2 la tarea es irregular a 1000 req/s (j: 887 y 739) y con loop()
+  pesado deja pasar sus picos (q: máx 61,6 ms contra 17–25 con prioridad 3). Queda el valor por defecto (núcleo 1, prio 3).
+- **La brecha contra Alpha14 era el modo fuente** (lote 3): con un `.a` de esta rama, sin tarea da 1000 req/s (p95 1,30,
+  p99 2,96) y con tarea 969,8 req/s en 5 min (p95 1,17, máx 22). Desde fuente, a la misma hora, l dio 811: la caída de
+  las corridas desde fuente a lo largo de la noche (c 922 → 850, l 865 → 811) no aparece con el `.a`. Por qué el `.a`
+  rinde más con el mismo -Os no está medido [inferido: ubicación en flash/caché al enlazar].
+- **Con tarea frente a sin tarea (ambas .a)**: ~3 % menos throughput y p99 4,5 contra 3,0 ms; a cambio, máximo 22 contra
+  79 ms e independencia de loop() (i/d). El costo en FRAM (hasta ~16 ms) y SD (hasta ~7–12 ms) no cambia con el `.a`;
+  0 fallas.
+- **Mejor versión** (16/12): `beginTask()` en núcleo 1, prioridad 3, librería precompilada, `lockData()` para valores de
+  varios registros. Sin `beginTask()` el comportamiento es el de siempre (por defecto).
+- **Abierto**: el pico de 203 ms del control h (no repetido, no viene del SPI); corrida de 30 min solo al cierre, con el
+  `.a` regenerado.
 - En la PC los pasos f y g se corrieron con los nombres locales `m` y `n` (núcleo 1) antes de bajar este cambio.

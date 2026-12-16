@@ -20,7 +20,8 @@
 #   l  tarea SI (nucleo JWB_LARGO_NUCLEO, 1), FC03/125 a 1000 req/s durante JWB_LARGO_S (300 = 5 min; 1800 = 30 min como A14_3, solo al cierre)
 # Uso: jwb_jwc17.sh <prefijo>     (puertos: JWB_MASTER_PORT / JWB_SLAVE_PORT; un solo esclavo)
 #   JWB_PASOS="a b c d e f g h" por defecto (l aparte: JWB_PASOS=l, 5 min). JWB_REPO=<raiz del repo> (por defecto, la de
-#   este script). JWB_SEG=120.
+#   este script). JWB_SEG=120. JWB_LIBS_TCP=<carpeta>: librerias fijas (ver abajo).
+#   No editar este script mientras corre: bash lo lee a medida que avanza.
 set -u
 P="${1:-k}"; HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="${JWB_REPO:-$(cd "$HERE/../../../.." && pwd)}"
@@ -28,10 +29,17 @@ OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"; export JWB_OUT="$OUT" JW
 PASOS="${JWB_PASOS:-a b c d e f g h}"; SEG="${JWB_SEG:-120}"; LARGO="${JWB_LARGO_S:-300}"
 
 # JWPLC_ModbusTCP del repo en modo fuente (el resto de librerias, del package instalado).
-LIBS="$OUT/${P}_libs_tcp_tarea"
-# Se rearma en cada corrida del script: siempre la libreria del commit actual (la carpeta es solo de este script).
-rm -rf "$LIBS"
-JWB_PKG="$REPO/JWPLC/2.1.0/libraries" bash "$HERE/jwb_libs_fuente.sh" "$LIBS" JWPLC_ModbusTCP || exit 1
+# JWB_LIBS_TCP=<carpeta> usa esa carpeta de librerias tal cual, sin rearmarla (p. ej. una copia con precompiled=full y
+# un .a local de esta rama, solo para medir la brecha fuente/.a; ese .a no va al repo).
+if [ -n "${JWB_LIBS_TCP:-}" ]; then
+  LIBS="$JWB_LIBS_TCP"
+  [ -d "$LIBS/JWPLC_ModbusTCP" ] || { echo "FALLO: $LIBS no tiene JWPLC_ModbusTCP"; exit 1; }
+else
+  LIBS="$OUT/${P}_libs_tcp_tarea"
+  # Se rearma en cada corrida del script: siempre la libreria del commit actual (la carpeta es solo de este script).
+  rm -rf "$LIBS"
+  JWB_PKG="$REPO/JWPLC/2.1.0/libraries" bash "$HERE/jwb_libs_fuente.sh" "$LIBS" JWPLC_ModbusTCP || exit 1
+fi
 grep -q "beginTask" "$LIBS/JWPLC_ModbusTCP/src/JWPLC_ModbusTCP.h" || { echo "FALLO: $LIBS no trae beginTask (¿rama?)"; exit 1; }
 export JWB_LIBRARIES="$LIBS"
 
