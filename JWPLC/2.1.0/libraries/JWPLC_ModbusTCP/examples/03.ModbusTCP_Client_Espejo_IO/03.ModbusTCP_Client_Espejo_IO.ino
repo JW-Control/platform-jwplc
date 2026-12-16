@@ -24,7 +24,10 @@
 
   Importante:
   - Ethernet lo levanta y mantiene el JWPLC: no llamar Ethernet.begin().
-  - JWPLC_ModbusTCPClient.task() va en cada vuelta de loop().
+  - Motor ASYNC (por defecto, igual que JWPLC_ModbusRTU): readDiscreteInputs(),
+    writeMultipleCoils() y readInputRegisters() solo inician la petición y
+    loop() sigue corriendo; JWPLC_ModbusTCPClient.task() va en cada vuelta.
+    Para el modo simple que espera la respuesta, ver el ejemplo 02 (SYNC).
   - Una petición a la vez: se pide la siguiente cuando done() avisa que
     terminó la anterior y se libera con clearResult().
 */
@@ -62,15 +65,15 @@ void imprimirHex(uint8_t valor)
 bool pedirPaso()
 {
     if (paso == 1)
-        return JWPLC_ModbusTCPClient.requestReadDiscreteInputs(0, 8, entradasRemotas, PLAZO_MS);
+        return JWPLC_ModbusTCPClient.readDiscreteInputs(0, 8, entradasRemotas, PLAZO_MS);
 
     if (paso == 2)
     {
         entradasLocales[0] = digitalReadBlock(I0_X);
-        return JWPLC_ModbusTCPClient.requestWriteMultipleCoils(0, 8, entradasLocales, PLAZO_MS);
+        return JWPLC_ModbusTCPClient.writeMultipleCoils(0, 8, entradasLocales, PLAZO_MS);
     }
 
-    return JWPLC_ModbusTCPClient.requestReadInputRegisters(0, 1, segundosRemotos, PLAZO_MS);
+    return JWPLC_ModbusTCPClient.readInputRegisters(0, 1, segundosRemotos, PLAZO_MS);
 }
 
 void reportarFalla()

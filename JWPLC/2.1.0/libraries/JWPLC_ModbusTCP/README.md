@@ -624,6 +624,32 @@ Cerrar:
 JWPLC_ModbusTCPClient.end();
 ```
 
+### Client: motor y funciones unificadas — Básico
+
+Igual que `JWPLC_ModbusRTU`:
+
+```cpp
+JWPLC_ModbusTCPClient.motor(SYNC);   // la función espera la respuesta
+JWPLC_ModbusTCPClient.motor(ASYNC);  // por defecto: la función inicia y retorna
+```
+
+| Función | FC |
+|---|---|
+| `readCoils(dir, cantidad, destino)` | 01 |
+| `readDiscreteInputs(dir, cantidad, destino)` | 02 |
+| `readHoldingRegisters(dir, cantidad, destino)` | 03 |
+| `readInputRegisters(dir, cantidad, destino)` | 04 |
+| `writeSingleCoil(dir, valor)` | 05 |
+| `writeSingleRegister(dir, valor)` | 06 |
+| `writeMultipleCoils(dir, cantidad, origen)` | 15 |
+| `writeMultipleRegisters(dir, cantidad, origen)` | 16 |
+
+Todas aceptan un plazo opcional en ms al final (1000 por defecto). En `SYNC`
+retornan `true` si llegó la respuesta correcta (ejemplo 02); en `ASYNC`,
+`true` si la petición arrancó, y el resultado se mira con `done()` y
+`succeeded()` (ejemplo 03). También existen las variantes `…Sync()` (siempre
+esperan) y `request…()` (siempre inician y retornan).
+
 ### Client: servicio — Básico
 
 ```cpp

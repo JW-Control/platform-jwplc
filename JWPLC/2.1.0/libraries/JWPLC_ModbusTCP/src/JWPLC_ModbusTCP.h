@@ -10,17 +10,6 @@
 #include "JWPLC_ModbusTCP_Client.h"
 #include <type_traits>
 
-// Selector de motor comun del package (SYNC / ASYNC), el mismo de JWPLC_ModbusRTU.
-#if __has_include(<jwplc_modbus_motor.h>)
-#include <jwplc_modbus_motor.h>
-#elif !defined(JWPLC_MODBUS_MOTOR_H)
-#define JWPLC_MODBUS_MOTOR_H
-enum JWPLCModbusMotor : uint8_t
-{
-    SYNC = 0,
-    ASYNC = 1
-};
-#endif
 
 // Orden de las dos palabras de un valor de 32 bits (float, int32, uint32).
 // ABCD: palabra alta primero (Modbus clasico, la mayoria de SCADA).
