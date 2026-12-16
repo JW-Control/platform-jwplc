@@ -224,3 +224,49 @@ Lectura:
 A21_JWC17_BENCHMARK_CIERRE=PASS_PHYSICAL     # .a local; repetir con el .a oficial al cierre
 A21_JWC17_ROBUSTEZ=PENDING                   # con Jeykco en el banco
 ```
+
+## 8. API final: motor, variables vinculadas y copia de trabajo (16/12 tarde)
+
+```text
+A21_JWC17_API_VINCULADAS=PASS_PHYSICAL (coherencia sin lockData)
+A21_JWC17_CLIENTE_MOTOR=IMPLEMENTADO (compila; sin prueba física propia)
+A21_JWC17_A_OFICIAL=757a402 (desde 55ced5e, ABI_COMPAT=PASS, sha 440e0a83…)
+A21_JWC17_CIERRE_757A402=IN_PROGRESS
+```
+
+Decisión del propietario (tarjeta 16/12): vincular variables, como el `motor()` de RTU.
+
+- `JWPLC_ModbusTCP.motor(ASYNC)` (por defecto): `beginServer()` arranca la tarea (núcleo 1, prio 3).
+  `motor(SYNC)` antes de `beginServer()`: se atiende antes/después de `loop()`. Núcleo/prioridad a mano:
+  `motor(SYNC)` + `beginServer()` + `beginTask(n, p)` (así lo usa el banco).
+- `holding/input/coil/discrete(dirección, variable)` por tipo (`bool`, 8/16/32 bits, `float`) y para
+  arreglos; `wordOrder(ABCD|CDAB)`; hasta 64 vinculaciones. Los arreglos `setHoldingRegisters()` siguen.
+- Copia de trabajo: el servidor responde con tablas propias; se sincronizan con las del sketch al borde de
+  `loop()` (gancho del core), como mucho cada `JWPLC_MODBUS_TCP_SYNC_PERIOD_US` (1 ms) salvo escritura del
+  SCADA. Si SCADA y `loop()` escriben el mismo registro en la misma vuelta, gana el SCADA (solo en los que
+  escribió). `lockData()` solo hace falta desde otra tarea del usuario.
+- Cliente: `JWPLC_ModbusTCPClient.motor(ASYNC|SYNC)` y `readHoldingRegisters()`… unificadas, `…Sync()` y
+  `request…()`, igual que `JWPLC_ModbusRTU`.
+- Ejemplos: 01 y 04 con pestaña `MapaModbus.h` + `configurarModbus()`; 02 cliente en SYNC; 03 en ASYNC.
+
+### Rendimiento: el 3 % perdido y la regla de layout
+
+Coherencia sin `lockData()` (paso f, 400 pares/s, 5 min): 0 desgarros en fuente y en `.a` (antes ~17 mil).
+
+A 1000 req/s el nuevo rendía ~3 % menos. Se descartó con pruebas A/B alternadas (3 min por corrida; entre
+corridas sueltas hay ±2–4 % de ruido, así que solo cuentan los pares alternados):
+
+| A/B a 1000 req/s | Oficial 350e501 | Nuevo |
+|---|---|---|
+| c7b853b casi sin sincronizar (4 pares) | 995,6 req/s, 0,99 ms | 967,6 req/s, 1,03 ms |
+| 350e501 armado local vs c7b853b (3 pares) | 1000,0, 0,98 ms | 963,8, 1,03 ms |
+| **55ced5e** (4 pares) | 1000,0, 0,98 ms, p99 2,35 | **1000,0, 0,96 ms, p99 1,62** |
+
+Causa: el arreglo `_bindings` (768 B) estaba delante de `_rxBuffer`, `_txBuffer` y `_stats` y los sacaba del
+offset corto de las cargas Xtensa (`l32i` ≤ 1020 B): cada pedido pagaba instrucciones de más
+(`processFunction` 0xfb → 0xe7 bytes al moverlo). **Regla:** en clases del camino caliente (ModbusTCP, JW-Bus)
+los arreglos grandes van al final y los miembros de cada petición al principio.
+
+Pausas de `loop()` de ~31 ms (diagnóstico `JWB_GAP_DIAG` del banco, sin commit): ~20 ms son la línea PARCIAL
+que el banco imprime por Serial cada 10 s; en uso real el peor caso (~20 ms) lo pone la pantalla (setValue de
+6 campos), luego el tick del cliente esperando SPI y la FRAM (13,5 ms). No las causa la librería TCP.
