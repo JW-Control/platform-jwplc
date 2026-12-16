@@ -40,8 +40,10 @@ No necesitas:
 - abrir manualmente el socket del Server;
 - reconfigurar Ethernet después de una pérdida temporal de enlace.
 
-El Server recibe servicio cooperativo desde el runtime cuando la librería está
-enlazada.
+El Server corre en su propia tarea (motor `ASYNC`, por defecto): responde
+aunque `loop()` tarde, y atiende con copias propias de las tablas que se ponen
+al día al terminar cada `loop()`. Por eso un `float` o un `uint32_t` nunca
+llega a medias al SCADA y no hace falta `lockData()`.
 
 El Client sí necesita que tu `loop()` llame frecuentemente:
 
@@ -51,24 +53,26 @@ JWPLC_ModbusTCPClient.task();
 
 ## Inicio rápido
 
-Este ejemplo publica ocho Holding Registers en el puerto estándar 502.
+Cada variable se vincula una vez a su dirección y después el programa solo
+la usa. Lo ordenado es dejar el mapa en una pestaña aparte (`MapaModbus.h`),
+como en los ejemplos 01 y 04.
 
 ```cpp
 #include <JWPLC_ModbusTCP.h>
 
-uint16_t holding[8] = {};
+float temperatura = 0.0f;  // la lee el SCADA
+uint16_t setpoint = 50;    // la escribe el SCADA
+uint16_t libres[6] = {};   // un arreglo ocupa una dirección por elemento
 
 void setup()
 {
     Serial.begin(115200);
 
-    JWPLC_ModbusTCP.setHoldingRegisters(
-        holding,
-        8);
+    JWPLC_ModbusTCP.input(0, temperatura);   // 30001-30002 (float)
+    JWPLC_ModbusTCP.holding(0, setpoint);    // 40001
+    JWPLC_ModbusTCP.holding(2, libres);      // 40003-40008
 
-    if (!JWPLC_ModbusTCP.beginServer(
-            1,
-            502))
+    if (!JWPLC_ModbusTCP.beginServer(1, 502))
     {
         Serial.println("No se pudo configurar el Server");
     }
@@ -76,12 +80,11 @@ void setup()
 
 void loop()
 {
-    holding[0] =
-        millis() / 1000;
+    temperatura = analogRead(A0) * 0.1f;
 }
 ```
 
-Cuando Ethernet esté listo, un Client Modbus TCP podrá leer HR0..HR7.
+Cuando Ethernet esté listo, un Client Modbus TCP podrá leer y escribir esas direcciones.
 
 ## Conceptos básicos
 
@@ -157,13 +160,14 @@ lee dos Holding Registers empezando en la dirección interna 0.
 
 ## Ejemplos del package
 
-En Arduino IDE: *Archivo → Ejemplos → JWPLC_ModbusTCP*. Los tres corren también en JWPLC Sim.
+En Arduino IDE: *Archivo → Ejemplos → JWPLC_ModbusTCP*. Los cuatro corren también en JWPLC Sim.
 
 | Ejemplo | Qué hace | Funciones |
 |---|---|---|
 | `01.ModbusTCP_Server` | Publica I0_0..I0_7 y deja que la PC maneje Q0_0..Q0_7; si nadie consulta en 5 s, apaga las salidas | FC01–FC06, FC15, FC16 |
 | `02.ModbusTCP_Client` | Lee dos Holding Registers de otro equipo cada segundo | FC03 |
 | `03.ModbusTCP_Client_Espejo_IO` | Une dos JWPLC: las entradas de cada uno mueven las salidas del otro (el otro corre `01`) | FC02, FC15, FC04 |
+| `04.ModbusTCP_Server_Mapa` | Tanque simulado: setpoint `float`, contador `uint32_t`, arreglo de temperaturas y bomba, todo vinculado en `MapaModbus.h` | FC01–FC06, FC15, FC16 |
 
 Mapa de `01.ModbusTCP_Server` (offset de la API y numeración clásica de SCADA y JW Modbus Tool):
 
@@ -451,7 +455,42 @@ inicializándose; consulta `serverReady()` para saber cuándo está operativo.
 | `port()` | Puerto configurado |
 | `serverState()` | Estado detallado |
 
-### Server: mapas — Básico / Intermedio
+### Server: variables vinculadas — Básico
+
+`dirección, variable`, una línea por dato. El tipo lo toma de la variable:
+
+| Función | Tabla | Tipos |
+|---|---|---|
+| `coil(dir, v)` | Coils (lee y escribe el SCADA) | `bool` o arreglo de `bool` |
+| `discrete(dir, v)` | Discrete Inputs (solo lectura) | `bool` o arreglo de `bool` |
+| `holding(dir, v)` | Holding Registers (lee y escribe el SCADA) | `bool`, enteros de 8/16/32 bits, `float`, o arreglos de ellos |
+| `input(dir, v)` | Input Registers (solo lectura) | igual que `holding` |
+
+- `float`, `uint32_t` e `int32_t` ocupan dos registros seguidos.
+- `JWPLC_ModbusTCP.wordOrder(ABCD)` (por defecto) o `wordOrder(CDAB)`: orden de
+  las dos palabras de 32 bits, según lo que espere el SCADA.
+- Si el SCADA y `loop()` escriben el mismo registro en la misma vuelta, gana el
+  SCADA (solo en los registros que el SCADA escribió).
+- Hasta 64 vinculaciones; las direcciones no deben pisarse.
+- Todas devuelven `false` si la dirección no cabe o se pasó del límite.
+
+### Server: motor — Intermedio
+
+```cpp
+JWPLC_ModbusTCP.motor(ASYNC);  // por defecto: tarea propia, núcleo 1, prioridad 3
+JWPLC_ModbusTCP.motor(SYNC);   // antes de beginServer(): se atiende antes y después de loop()
+```
+
+Igual que en `JWPLC_ModbusRTU`. `ASYNC` responde aunque `loop()` se demore
+(cálculos largos, SD, pantalla). `SYNC` gasta menos y las respuestas esperan al
+borde de `loop()`. Una vez arrancada, la tarea no se puede apagar sin reiniciar.
+Para otro núcleo o prioridad: `motor(SYNC)`, `beginServer()` y luego
+`beginTask(nucleo, prioridad)`.
+
+### Server: mapas con arreglos — Intermedio
+
+Sigue funcionando la forma anterior: un arreglo por tabla. Se puede mezclar
+con variables vinculadas (si se pisan, manda la variable).
 
 Coils:
 
@@ -509,8 +548,12 @@ getInputRegister()
 JWPLC_ModbusTCP.task();
 ```
 
-El Server recibe autoservicio desde el runtime cuando está enlazado, por lo que
-normalmente no necesitas llamar `task()` manualmente.
+El Server recibe servicio solo (su tarea en `ASYNC`, o el runtime antes y
+después de `loop()` en `SYNC`), por lo que normalmente no necesitas llamar
+`task()`.
+
+`lockData()` / `unlockData()` solo hacen falta si otra tarea tuya (no `loop()`)
+toca las variables o tablas del Server.
 
 `poll()` es un alias compatible.
 
