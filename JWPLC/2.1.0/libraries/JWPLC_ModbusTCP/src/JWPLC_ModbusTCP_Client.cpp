@@ -1304,12 +1304,9 @@ bool JWPLC_ModbusTCPClientClass::finishSyncRequest(bool started)
         yield();
     }
 
-    const bool ok = succeeded();
-    if (done())
-    {
-        clearResult();
-    }
-    return ok;
+    // El resultado queda a la vista (result(), resultString(), exceptionCode())
+    // hasta la próxima petición, que lo reemplaza sin necesidad de clearResult().
+    return succeeded();
 }
 
 bool JWPLC_ModbusTCPClientClass::readCoilsSync(uint16_t startAddress, uint16_t quantity, uint8_t *destinationPacked, uint32_t timeoutMs)
