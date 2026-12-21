@@ -676,9 +676,13 @@ namespace JWPLCDisplay
         g_displayMode = DISPLAY_MODE_USER;
         g_userRefreshForced = true;
         resetDisplayState();
-        // Absorbe el estado fisico actual solo para la navegacion interna.
-        // Los latches pressed()/released() del usuario permanecen intactos.
+        // Absorbe el estado fisico actual para la navegacion interna.
+        // alpha.21 (decision del propietario, 21/12/2026): lo que se pulso en
+        // IDLE no pasa al sketch. Se limpian pressed()/released()/repeticiones
+        // pendientes y la tecla que desperto la pantalla se ignora hasta
+        // soltarla (su RELEASE tampoco llega a USER).
         g_navigationPreviousMask = readButtonDownMask();
+        JWPLCButtons::clearPendingInputUntilRelease();
 
         jwplcUIRuntimePrepareEnter();
 

@@ -273,6 +273,14 @@ namespace JWPLCButtons
             JWPLC_Buttons.clearPendingInput();
         }
     }
+
+    void clearPendingInputUntilRelease()
+    {
+        if (g_buttonsReady)
+        {
+            JWPLC_Buttons.clearPendingInputUntilRelease();
+        }
+    }
 }
 
 extern "C" bool jwplcButtonsBeginCallback(void)

@@ -11,7 +11,8 @@ JW_MatrixButtons::JW_MatrixButtons()
       _thr1(12), _thr2(30), _thr3(70),
       _s1(1), _s2(10), _s3(100), _s4(1000),
       _d1(110), _d2(95), _d3(80), _d4(65),
-      _evN(0)
+      _evN(0),
+      _swallowMask(0)
 {
 #if defined(ARDUINO_ARCH_ESP32)
   _mtx = nullptr;
@@ -441,6 +442,30 @@ void JW_MatrixButtons::clearPendingInput() const
   unlock();
 }
 
+void JW_MatrixButtons::clearPendingInputUntilRelease() const
+{
+  lock();
+
+  uint32_t held = 0;
+  for (uint8_t i = 0; i < _btnCount; i++)
+  {
+    _pressPend[i] = 0;
+    _releasePend[i] = 0;
+    _repHead[i] = 0;
+    _repTail[i] = 0;
+    _repCountPend[i] = 0;
+    if (_btnPrev[i])
+    {
+      held |= (uint32_t)1u << i;
+    }
+  }
+
+  _evN = 0;
+  _swallowMask = held;
+
+  unlock();
+}
+
 // =========================
 // Core scanning
 // =========================
@@ -553,6 +578,8 @@ void JW_MatrixButtons::resetStates()
       _repQ[i][k] = 0;
     }
   }
+
+  _swallowMask = 0;
 }
 
 bool JW_MatrixButtons::readCol(uint8_t pin) const
@@ -757,6 +784,17 @@ void JW_MatrixButtons::latchEvent_(const BtnEvent &e)
 {
   if (e.id >= _btnCount)
     return;
+
+  const uint32_t bit = (uint32_t)1u << e.id;
+  if (_swallowMask & bit)
+  {
+    // Tecla que ya estaba apretada al cambiar de contexto: no llega al sketch.
+    if (e.type == EV_RELEASE)
+    {
+      _swallowMask &= ~bit;
+    }
+    return;
+  }
 
   if (e.type == EV_PRESS)
   {
