@@ -122,3 +122,18 @@ de las librerías».
 - Instalación: el .vsix no puede viajar en el package (el gestor de placas no instala extensiones del IDE). Va en
   el Setup del HMI Designer, igual que `jwplc-hmi-launcher` (`Build-Vsix.ps1`, `installer.nsh`).
   [no verificado] Setup en Windows: lo arma el workflow `hmi-designer-windows.yml`.
+
+### 6.4 Solo funciones de uso final (20/12, versión 0.3.0)
+
+Pedido de Jeykco: que la lista muestre las funciones finales, no las internas; UI_Widgets queda para el HMI Designer.
+- Headers: «Avanzado:» al inicio del `///` de lo que no es del programa final (CRC, tiempos de trama, colas,
+  tareas y `begin` que arranca el core, registros crudos de la DWIN, recorte/lotes de la TFT, registros del RTC y
+  de la FRAM…). Documentadas también las clases que se declaran en el sketch: `JW_DWIN` (+ transportes),
+  `JWPLC_TLSClient`, `JWPLCFile`, `JWPLCDataLog`, clases de `JWPLC_Red`, `JWPLC_TFTSprite`, widgets, `JW_ModbusRTU`
+  y `JW_RS485` genéricas (solo comentarios).
+- Extensión 0.3.0: oculta lo «Uso interno»/«Avanzado»/generado por el Designer; reconoce variables del sketch de
+  las clases finales (`JW_DWIN dwin(...)` → `dwin.`); el parser ignora líneas `#if` (antes salía `defined` como método).
+  Ejemplo: `JWPLC_ModbusRTU.` 82 → 60 métodos, `JWPLC_Buttons.` 25 → 9.
+- [ejecutado] Pruebas 9/9; clangd 14: hover en español de `JW_DWIN`, `JWPLC_TLSClient`, `JWPLC_UIDigitEditor`.
+  GCC: `JWPLC_ModbusRTU/02.ModbusRTU_Master_Read` y un sketch DWIN+TLS+widgets compilan.
+- Pendiente de decisión: constructor `JW_DWIN dwin(JWPLC_ModbusRTU, id)` en una línea (hoy son 4 objetos).

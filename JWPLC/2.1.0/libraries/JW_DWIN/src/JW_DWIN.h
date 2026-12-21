@@ -102,13 +102,19 @@ public:
     explicit JW_DWIN(JW_DWIN_Transport &transport);
 
     // Inicia el transporte.
+
+    /// Inicia la comunicación con la pantalla DWIN por su transporte (RS-485 o USB).
     bool begin();
 
     // Cambiar de página en el HMI (escribe comando estándar 0x5A01 en 0x0084).
+
+    /// Cambia de página en la pantalla DWIN.
     bool setPage(uint16_t page);
 
     // Habilitar / deshabilitar controles táctiles (Key / Value).
     // Escribe {0x5AA5, page, ID<<8|Code, estado} en 0x00B0.
+
+    /// Habilita o deshabilita un control táctil (DWIN_Key o DWIN_Value) en la pantalla.
     template <typename T>
     void enableTouch(T &obj, uint16_t newState, bool force = false)
     {
@@ -128,7 +134,7 @@ public:
         }
     }
 
-    // Ejecuta fn() con una salida y máscara de debug temporales.
+    /// Avanzado: ejecuta fn() con una salida y máscara de debug temporales.
     template <typename F>
     void withDebug(Stream &out, uint16_t mask, F &&fn)
     {
@@ -144,6 +150,8 @@ public:
     }
 
     // Escribe un valor numérico (entero+float) en el HMI.
+
+    /// Escribe un valor numérico en el VP del objeto (solo si cambió, salvo forceSend).
     void sendValue(DWIN_Value &obj, uint16_t newValue,
                    bool forceSend = false, bool debug = false);
 
@@ -151,16 +159,18 @@ public:
     // La lectura que restablece el enlace nunca cuenta como cambio: la
     // pantalla pudo reiniciarse y mostrar su valor inicial. En ese caso el
     // objeto queda sin confirmar (ver isConfirmed) y conserva su valor.
+
+    /// Lee un valor desde la pantalla. Devuelve true si cambió (ver isConfirmed()).
     bool readValue(DWIN_Value &obj, bool debug = false);
 
-    // readValue() de varios objetos con una lectura por tramo de VPs cercanos.
-    // changed[i] (opcional) queda en true si objs[i] cambió. Admite nullptr.
-    // Devuelve false si alguna lectura falló (esos objetos no cambian).
+    /// Avanzado: readValue() de varios objetos con una lectura por tramo de VPs cercanos.
+    /// changed[i] (opcional) queda en true si objs[i] cambió. Admite nullptr.
+    /// Devuelve false si alguna lectura falló (esos objetos no cambian).
     bool readValues(DWIN_Value *const objs[], uint8_t count, bool changed[] = nullptr);
 
-    // true si la pantalla confirmó el valor/texto del objeto desde la última
-    // reconexión. Un valor editable por el operador solo debe leerse como
-    // edición cuando está confirmado; si no, se reenvía primero.
+    /// Avanzado: true si la pantalla confirmó el valor/texto del objeto desde la última
+    /// reconexión. Un valor editable por el operador solo debe leerse como
+    /// edición cuando está confirmado; si no, se reenvía primero.
     template <typename T>
     bool isConfirmed(const T &obj) const
     {
@@ -168,53 +178,74 @@ public:
     }
 
     // Envía texto a un campo string fijo. Devuelve true si quedó confirmado.
+
+    /// Envía texto a un campo string fijo. Devuelve true si quedó confirmado.
     bool sendText(DWIN_String &obj, const String &newText,
                   bool forceSend = false);
 
     // Lee un botón tipo Key y, si se detecta pulsación, lo resetea en la HMI.
+
+    /// Lee un botón tipo Key; si se pulsó, activa key.Enable y lo resetea en la pantalla.
     void checkKey(DWIN_Key &key);
 
-    // Lee varias teclas con una lectura por tramo de VPs cercanos (en vez de
-    // una por tecla) y resetea en la HMI solo las pulsadas. Como checkKey,
-    // solo activa Enable; quien la consume la vuelve a 0. Admite nullptr.
-    // Devuelve false si alguna lectura falló (esas teclas no cambian).
+    /// Avanzado: lee varias teclas con una lectura por tramo de VPs cercanos (en vez de
+    /// una por tecla) y resetea en la HMI solo las pulsadas. Como checkKey,
+    /// solo activa Enable; quien la consume la vuelve a 0. Admite nullptr.
+    /// Devuelve false si alguna lectura falló (esas teclas no cambian).
     bool checkKeys(DWIN_Key *const keys[], uint8_t count);
 
     // Manejo tipo encoder con dos teclas (Minus / Plus), con vuelta circular.
+
+    /// Sube o baja count entre minv y maxv con dos teclas (Minus / Plus), con vuelta circular.
     void keyEncoder(DWIN_Key &minus, DWIN_Key &plus,
                     uint32_t &count,
                     uint32_t minv, uint32_t maxv);
 
     // Acceso directo a un VP.
+
+    /// Avanzado: lee un VP directamente.
     bool readRegister(uint16_t vp, uint16_t &value);
+    /// Avanzado: lee count VPs seguidos desde vp.
     bool readRegisters(uint16_t vp, uint16_t count, uint16_t *values);
+    /// Avanzado: escribe un VP directamente.
     bool writeRegister(uint16_t vp, uint16_t value);
 
     // ===== Enlace =====
+
+    /// true si la pantalla responde.
     bool isOnline() const;
+    /// Avanzado: fallos de comunicación acumulados.
     uint32_t failureCount() const;
+    /// Avanzado: millis() de la última comunicación correcta.
     uint32_t lastSuccessMs() const;
+    /// Última página fijada con setPage().
     uint16_t currentPage() const;
 
-    // true una sola vez tras volver a comunicar con la DWIN.
+    /// true una sola vez tras volver a comunicar con la DWIN.
     bool reconnected();
 
-    // Fallos seguidos para considerar la pantalla sin enlace y periodo de
-    // reintento en ese estado (un intento cada retryMs).
+    /// Avanzado: fallos seguidos para considerar la pantalla sin enlace y periodo de
+    /// reintento en ese estado (un intento cada retryMs).
     void setOfflinePolicy(uint8_t failures, uint32_t retryMs);
 
-    // Espera tras cambiar el estado táctil (25 ms como en 1.x).
+    /// Avanzado: espera tras cambiar el estado táctil (25 ms como en 1.x).
     void setTouchDelay(uint16_t delayMs);
 
-    // Invalida la cache: todo se reenviará en la próxima llamada.
+    /// Avanzado: invalida la cache: todo se reenviará en la próxima llamada.
     void invalidateCache();
 
+    /// Último error en texto.
     const char *lastErrorString() const;
 
     // ===== Debug API =====
+
+    /// Activa la depuración por Serial (o por el Stream indicado, con su máscara DWIN_DBG_*).
     void setDebug(bool enable);
+    /// Activa la depuración por Serial (o por el Stream indicado, con su máscara DWIN_DBG_*).
     void setDebug(Stream &out, uint16_t mask = DWIN_DBG_ALL);
+    /// Avanzado: qué se depura: máscara DWIN_DBG_*.
     void setDebugMask(uint16_t mask);
+    /// Avanzado: máscara de depuración actual.
     uint16_t debugMask() const { return _dbgMask; }
 
 private:

@@ -9,7 +9,14 @@ const { existsSync, readdirSync, readFileSync } = require("fs");
 const { join, basename } = require("path");
 
 // Solo se ocultan los métodos marcados como internos en su nombre.
-const HIDDEN_METHOD = /Internal$/;
+const HIDDEN_METHOD = /Internal$|^(bool|int|void|char|float|double|explicit)$/;
+// Métodos que no son del programa final: la documentación /// del package empieza con
+// «Uso interno» o «Avanzado», o dice que los genera el HMI Designer. Van marcados con
+// avanzado: true y la lista inmediata del editor no los muestra.
+const AVANZADO = /^(Uso interno|Avanzado)|\(l[oa]s? genera/i;
+// Clases que el sketch declara él mismo y que son de uso final (decisión de JW Control,
+// 20/12/2026): pantallas DWIN, HTTPS propio y archivos de la microSD.
+const CLASES_FINALES = new Set(["JW_DWIN", "JWPLC_TLSClient", "JWPLCFile", "JWPLCDataLog"]);
 // JWPLC_LogicRuntime(_UI) es un proyecto aparte y pausado (CLAUDE.md de
 // platform-jwplc): no se ofrece.
 const HIDDEN_GLOBAL = /LogicRuntime/;
@@ -33,6 +40,8 @@ function headersOf(dir, out = []) {
 function stripComments(src) {
   return src
     .replace(/\/\*[\s\S]*?\*\//g, " ")
+    // Líneas del preprocesador (#if defined(ESP32)…): no son declaraciones.
+    .replace(/^[ \t]*#[^\n]*$/gm, "")
     .replace(/\/\/\/<[^\n]*/g, "")
     .replace(/(?:^[ \t]*\/\/\/[^\n]*\n)+/gm, (b) =>
       `// ${b.split("\n").map((l) => l.replace(/^[ \t]*\/\/\/\s?/, "").trim()).filter(Boolean).join(" ")}\n`)
@@ -89,7 +98,8 @@ function publicMethods(body, className) {
     if (!m || m[2] === className || m[2].startsWith("operator") || /^[A-Z_]+$/.test(m[2])) return;
     const ret = m[1].trim();
     if (!ret || /[=(]/.test(ret)) return;
-    out.push({ name: m[2], ret, params: parseParams(m[3]), ...(doc || lastDoc ? { doc: doc || lastDoc } : {}) });
+    const d = doc || lastDoc;
+    out.push({ name: m[2], ret, params: parseParams(m[3]), ...(d ? { doc: d } : {}), ...(d && AVANZADO.test(d) ? { avanzado: true } : {}) });
     doc = "";
     lastDoc = end === "{" ? "" : lastDoc;
   };
@@ -209,7 +219,32 @@ function buildApiCatalog(pkgTree) {
     }
   }
   functions.sort((a, b) => a.name.localeCompare(b.name));
-  return { pins, buttons, globals: globals.sort((a, b) => a.name.localeCompare(b.name)), functions };
+  // Clases que el sketch declara él mismo (JW_DWIN pantalla(...);, JWPLC_UIList lista;…):
+  // el editor reconoce la variable y ofrece los métodos de su clase.
+  const classes = [];
+  const clasesVistas = new Set();
+  for (const s of sources) {
+    for (const m of s.src.matchAll(/\b(?:class|struct)\s+((?:JW|DWIN_)\w*)\b[^;{]*\{/g)) {
+      const cls = m[1];
+      if (clasesVistas.has(cls) || !CLASES_FINALES.has(cls)) continue;
+      const body = classBody(s.src, cls);
+      if (!body) continue;
+      const members = publicMethods(body, cls)
+        .filter((f) => !HIDDEN_METHOD.test(f.name))
+        .map((f) => ({ ...f, signature: sig(f.name, f) }));
+      if (!members.length) continue;
+      clasesVistas.add(cls);
+      const byName = new Map();
+      for (const f of members) {
+        if (!byName.has(f.name)) byName.set(f.name, { ...f, signatures: [] });
+        byName.get(f.name).signatures.push(f.signature);
+      }
+      classes.push({ name: cls, header: basename(s.file), auto: autoHeaders.has(s.file), members: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+  }
+  classes.sort((a, b) => a.name.localeCompare(b.name));
+
+  return { pins, buttons, globals: globals.sort((a, b) => a.name.localeCompare(b.name)), classes, functions };
 }
 
 module.exports = { buildApiCatalog };

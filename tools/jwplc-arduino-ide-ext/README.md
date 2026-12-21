@@ -12,7 +12,14 @@ argumento en un sketch del **JWPLC Basic**, como hace el editor del JWPLC Sim:
 | `JWPLC_Buttons.pressed(` (y `isDown`, `released`…) | `BTN_LEFT`, `BTN_UP`, `BTN_RIGHT`, `BTN_ESC`, `BTN_OK`, `BTN_DOWN` |
 | `JWPLC_IO.input(` / `JWPLC_IO.output(` | `0`…`7` |
 | `JWPLC_Mo…` | los objetos del package (`JWPLC_ModbusRTU`, `JWPLC_WiFi`…); si su librería no está incluida, al elegirlo agrega el `#include` |
-| `JWPLC_ModbusRTU.` | sus métodos con firma y descripción en español |
+| `JWPLC_ModbusRTU.` | sus métodos de uso final, con firma y descripción en español |
+| `dwin.` (con `JW_DWIN dwin(...);` en el sketch) | los métodos de uso final de esa clase |
+
+Solo se ofrece lo que usa el programa final: los métodos cuya documentación `///` empieza con
+«Uso interno» o «Avanzado», o que genera el HMI Designer, no salen en esta lista (clangd los sigue
+mostrando cuando termina de cargar, porque en C++ son públicos). Las clases que el sketch declara
+y que se ofrecen son `JW_DWIN`, `JWPLC_TLSClient`, `JWPLCFile` y `JWPLCDataLog`
+(`CLASES_FINALES` en `lib/catalogo.js`).
 
 Los objetos y métodos salen de los headers del package de la placa elegida (publicado o
 `jwplc_local`), así que aparecen desde el primer momento, sin esperar a que clangd termine
@@ -36,7 +43,7 @@ En PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.arduinoIDE\plugins" | Out-Null
-Copy-Item .\jwplc-autocompletado-0.2.0.vsix "$env:USERPROFILE\.arduinoIDE\plugins\"
+Copy-Item .\jwplc-autocompletado-0.3.0.vsix "$env:USERPROFILE\.arduinoIDE\plugins\"
 ```
 
 Para quitarla, borrar el `.vsix` de esa carpeta y reabrir el IDE.

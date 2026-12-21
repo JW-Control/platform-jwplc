@@ -112,6 +112,7 @@ function textosDelSketch(doc) {
 const TIPO = {
   metodo: vscode.CompletionItemKind.Method,
   objeto: vscode.CompletionItemKind.Module,
+  clase: vscode.CompletionItemKind.Class,
   pin: vscode.CompletionItemKind.Constant,
   alias: vscode.CompletionItemKind.Variable,
   valor: vscode.CompletionItemKind.Constant,
@@ -132,7 +133,7 @@ function itemDe(s, rango, parentesisDespues) {
   }
   if (s.include) item.additionalTextEdits = [vscode.TextEdit.insert(new vscode.Position(0, 0), `#include <${s.include}>\n`)];
   if (rango) item.range = rango;
-  item.preselect = s.orden === 0 && s.kind !== "metodo" && s.kind !== "objeto";
+  item.preselect = s.orden === 0 && !["metodo", "objeto", "clase"].includes(s.kind);
   return item;
 }
 

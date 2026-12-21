@@ -119,3 +119,15 @@ test("si clangd ya trae la lista, la extensión no la repite", async () => {
   assert.equal(await pedir("void setup() {\n  JWPLC_ModbusRTU.|\n}", {}, "."), undefined);
   respuestaClangd = [];
 });
+
+test("clases finales declaradas en el sketch y sin métodos avanzados", async () => {
+  respuestaClangd = [];
+  const dwin = await pedir("#include <JW_DWIN.h>\nJW_DWIN dwin(transport);\nvoid loop() {\n  dwin.|\n}", {}, ".");
+  assert.ok(dwin.includes("sendValue") && dwin.includes("setPage"));
+  assert.ok(!dwin.includes("writeRegister") && !dwin.includes("withDebug"), "lo avanzado no aparece");
+  const rtu = await pedir("void loop() {\n  JWPLC_ModbusRTU.|\n}", {}, ".");
+  assert.ok(rtu.includes("readHoldingRegisters") && !rtu.includes("crc16") && !rtu.includes("setFrameGapUs"));
+  const botones = await pedir("void loop() {\n  JWPLC_Buttons.|\n}", {}, ".");
+  assert.ok(botones.includes("pressed") && !botones.includes("startTask") && !botones.includes("begin"));
+  assert.equal(await pedir("void loop() {\n  otra.|\n}", {}, "."), undefined);
+});

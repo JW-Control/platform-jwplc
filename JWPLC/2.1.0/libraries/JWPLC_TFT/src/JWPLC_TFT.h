@@ -144,24 +144,24 @@ public:
     /// true cuando la pantalla está lista para dibujar.
     bool isReady() const;
 
-    /// Modelo de panel detectado.
+    /// Avanzado: modelo de panel detectado.
     JWPLC_TFTPanel panel() const;
-    /// Datos del panel (tamaño, rotación…).
+    /// Avanzado: datos del panel (tamaño, rotación…).
     JWPLC_TFTPanelInfo panelInfo() const;
 
     /// Ancho de la pantalla en píxeles (320).
     int16_t width() const;
     /// Alto de la pantalla en píxeles (170).
     int16_t height() const;
-    /// Rotación de la pantalla.
+    /// Avanzado: rotación de la pantalla.
     uint8_t rotation() const;
 
-    /// Agrupa varias primitivas bajo un unico lock/transaccion SPI.
+    /// Avanzado: agrupa varias primitivas bajo un unico lock/transaccion SPI.
     /// JWPLC_Display usara esta ruta para los dirty passes.
     bool beginBatch(uint32_t timeoutMs = 50);
-    /// Termina el grupo de dibujo empezado con beginBatch().
+    /// Avanzado: termina el grupo de dibujo empezado con beginBatch().
     void endBatch();
-    /// true dentro de beginBatch()…endBatch().
+    /// Avanzado: true dentro de beginBatch()…endBatch().
     bool batchActive() const;
 
     /// Pinta toda la pantalla de un color (JWPLC_TFT_BLACK…).
@@ -282,7 +282,7 @@ public:
         uint16_t color,
         uint32_t timeoutMs = 50);
 
-    /// Envía un bloque w x h de píxeles RGB565 (valores nativos, como los de
+    /// Avanzado: envía un bloque w x h de píxeles RGB565 (valores nativos, como los de
     /// drawPixel) en una sola ventana SPI. Es la forma rápida de pintar una
     /// imagen o un framebuffer parcial: una transferencia en vez de un
     /// drawPixel por píxel.
@@ -296,13 +296,13 @@ public:
 
     // --- 0.4.0: recorte -------------------------------------------------
 
-    /// Limita el dibujo al rectángulo dado (coordenadas de pantalla). Sólo se
+    /// Avanzado: limita el dibujo al rectángulo dado (coordenadas de pantalla). Sólo se
     /// acepta dentro de beginBatch() de la misma tarea, y endBatch() lo quita
     /// siempre: así JWPLC_Display u otra tarea nunca heredan un recorte ajeno.
     bool setClipRect(int16_t x, int16_t y, int16_t w, int16_t h);
-    /// Quita el recorte de setClipRect().
+    /// Avanzado: quita el recorte de setClipRect().
     void resetClip();
-    /// true si hay un recorte activo.
+    /// Avanzado: true si hay un recorte activo.
     bool clipActive() const;
 
     // --- 0.4.0: líneas gruesas -----------------------------------------
@@ -447,50 +447,78 @@ public:
     JWPLC_TFTSprite(const JWPLC_TFTSprite &) = delete;
     JWPLC_TFTSprite &operator=(const JWPLC_TFTSprite &) = delete;
 
+    /// Reserva el sprite de width x height píxeles (colorDepth 16, 8, 4 o 1). false si no hay memoria.
     bool create(int16_t width, int16_t height, uint8_t colorDepth = 16);
+    /// Libera la memoria del sprite.
     void destroy();
+    /// true si el sprite tiene memoria reservada.
     bool created() const;
+    /// Ancho del sprite en píxeles.
     int16_t width() const;
+    /// Alto del sprite en píxeles.
     int16_t height() const;
+    /// Bits por píxel del sprite (16, 8, 4 o 1).
     uint8_t colorDepth() const;
 
-    // Sólo con colorDepth 4: asigna el color RGB565 del índice 0..15.
+    /// Sólo con colorDepth 4: asigna el color RGB565 del índice 0..15.
     void setPaletteColor(uint8_t index, uint16_t color);
 
+    /// Pinta todo el sprite de un color.
     void fill(uint16_t color);
+    /// Rectángulo relleno en x, y de w x h píxeles.
     void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color);
+    /// Borde de rectángulo en x, y de w x h píxeles.
     void drawRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color);
+    /// Rectángulo relleno con esquinas redondeadas (radius).
     void fillRoundRect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, uint16_t color);
+    /// Borde de rectángulo con esquinas redondeadas (radius).
     void drawRoundRect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t radius, uint16_t color);
+    /// Círculo relleno con centro en x, y.
     void fillCircle(int16_t x, int16_t y, int16_t radius, uint16_t color);
+    /// Borde de círculo con centro en x, y.
     void drawCircle(int16_t x, int16_t y, int16_t radius, uint16_t color);
+    /// Triángulo relleno con vértices (x0, y0), (x1, y1), (x2, y2).
     void fillTriangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t color);
+    /// Línea horizontal desde x, y de w píxeles.
     void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color);
+    /// Línea vertical desde x, y de h píxeles.
     void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color);
+    /// Línea de (x0, y0) a (x1, y1).
     void drawLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint16_t color);
     // En sprites de 16 y 8 bits el borde se suaviza contra `background`; en 4
     // y 1 bit se dibuja sin suavizado (los colores son índices).
+    /// Línea gruesa (width); en sprites de 16 y 8 bits el borde se suaviza contra background.
     void drawWideLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t width, uint16_t color, uint16_t background = JWPLC_TFT_BLACK);
+    /// Un píxel en x, y.
     void drawPixel(int16_t x, int16_t y, uint16_t color);
 
-    // 0.5.0: desplaza todo el contenido dx, dy píxeles (negativo = hacia la
-    // izquierda o hacia arriba) y rellena el hueco con fillColor. Es el
-    // scroll de región: se mueve lo ya dibujado, se pinta solo lo nuevo y se
-    // envía con push().
+    /// 0.5.0: desplaza todo el contenido dx, dy píxeles (negativo = hacia la
+    /// izquierda o hacia arriba) y rellena el hueco con fillColor. Es el
+    /// scroll de región: se mueve lo ya dibujado, se pinta solo lo nuevo y se
+    /// envía con push().
     void scroll(int16_t dx, int16_t dy, uint16_t fillColor = 0);
 
+    /// Fuente activa para print() y drawString(). Con FreeFonts el origen de print()/setCursor() es la línea base; drawString() con datum TOP_* no. Restaurar JWPLC_FONT_GLCD al terminar (JWPLC_Display dibuja en GLCD).
     void setFont(const JWPLC_TFTFont &font);
+    /// Color del texto; con dos colores, también el fondo (para borrar lo anterior).
     void setTextColor(uint16_t foreground, uint16_t background);
+    /// Color del texto; con dos colores, también el fondo (para borrar lo anterior).
     void setTextColor(uint16_t foreground);   // fondo transparente
+    /// Punto de anclaje de drawString(): DATUM_TOP_LEFT, DATUM_MIDDLE_CENTER…
     void setTextDatum(JWPLC_TFTDatum datum);
+    /// Tamaño del texto (1 = normal, 2 = doble…).
     void setTextSize(uint8_t size);
+    /// Dibuja texto en el sprite anclado en (x, y) según el datum. Devuelve el ancho dibujado.
     int16_t drawString(const char *text, int16_t x, int16_t y);
+    /// Ancho en píxeles que ocupará text con la fuente activa.
     int16_t textWidth(const char *text);
+    /// Alto en píxeles de la fuente activa.
     int16_t fontHeight();
 
-    // Envía el sprite a la TFT con su esquina en (x, y). Respeta el recorte
-    // activo. La variante con `transparent` no pinta ese color.
+    /// Envía el sprite a la TFT con su esquina en (x, y). Respeta el recorte
+    /// activo. La variante con `transparent` no pinta ese color.
     bool push(int16_t x, int16_t y, uint32_t timeoutMs = 50);
+    /// Envía el sprite a la TFT en (x, y) sin pintar el color transparent.
     bool push(int16_t x, int16_t y, uint16_t transparent, uint32_t timeoutMs);
 
 private:

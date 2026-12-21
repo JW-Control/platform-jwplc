@@ -204,12 +204,12 @@ public:
     uint8_t unitId() const;
     /// Puerto TCP del servidor (502 por defecto).
     uint16_t port() const;
-    /// Estado del servidor.
+    /// Avanzado: estado del servidor.
     JWPLCModbusTCPServerState serverState() const;
 
-    /// Tiempo máximo para recibir una trama completa (ms).
+    /// Avanzado: tiempo máximo para recibir una trama completa (ms).
     void setFrameTimeoutMs(uint32_t timeoutMs);
-    /// Tiempo máximo para recibir una trama completa (ms).
+    /// Avanzado: tiempo máximo para recibir una trama completa (ms).
     uint32_t frameTimeoutMs() const;
 
     // Cierre de conexiones inactivas (0 = nunca). Ver
@@ -275,9 +275,9 @@ public:
     void resetStats();
 
 #if JWPLC_MODBUS_TCP_ENABLE_PROFILE_HOOKS
-    /// Diagnóstico interno de tiempos.
+    /// Avanzado: diagnóstico interno de tiempos.
     JWPLCModbusTCPSchedulerProfile jwplcSchedulerProfile() const;
-    /// Diagnóstico interno: reinicia los tiempos.
+    /// Avanzado: diagnóstico interno: reinicia los tiempos.
     void jwplcSchedulerProfileReset();
 #endif
 

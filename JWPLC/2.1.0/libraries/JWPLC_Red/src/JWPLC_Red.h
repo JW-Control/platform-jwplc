@@ -94,25 +94,38 @@ public:
     JWPLC_RedClient &operator=(const JWPLC_RedClient &other);
     ~JWPLC_RedClient();
 
+    /// Conecta por TCP (por IP o por nombre) usando la red activa de JWPLC_Red. Devuelve 1 si conectó.
     int connect(IPAddress ip, uint16_t port) override;
+    /// Conecta por TCP (por IP o por nombre) usando la red activa de JWPLC_Red. Devuelve 1 si conectó.
     int connect(const char *host, uint16_t port) override;
+    /// Envía bytes por la conexión.
     size_t write(uint8_t b) override;
+    /// Envía bytes por la conexión.
     size_t write(const uint8_t *buf, size_t size) override;
+    /// Bytes recibidos listos para leer.
     int available() override;
+    /// Lee un byte (o un bloque en buf); -1 si no hay datos.
     int read() override;
+    /// Lee un byte (o un bloque en buf); -1 si no hay datos.
     int read(uint8_t *buf, size_t size) override;
+    /// Mira el siguiente byte sin sacarlo.
     int peek() override;
+    /// Espera a que salga lo enviado.
     void flush() override;
+    /// Cierra la conexión.
     void stop() override;
+    /// 1 si la conexión sigue abierta.
     uint8_t connected() override;
     operator bool() override;
     using Print::write;
 
-    // Red por la que va la conexión actual (RED_NONE si no hay).
+    /// Red por la que va la conexión actual (RED_NONE si no hay).
     uint8_t network();
 
     // Interno (JWPLC_RedServer).
+    /// Uso interno de la librería: no llamar desde el sketch.
     void adoptEthernetInternal(const EthernetClient &c);
+    /// Uso interno de la librería: no llamar desde el sketch.
     void adoptWiFiInternal(Client *c);
 
 private:
@@ -144,14 +157,21 @@ public:
     explicit JWPLC_RedServer(uint16_t port = 80);
     ~JWPLC_RedServer();
 
+    /// Empieza a escuchar en el puerto (por cable, WiFi o ambos según JWPLC_Red).
     void begin();
+    /// Empieza a escuchar en el puerto (por cable, WiFi o ambos según JWPLC_Red).
     void begin(uint16_t port);
+    /// Deja de escuchar.
     void end();
 
+    /// Cliente que se conectó y tiene datos (vacío si no hay): if (JWPLC_RedClient c = servidor.available()) …
     JWPLC_RedClient available();
 
+    /// Puerto en que escucha.
     uint16_t port();
+    /// true si escucha por cable.
     bool listeningEthernet();
+    /// true si escucha por WiFi.
     bool listeningWiFi();
 
 private:
@@ -185,28 +205,44 @@ public:
     JWPLC_RedUDP();
     ~JWPLC_RedUDP();
 
+    /// Abre el puerto UDP local. Devuelve 1 si quedó abierto.
     uint8_t begin(uint16_t port) override;
+    /// Cierra el puerto UDP.
     void stop() override;
 
+    /// Empieza un paquete hacia ip (o nombre) y puerto.
     int beginPacket(IPAddress ip, uint16_t port) override;
+    /// Empieza un paquete hacia ip (o nombre) y puerto.
     int beginPacket(const char *host, uint16_t port) override;
+    /// Envía el paquete armado. Devuelve 1 si salió.
     int endPacket() override;
+    /// Agrega bytes al paquete.
     size_t write(uint8_t b) override;
+    /// Agrega bytes al paquete.
     size_t write(const uint8_t *buf, size_t size) override;
     using Print::write;
 
+    /// Revisa si llegó un paquete: devuelve su tamaño (0 si no hay).
     int parsePacket() override;
+    /// Bytes que quedan por leer del paquete.
     int available() override;
+    /// Lee un byte (o un bloque en buf) del paquete.
     int read() override;
+    /// Lee un byte (o un bloque en buf) del paquete.
     int read(unsigned char *buf, size_t len) override;
+    /// Lee un byte (o un bloque en buf) del paquete.
     int read(char *buf, size_t len) override;
+    /// Mira el siguiente byte sin sacarlo.
     int peek() override;
+    /// Descarta lo que queda del paquete.
     void flush() override;
 
+    /// IP de quien envió el paquete.
     IPAddress remoteIP() override;
+    /// Puerto de quien envió el paquete.
     uint16_t remotePort() override;
 
-    // Red por la que quedó abierto (RED_NONE si no hay).
+    /// Red por la que quedó abierto (RED_NONE si no hay).
     uint8_t network();
 
 private:

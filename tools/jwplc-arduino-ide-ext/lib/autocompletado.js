@@ -132,6 +132,15 @@ function faltaInclude(g, textos) {
   return !textos.some((t) => re.test(sinComentarios(t)));
 }
 
+/** Clase final del catálogo con la que el sketch declaró la variable nombre (JW_DWIN dwin(...);). */
+function claseDeVariable(nombre, textos, catalogo) {
+  for (const c of catalogo.classes || []) {
+    const re = new RegExp(`\\b${escapar(c.name)}\\s*[&*]?\\s+(?:[A-Za-z_]\\w*\\s*(?:\\[[^\\]]*\\])?\\s*(?:\\([^;]*\\)|\\{[^;]*\\}|=[^,;]*)?\\s*,\\s*)*${escapar(nombre)}\\b`);
+    if (textos.some((t) => re.test(sinComentarios(t)))) return c;
+  }
+  return null;
+}
+
 /**
  * API del package (objetos JWPLC_* y sus métodos) desde el catálogo, sin esperar a clangd.
  * lineaAntes: la línea hasta el cursor. Devuelve { tipo, objeto?, items } o null.
@@ -141,13 +150,18 @@ function sugerenciasApi(lineaAntes, catalogo, textos) {
   if (/\/\/[^\n]*$/.test(lineaAntes) || (lineaAntes.split('"').length - 1) % 2 === 1) return null;
   const mem = lineaAntes.match(/\b([A-Za-z_]\w*)\s*\.\s*(\w*)$/);
   if (mem) {
-    const g = catalogo.globals.find((x) => x.name === mem[1]);
-    if (!g) return null;
+    // Objeto global del package (JWPLC_ModbusRTU.) o variable del sketch de una clase final (dwin.).
+    let g = catalogo.globals.find((x) => x.name === mem[1]);
+    if (!g) {
+      const cls = claseDeVariable(mem[1], textos, catalogo);
+      if (!cls) return null;
+      g = { ...cls, auto: true }; // si la variable está declarada, su #include ya está
+    }
     const include = faltaInclude(g, textos) ? g.header : null;
     return {
       tipo: "miembro",
       objeto: g.name,
-      items: g.members.map((m, i) => ({
+      items: g.members.filter((m) => !m.avanzado).map((m, i) => ({
         name: m.name, kind: "metodo", detail: m.signatures.join("\n"), doc: m.doc, orden: i, include,
         sinArgumentos: m.signatures.length === 1 && m.params.length === 0,
       })),
@@ -157,11 +171,18 @@ function sugerenciasApi(lineaAntes, catalogo, textos) {
   if (pal) {
     return {
       tipo: "global",
-      items: catalogo.globals.map((g, i) => ({
-        name: g.name, kind: "objeto", detail: g.cls, orden: i,
-        doc: faltaInclude(g, textos) ? `Objeto global del package. Al elegirlo se agrega #include <${g.header}>.` : "Objeto global del package: no se declara otro.",
-        include: faltaInclude(g, textos) ? g.header : null,
-      })),
+      items: [
+        ...catalogo.globals.map((g) => ({
+          name: g.name, kind: "objeto", detail: g.cls,
+          doc: faltaInclude(g, textos) ? `Objeto global del package. Al elegirlo se agrega #include <${g.header}>.` : "Objeto global del package: no se declara otro.",
+          include: faltaInclude(g, textos) ? g.header : null,
+        })),
+        ...(catalogo.classes || []).map((c) => ({
+          name: c.name, kind: "clase", detail: "clase (se declara en el sketch)",
+          doc: faltaInclude(c, textos) ? `Clase del package. Al elegirla se agrega #include <${c.header}>.` : "Clase del package.",
+          include: faltaInclude(c, textos) ? c.header : null,
+        })),
+      ].map((x, i) => ({ ...x, orden: i })),
     };
   }
   return null;

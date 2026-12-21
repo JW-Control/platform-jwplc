@@ -93,7 +93,7 @@ public:
     uint8_t slaveId() const;
     /// Velocidad configurada (baudios).
     uint32_t baudRate() const;
-    /// Velocidad real del puerto (baudios).
+    /// Avanzado: velocidad real del puerto (baudios).
     uint32_t effectiveBaudRate() const;
     /// Formato de trama (SERIAL_8N1…).
     uint32_t config() const;
@@ -101,25 +101,25 @@ public:
     // Selector publico de motor. ASYNC es el default del package.
     // Retorna false si se intenta cambiar durante una transaccion activa.
 
-    /// Motor de transacciones: ASYNC (por defecto, no bloquea) o SYNC. false si hay una transacción activa.
+    /// Avanzado: motor de transacciones: ASYNC (por defecto, no bloquea) o SYNC. false si hay una transacción activa.
     bool motor(JWPLCModbusMotor mode);
-    /// Motor de transacciones: ASYNC (por defecto, no bloquea) o SYNC. false si hay una transacción activa.
+    /// Avanzado: motor de transacciones: ASYNC (por defecto, no bloquea) o SYNC. false si hay una transacción activa.
     JWPLCModbusMotor motor() const;
-    /// true si el motor es ASYNC (no bloqueante).
+    /// Avanzado: true si el motor es ASYNC (no bloqueante).
     bool asyncMotor() const;
 
     // Compatibilidad historica en milisegundos.
 
-    /// Silencio entre tramas en ms (compatibilidad).
+    /// Avanzado: silencio entre tramas en ms (compatibilidad).
     void setFrameGapMs(uint16_t gapMs);
-    /// Silencio entre tramas en ms.
+    /// Avanzado: silencio entre tramas en ms.
     uint16_t frameGapMs() const;
 
     // Timing fino; el motor interno de framing usa microsegundos.
 
-    /// Silencio entre tramas en µs.
+    /// Avanzado: silencio entre tramas en µs.
     void setFrameGapUs(uint32_t gapUs);
-    /// Silencio entre tramas en µs.
+    /// Avanzado: silencio entre tramas en µs.
     uint32_t frameGapUs() const;
 
     // F3: seleccion de transporte TX. El default sigue siendo bloqueante
@@ -127,9 +127,9 @@ public:
 
     /// Avanzado: envío por cola (desactivado por defecto).
     void setQueuedTxEnabled(bool enabled);
-    /// true si el envío por cola está habilitado.
+    /// Avanzado: true si el envío por cola está habilitado.
     bool queuedTxEnabled() const;
-    /// true si el envío por cola está en uso.
+    /// Avanzado: true si el envío por cola está en uso.
     bool queuedTxActive() const;
 
     // H3B: ruta RX por bloques. Se mantiene desactivada por defecto hasta
@@ -137,7 +137,7 @@ public:
 
     /// Avanzado: recepción por bloques (desactivada por defecto).
     void setBulkRxEnabled(bool enabled);
-    /// true si la recepción por bloques está habilitada.
+    /// Avanzado: true si la recepción por bloques está habilitada.
     bool bulkRxEnabled() const;
 
     // H3C: framing estructural del Slave. Permite despachar requests locales
@@ -146,7 +146,7 @@ public:
 
     /// Avanzado: el esclavo responde sin esperar el silencio de fin de trama (desactivado por defecto).
     void setEarlyServerDispatchEnabled(bool enabled);
-    /// true si el despacho temprano del esclavo está habilitado.
+    /// Avanzado: true si el despacho temprano del esclavo está habilitado.
     bool earlyServerDispatchEnabled() const;
 
     // Mapas Slave. Coils y Discrete Inputs usan bits empaquetados LSB-first:
@@ -200,7 +200,7 @@ public:
 
     /// Atiende Modbus RTU: llamarlo en cada vuelta de loop(), sin delay().
     void task();
-    /// Igual que task() (compatibilidad).
+    /// Avanzado: igual que task() (compatibilidad).
     void poll();
 
     // API Master principal: inicia la transaccion y retorna de inmediato.
@@ -267,7 +267,7 @@ public:
     bool masterDone() const;
     /// Maestro: true si la última transacción salió bien.
     bool masterSucceeded() const;
-    /// Maestro: estado de la transacción.
+    /// Avanzado: maestro: estado de la transacción.
     JWPLCModbusMasterState masterState() const;
     /// Maestro: resultado de la última transacción (error o sin error).
     JWPLCModbusRTUError masterResult() const;
@@ -394,14 +394,14 @@ public:
 
     /// Avanzado: CRC por tabla en lugar de bit a bit.
     static void setCrcLookupEnabled(bool enabled);
-    /// true si el CRC usa tabla.
+    /// Avanzado: true si el CRC usa tabla.
     static bool crcLookupEnabled();
 
-    /// Calcula el CRC16 Modbus de data.
+    /// Avanzado: calcula el CRC16 Modbus de data.
     static uint16_t crc16(const uint8_t *data, size_t length);
-    /// true si el CRC al final de frame es correcto.
+    /// Avanzado: true si el CRC al final de frame es correcto.
     static bool checkCRC(const uint8_t *frame, size_t length);
-    /// Agrega el CRC16 al final de frame.
+    /// Avanzado: agrega el CRC16 al final de frame.
     static void appendCRC(uint8_t *frame, size_t payloadLength);
 
     /// Último error.

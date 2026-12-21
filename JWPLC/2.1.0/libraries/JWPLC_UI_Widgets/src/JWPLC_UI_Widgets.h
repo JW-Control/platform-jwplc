@@ -60,9 +60,13 @@ extern const JWPLC_UITheme JWPLC_UI_THEME_DARK;
 class JWPLC_UIRow
 {
 public:
+    /// Texto de la columna izquierda de la fila.
     void left(const char *text);   // columna izquierda
+    /// Texto de la columna izquierda de la fila.
     void left(const String &text);
+    /// Texto de la columna derecha, alineado a la derecha.
     void right(const char *text);  // columna derecha, alineada a la derecha
+    /// Texto de la columna derecha, alineado a la derecha.
     void right(const String &text);
 
 private:
@@ -83,29 +87,39 @@ class JWPLC_UIList
 {
 public:
 
+    /// Ubica la lista en x, y con ancho w y alto h (filas de 20 px por defecto).
     void begin(int16_t x, int16_t y, int16_t w, int16_t h,
                uint8_t rowHeight = 20,
                const JWPLC_UITheme &theme = JWPLC_UI_THEME_DARK);
 
+    /// Cantidad de filas y la función que da el texto de cada una: setRows(5, textoFila).
     void setRows(uint16_t count, JWPLC_UIRowText rowText);
+    /// Cantidad de filas de la lista.
     uint16_t rowCount() const { return _count; }
 
-    // ▲ ▼ mueven la selección (circular al pulsar, sin vuelta al mantener).
-    // Devuelve true si la selección cambió.
+    /// ▲ ▼ mueven la selección (circular al pulsar, sin vuelta al mantener).
+    /// Devuelve true si la selección cambió.
     bool handleKeys();
 
+    /// Fila elegida (0 = la primera).
     uint16_t selected() const { return _selected; }
+    /// Elige la fila index y la deja a la vista.
     void setSelected(uint16_t index);
 
+    /// Redibuja toda la lista en el próximo draw().
     void invalidate();               // redibuja todo en el próximo draw()
+    /// Redibuja solo la fila index en el próximo draw() (p. ej. al cambiar su valor).
     void invalidateRow(uint16_t index); // p. ej. al cambiar un valor
+    /// Dibuja lo que cambió (llamar en cada vuelta de la pantalla).
     void draw();
 
-    // Vuelve a pedir el texto de las filas visibles y redibuja solo las que
-    // cambiaron (valores en vivo sin parpadeo del resto de la lista).
+    /// Vuelve a pedir el texto de las filas visibles y redibuja solo las que
+    /// cambiaron (valores en vivo sin parpadeo del resto de la lista).
     void refreshChanged();
 
+    /// Filas que caben en pantalla.
     uint8_t visibleRows() const { return _visible; }
+    /// Índice de la primera fila visible.
     uint16_t firstVisible() const { return _top; }
 
 private:
@@ -150,22 +164,32 @@ class JWPLC_UIDigitEditor
 public:
     static const uint8_t MAX_DIGITS = 9;
 
+    /// Ubica el editor en x, y: cantidad de dígitos, decimales y unidad (p. ej. begin(10, 60, 4, 1, "s")).
     void begin(int16_t x, int16_t y,
                uint8_t digits, uint8_t decimals = 0,
                const char *unit = nullptr,
                const JWPLC_UITheme &theme = JWPLC_UI_THEME_DARK);
 
+    /// Valor mínimo y máximo permitidos (enteros escalados: 12.5 con 1 decimal = 125).
     void setRange(int32_t minValue, int32_t maxValue);
+    /// Fija el valor; también es el que restaura ESC.
     void setValue(int32_t value); // también fija el valor que restaura ESC
+    /// Valor actual (entero escalado: 125 = 12.5 con 1 decimal).
     int32_t value() const { return _value; }
+    /// Dígito elegido (0 = unidades).
     uint8_t cursor() const { return _cursor; } // 0 = dígito de las unidades
 
+    /// Atiende ◄ ► ▲ ▼ OK ESC: UI_EDIT_NONE, UI_EDIT_CHANGED, UI_EDIT_ACCEPTED o UI_EDIT_CANCELLED.
     JWPLC_UIEditResult handleKeys();
 
+    /// Redibuja todo el editor en el próximo draw().
     void invalidate();
+    /// Dibuja lo que cambió.
     void draw();
 
+    /// Ancho del editor en píxeles.
     int16_t width() const;
+    /// Alto del editor en píxeles.
     int16_t height() const { return CELL_H; }
 
 private:
@@ -206,16 +230,22 @@ enum JWPLC_UIDialogResult : uint8_t
 class JWPLC_UIDialog
 {
 public:
+    /// Abre el diálogo con título y mensaje: Sí/No (yesNo = true) o solo Aceptar.
     void open(const char *title, const char *message, bool yesNo = true,
               const JWPLC_UITheme &theme = JWPLC_UI_THEME_DARK);
+    /// Cierra el diálogo sin respuesta.
     void close() { _open = false; }
+    /// true mientras el diálogo está abierto.
     bool isOpen() const { return _open; }
-    // Deja el cursor en "No" (para confirmar acciones que borran o detienen).
+    /// Deja el cursor en "No" (para confirmar acciones que borran o detienen).
     void selectNo() { _choice = _yesNo ? 1 : 0; }
 
     // ◄ ► eligen, OK confirma, ESC equivale a No. Cierra el diálogo al
     // devolver UI_DIALOG_YES o UI_DIALOG_NO.
+
+    /// ◄ ► eligen, OK confirma, ESC = No: UI_DIALOG_NONE, UI_DIALOG_YES o UI_DIALOG_NO.
     JWPLC_UIDialogResult handleKeys();
+    /// Dibuja el diálogo si está abierto.
     void draw();
 
 private:
@@ -237,13 +267,16 @@ private:
 class JWPLC_UIToast
 {
 public:
+    /// Franja x, y, w, h donde aparecen los avisos (p. ej. el pie de la pantalla).
     void begin(int16_t x, int16_t y, int16_t w, int16_t h,
                const JWPLC_UITheme &theme = JWPLC_UI_THEME_DARK);
+    /// Muestra un aviso temporal: show("Guardado", 1500) (ms; color opcional).
     void show(const char *text, uint32_t durationMs = 1500, uint16_t color = 0);
+    /// true mientras el aviso se ve.
     bool visible() const { return _visible; }
 
-    // Dibuja el aviso al mostrarlo y borra la franja al vencer. Devuelve true
-    // en el ciclo en que se borró, para que la pantalla redibuje esa franja.
+    /// Dibuja el aviso al mostrarlo y borra la franja al vencer. Devuelve true
+    /// en el ciclo en que se borró, para que la pantalla redibuje esa franja.
     bool draw();
 
 private:
@@ -278,46 +311,63 @@ public:
 
     ~JWPLC_UITrend();
 
+    /// Ubica la gráfica en x, y, w, h con el rango minValue..maxValue.
     void begin(int16_t x, int16_t y, int16_t w, int16_t h,
                float minValue, float maxValue,
                const JWPLC_UITheme &theme = JWPLC_UI_THEME_DARK);
 
-    // Escala vertical a la izquierda con los valores de la rejilla (0, 25,
-    // 50, 75 y 100 % del rango) y de los umbrales. Ocupa 26 px del ancho.
+    /// Escala vertical a la izquierda con los valores de la rejilla (0, 25,
+    /// 50, 75 y 100 % del rango) y de los umbrales. Ocupa 26 px del ancho.
     void showScale(uint8_t decimals = 0);
 
-    // Canales en el orden de push(); el primero se dibuja encima.
+    /// Canales en el orden de push(); el primero se dibuja encima.
     bool addChannel(uint16_t color);
+    /// Cantidad de canales agregados.
     uint8_t channelCount() const { return _channels; }
 
-    // Línea horizontal punteada (umbral o consigna).
+    /// Línea horizontal punteada (umbral o consigna).
     bool addThreshold(float value, uint16_t color);
 
-    // Una muestra por canal, en el orden en que se agregaron.
+    /// Una muestra por canal, en el orden en que se agregaron.
     void push(float value1);
+    /// Una muestra por canal, en el orden en que se agregaron.
     void push(float value1, float value2);
+    /// Una muestra por canal, en el orden en que se agregaron.
     void push(float value1, float value2, float value3);
+    /// Último valor recibido por el canal (0, 1 o 2).
     float lastValue(uint8_t channel) const;
 
+    /// Borra el historial.
     void clear();      // borra el historial
+    /// Redibuja marco, rejilla e historial en el próximo draw().
     void invalidate(); // redibuja marco, rejilla e historial en el próximo draw()
+    /// Dibuja la columna nueva (o todo tras invalidate()).
     void draw();
 
-    // Columnas del área de trazado (= muestras visibles en una pantalla).
+    /// Columnas del área de trazado (= muestras visibles en una pantalla).
     int16_t plotWidth() const { return (int16_t)(_w - 2 - (_scale ? SCALE_W : 0)); }
 
     // Muestreo, grosor y auto-escala configurables
+
+    /// Intervalo entre muestras en ms.
     uint16_t sampleIntervalMs() const { return _sampleIntervalMs; }
+    /// Fija el intervalo entre muestras en ms.
     void setSampleIntervalMs(uint16_t ms) { _sampleIntervalMs = ms > 0 ? ms : 1000; }
 
+    /// Grosor de la línea (1 o 2 px).
     uint8_t lineWidth() const { return _lineWidth; }
+    /// Grosor de la línea: 1 o 2 px.
     void setLineWidth(uint8_t w) { _lineWidth = (w == 1) ? 1 : 2; }
 
+    /// true si el rango se ajusta solo a los valores.
     bool autoScale() const { return _autoScale; }
+    /// Ajusta el rango solo a los valores recibidos.
     void setAutoScale(bool enable) { _autoScale = enable; }
 
     // Consulta histórica desde tarjeta MicroSD por diezmado en streaming.
     // Utiliza un buffer de salida pre-reservado para no saturar la RAM.
+
+    /// Lee de la microSD outPoints puntos del archivo entre startSec y startSec + durationSec.
     bool querySDHistory(const char *filename, uint32_t startSec, uint32_t durationSec, float *outBuffer, uint16_t outPoints);
 
 private:
@@ -378,18 +428,27 @@ class JWPLC_UIKeyboard
 public:
     static const uint8_t MAX_TEXT = 32;
 
+    /// Teclado en pantalla desde la fila y (24 por defecto) hasta abajo.
     void begin(int16_t y = 24, const JWPLC_UITheme &theme = JWPLC_UI_THEME_DARK);
 
     // password = true muestra «*» en lugar del texto.
+
+    /// Abre el teclado: título, texto inicial, largo máximo y password (muestra «*»).
     void open(const char title[], const char initial[] = "", uint8_t maxLength = 16,
               bool password = false);
+    /// Cierra el teclado.
     void close() { _open = false; }
+    /// true mientras el teclado está abierto.
     bool isOpen() const { return _open; }
 
+    /// ◄ ► ▲ ▼ mueven, OK pulsa, ESC cancela: UI_EDIT_NONE, UI_EDIT_CHANGED, UI_EDIT_ACCEPTED o UI_EDIT_CANCELLED.
     JWPLC_UIEditResult handleKeys();
+    /// Texto escrito.
     const char *text() const { return _text; }
 
+    /// Redibuja todo el teclado en el próximo draw().
     void invalidate() { _full = true; }
+    /// Dibuja lo que cambió.
     void draw();
 
 private:
@@ -457,16 +516,21 @@ class JWPLC_UIQR
 public:
     static const uint8_t MAX_VERSION = 10;
 
-    // Devuelve false si el texto no cabe en la versión 10 con ese nivel.
+    /// Devuelve false si el texto no cabe en la versión 10 con ese nivel.
     bool setText(const char text[], uint8_t level = QR_LEVEL_M);
+    /// Borra el código QR.
     void clear() { _size = 0; }
 
+    /// Versión del QR calculado (1 a 10).
     uint8_t version() const { return (uint8_t)_version; }
+    /// Módulos por lado (0 = vacío).
     uint8_t size() const { return (uint8_t)_size; } // módulos por lado (0 = vacío)
+    /// true si el módulo x, y es oscuro.
     bool module(uint8_t x, uint8_t y) const;       // true = oscuro
 
-    // Lado total en píxeles con el margen, para centrarlo.
+    /// Lado total en píxeles con el margen, para centrarlo.
     int16_t drawSize(uint8_t scale) const { return (int16_t)((_size + 8) * scale); }
+    /// Dibuja el QR en x, y con scale píxeles por módulo (3 por defecto).
     void draw(int16_t x, int16_t y, uint8_t scale = 3);
 
 private:

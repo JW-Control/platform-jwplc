@@ -56,31 +56,45 @@ public:
     // El puerto ya debe estar iniciado (Serial.begin) por el sketch.
     explicit JW_DWIN_ModbusUSB(Stream &port, uint8_t slaveId = 1);
 
+    /// Tiempo máximo de espera de cada respuesta de la pantalla, en ms.
     void setTimeout(uint32_t timeoutMs) { _timeoutMs = timeoutMs; }
+    /// Tiempo máximo de espera de cada respuesta, en ms.
     uint32_t timeout() const { return _timeoutMs; }
+    /// ID Modbus de la pantalla DWIN.
     uint8_t slaveId() const { return _slaveId; }
 
+    /// Inicia el puerto (lo llama JW_DWIN.begin()).
     bool begin() override;
 
+    /// Lee count VPs desde vp (lo usa JW_DWIN).
     bool readRegisters(uint16_t vp, uint16_t count, uint16_t *destination) override;
+    /// Escribe un VP (lo usa JW_DWIN).
     bool writeRegister(uint16_t vp, uint16_t value) override;
+    /// Escribe count VPs desde vp (lo usa JW_DWIN).
     bool writeRegisters(uint16_t vp, uint16_t count, const uint16_t *source) override;
 
+    /// Último error de comunicación en texto.
     const char *lastErrorString() const override;
+    /// Último error de comunicación (JW_DWIN_USBError).
     JW_DWIN_USBError lastError() const { return _lastError; }
+    /// Última excepción Modbus que respondió la pantalla.
     uint8_t lastException() const { return _lastException; }
 
-    // Texto recibido fuera de los sobres. Leerlo seguido: available() y read()
-    // tambien procesan lo que haya llegado al puerto. Lo que se escribe en
-    // text() sale tal cual por el puerto.
+    /// Texto recibido fuera de los sobres. Leerlo seguido: available() y read()
+    /// tambien procesan lo que haya llegado al puerto. Lo que se escribe en
+    /// text() sale tal cual por el puerto.
     Stream &text() { return _text; }
 
-    // Procesa lo recibido sin esperar (lo llama text().available()).
+    /// Procesa lo recibido sin esperar (lo llama text().available()).
     void poll();
 
     // Contadores desde el arranque.
+
+    /// Sobres con largo o CRC inválido desde el arranque.
     uint32_t badEnvelopes() const { return _badEnvelopes; }  // largo o CRC invalido
+    /// Tramas recibidas sin pedido pendiente.
     uint32_t strayFrames() const { return _strayFrames; }    // tramas sin pedido pendiente
+    /// Bytes de texto perdidos por búfer lleno.
     uint32_t textOverflows() const { return _textOverflows; } // bytes de texto perdidos
 
 private:

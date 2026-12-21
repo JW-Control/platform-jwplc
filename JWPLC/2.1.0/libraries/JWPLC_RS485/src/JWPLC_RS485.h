@@ -59,33 +59,33 @@ public:
 
     /// Velocidad configurada (baudios).
     uint32_t baudRate() const;
-    /// Velocidad real del puerto (baudios).
+    /// Avanzado: velocidad real del puerto (baudios).
     uint32_t effectiveBaudRate() const;
     /// Formato de trama (SERIAL_8N1…).
     uint32_t config() const;
-    /// true si el transceptor cambia de dirección solo (hardware AutoDirection).
+    /// Avanzado: true si el transceptor cambia de dirección solo (hardware AutoDirection).
     bool autoDirection() const;
-    /// Diagnóstico: true si el UART usa el reloj APB.
+    /// Avanzado: diagnóstico: true si el UART usa el reloj APB.
     bool apbClockForced() const;
-    /// Diagnóstico: reloj del UART en texto.
+    /// Avanzado: diagnóstico: reloj del UART en texto.
     const char *clockSourceString() const;
-    /// Tamaño del búfer de envío (bytes).
+    /// Avanzado: tamaño del búfer de envío (bytes).
     size_t txBufferSize() const;
-    /// true si writeQueued() puede encolar sin esperar.
+    /// Avanzado: true si writeQueued() puede encolar sin esperar.
     bool queuedWriteSupported() const;
 
     /// millis() del último byte enviado o recibido.
     uint32_t lastActivityMs() const;
-    /// millis() del último byte recibido.
+    /// Avanzado: millis() del último byte recibido.
     uint32_t lastRxActivityMs() const;
-    /// millis() del último byte enviado.
+    /// Avanzado: millis() del último byte enviado.
     uint32_t lastTxActivityMs() const;
     /// true si hubo tráfico en los últimos windowMs ms.
     bool hasRecentActivity(uint32_t windowMs) const;
 
-    /// Pin RX del UART del RS-485.
+    /// Avanzado: pin RX del UART del RS-485.
     int8_t rxPin() const;
-    /// Pin TX del UART del RS-485.
+    /// Avanzado: pin TX del UART del RS-485.
     int8_t txPin() const;
 
     /// Bytes recibidos esperando lectura.
@@ -98,7 +98,7 @@ public:
     // Ruta RX por bloques. Lee hasta maxSize bytes actualmente disponibles
     // y agrupa la telemetria de actividad en una sola actualizacion.
 
-    /// Lee hasta maxSize bytes de lo recibido en buffer; devuelve cuántos leyó.
+    /// Avanzado: lee hasta maxSize bytes de lo recibido en buffer; devuelve cuántos leyó.
     size_t readAvailable(uint8_t *buffer, size_t maxSize);
 
     /// Envía un byte o un bloque por RS-485 (espera a que salga).
@@ -109,9 +109,9 @@ public:
     // Ruta aditiva para hardware AutoDirection. Encola y retorna sin flush.
     // Si el hardware no la soporta, cae de forma segura al write bloqueante.
 
-    /// Encola bytes para enviar sin esperar (si el hardware no puede, envía como write()).
+    /// Avanzado: encola bytes para enviar sin esperar (si el hardware no puede, envía como write()).
     size_t writeQueued(uint8_t data);
-    /// Encola bytes para enviar sin esperar (si el hardware no puede, envía como write()).
+    /// Avanzado: encola bytes para enviar sin esperar (si el hardware no puede, envía como write()).
     size_t writeQueued(const uint8_t *buffer, size_t size);
 
     using Print::write;

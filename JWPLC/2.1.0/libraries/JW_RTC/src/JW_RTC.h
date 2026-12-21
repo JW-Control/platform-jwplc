@@ -88,9 +88,9 @@ public:
 
     explicit JW_RTC(uint8_t address = DEFAULT_ADDRESS);
 
-    /// Arranca el reloj DS3231. En el JWPLC Basic, JWPLC_RTC ya viene iniciado por el core.
+    /// Avanzado: arranca el reloj DS3231. En el JWPLC Basic, JWPLC_RTC ya viene iniciado por el core.
     bool begin();
-    /// Arranca el reloj en otros pines I2C (otras placas).
+    /// Avanzado: arranca el reloj en otros pines I2C (otras placas).
     bool beginWithPins(uint8_t sdaPin, uint8_t sclPin, uint32_t frequencyHz = 400000UL);
     /// Velocidad del bus I2C (Hz).
     bool setClock(uint32_t frequencyHz);
@@ -115,7 +115,7 @@ public:
     bool isTimeValid();
     /// true si el reloj se detuvo (pila agotada o primer arranque).
     bool lostPower();
-    /// Borra el aviso de reloj detenido (después de ponerlo en hora).
+    /// Avanzado: borra el aviso de reloj detenido (después de ponerlo en hora).
     bool clearOscillatorStopFlag();
 
     /// Temperatura interna del reloj en °C.
@@ -131,32 +131,32 @@ public:
     /// Avanzado: fuerza una medición de temperatura.
     bool forceTemperatureConversion();
 
-    /// Salida de onda cuadrada SQW (Off, Hz1, Hz1024…).
+    /// Avanzado: salida de onda cuadrada SQW (Off, Hz1, Hz1024…).
     bool setSquareWave(SquareWaveMode mode, bool batteryBacked = false);
-    /// Activa o apaga la salida de 32 kHz.
+    /// Avanzado: activa o apaga la salida de 32 kHz.
     bool set32kHzOutput(bool enable);
-    /// Lee si la salida de 32 kHz está activa.
+    /// Avanzado: lee si la salida de 32 kHz está activa.
     bool get32kHzOutput(bool& enable);
 
-    /// Bajo nivel: registro de control.
+    /// Avanzado: bajo nivel: registro de control.
     bool readControl(uint8_t& value);
-    /// Bajo nivel: escribe el registro de control.
+    /// Avanzado: bajo nivel: escribe el registro de control.
     bool writeControl(uint8_t value);
-    /// Bajo nivel: cambia bits (mask) del registro de control.
+    /// Avanzado: bajo nivel: cambia bits (mask) del registro de control.
     bool updateControl(uint8_t mask, uint8_t value);
 
-    /// Bajo nivel: registro de estado.
+    /// Avanzado: bajo nivel: registro de estado.
     bool readStatus(uint8_t& value);
-    /// Bajo nivel: escribe el registro de estado.
+    /// Avanzado: bajo nivel: escribe el registro de estado.
     bool writeStatus(uint8_t value);
-    /// Bajo nivel: cambia bits (mask) del registro de estado.
+    /// Avanzado: bajo nivel: cambia bits (mask) del registro de estado.
     bool updateStatus(uint8_t mask, uint8_t value);
 
     /// Configura la alarma 1 (con segundos).
     bool setAlarm1(const Alarm1Config& cfg);
     /// Configura la alarma 2 (al minuto).
     bool setAlarm2(const Alarm2Config& cfg);
-    /// Habilita la señal de interrupción de las alarmas 1 y 2.
+    /// Avanzado: habilita la señal de interrupción de las alarmas 1 y 2.
     bool enableAlarmInterrupts(bool alarm1Enable, bool alarm2Enable);
 
     /// Lee si la alarma 1 se disparó.
@@ -199,7 +199,7 @@ public:
     /// Borra el último error.
     void clearError();
 
-    /// Texto de un error.
+    /// Avanzado: texto de un error.
     static const __FlashStringHelper* errorToString(Error error);
 
     /// Texto del último error, sin escribir «JW_RTC::» en el sketch:

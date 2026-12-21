@@ -51,19 +51,19 @@ public:
   JW_FRAM(int8_t cs, SPIClass *theSPI = &SPI, uint32_t freq = 1000000);
   JW_FRAM(int8_t clk, int8_t miso, int8_t mosi, int8_t cs);
 
-  /// Arranca la FRAM. En el JWPLC Basic, JWPLC_FRAM ya viene iniciada por el core.
+  /// Avanzado: arranca la FRAM. En el JWPLC Basic, JWPLC_FRAM ya viene iniciada por el core.
   bool begin(uint32_t forcedSizeBytes = 0);
 
   /// Tamaño de la FRAM en bytes (8192 en el JWPLC Basic).
   uint32_t size() const;
-  /// Bytes de dirección que usa el chip (2 o 3).
+  /// Avanzado: bytes de dirección que usa el chip (2 o 3).
   uint8_t addressSize() const;
   /// true si el rango addr..addr+len-1 cabe en la FRAM.
   bool isAddressValid(uint32_t addr, size_t len = 1) const;
 
   // API de bajo nivel (write enable manual)
 
-  /// Bajo nivel: habilita o bloquea la escritura (las funciones de alto nivel lo hacen solas).
+  /// Avanzado: bajo nivel: habilita o bloquea la escritura (las funciones de alto nivel lo hacen solas).
   bool writeEnable(bool enable);
   /// Bajo nivel: escribe un byte en addr (requiere writeEnable(true)).
   bool write8(uint32_t addr, uint8_t value);
@@ -74,13 +74,13 @@ public:
   /// Lee count bytes de addr en values.
   bool read(uint32_t addr, uint8_t *values, size_t count);
 
-  /// Lee el fabricante y el modelo del chip.
+  /// Avanzado: lee el fabricante y el modelo del chip.
   bool getDeviceID(uint8_t *manufacturerID, uint16_t *productID);
-  /// Bajo nivel: registro de estado del chip.
+  /// Avanzado: bajo nivel: registro de estado del chip.
   uint8_t getStatusRegister();
-  /// Bajo nivel: escribe el registro de estado (protección por bloques).
+  /// Avanzado: bajo nivel: escribe el registro de estado (protección por bloques).
   bool setStatusRegister(uint8_t value);
-  /// Bajo nivel: bytes de dirección del chip (2 o 3).
+  /// Avanzado: bajo nivel: bytes de dirección del chip (2 o 3).
   void setAddressSize(uint8_t nAddressSize);
 
   // API de alto nivel (write enable automático)
@@ -133,11 +133,11 @@ public:
   /// Uso interno: quita el bloqueo del bus SPI.
   void clearBusLockCallbacks();
 
-  /// Mensajes de diagnóstico por el puerto indicado, p. ej. JWPLC_FRAM.enableDebug(Serial).
+  /// Avanzado: mensajes de diagnóstico por el puerto indicado, p. ej. JWPLC_FRAM.enableDebug(Serial).
   void enableDebug(Stream &port);
-  /// Apaga los mensajes de diagnóstico.
+  /// Avanzado: apaga los mensajes de diagnóstico.
   void disableDebug();
-  /// true si los mensajes de diagnóstico están activos.
+  /// Avanzado: true si los mensajes de diagnóstico están activos.
   bool debugEnabled() const;
 
 private:

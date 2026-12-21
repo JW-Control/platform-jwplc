@@ -83,7 +83,7 @@ public:
 
     /// Atiende el cliente: llamarlo en cada vuelta de loop(), sin delay().
     void task();
-    /// Igual que task() (compatibilidad).
+    /// Avanzado: igual que task() (compatibilidad).
     void poll();
 
     // Lecturas de bits. Igual que JWPLC_ModbusRTU, el destino usa bytes
@@ -157,7 +157,7 @@ public:
     JWPLCModbusTCPClientError result() const;
     /// Código de excepción Modbus de la última respuesta (0 = ninguna).
     uint8_t exceptionCode() const;
-    /// ID de la última transacción.
+    /// Avanzado: ID de la última transacción.
     uint16_t transactionId() const;
     /// IP del servidor configurado.
     IPAddress serverIP() const;

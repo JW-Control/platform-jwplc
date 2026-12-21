@@ -47,32 +47,54 @@ public:
     ~JWPLC_TLSClient();
 
     // Conecta por nombre (necesario para verificar el certificado). Devuelve 1 si quedó cifrado.
+
+    /// Conecta con cifrado TLS: connect("servidor.com", 443). Devuelve 1 si quedó cifrado; por IP solo con setInsecure().
     int connect(const char *host, uint16_t port) override;
     // Por IP no se puede verificar el nombre del certificado: solo con setInsecure().
+
+    /// Conecta con cifrado TLS: connect("servidor.com", 443). Devuelve 1 si quedó cifrado; por IP solo con setInsecure().
     int connect(IPAddress ip, uint16_t port) override;
 
+    /// Envía bytes por la conexión cifrada.
     size_t write(uint8_t b) override;
+    /// Envía bytes por la conexión cifrada.
     size_t write(const uint8_t *buf, size_t size) override;
+    /// Bytes recibidos listos para leer.
     int available() override;
+    /// Lee un byte (o un bloque en buf); -1 si no hay datos.
     int read() override;
+    /// Lee un byte (o un bloque en buf); -1 si no hay datos.
     int read(uint8_t *buf, size_t size) override;
+    /// Mira el siguiente byte sin sacarlo; -1 si no hay datos.
     int peek() override;
+    /// Espera a que salga lo enviado.
     void flush() override;
+    /// Cierra la conexión y libera la memoria del TLS.
     void stop() override;
+    /// 1 si la conexión sigue abierta.
     uint8_t connected() override;
     operator bool() override;
     using Print::write;
 
     // Confianza. Por defecto: raíces de Let's Encrypt (ISRG X1, X2, YE, YR).
+
+    /// Usa otra CA en texto PEM (const char[] global que siga existiendo) en lugar de las raíces de Let's Encrypt.
     void setCACert(const char pem[]); // texto PEM con una o varias CA (debe seguir existiendo)
+    /// Vuelve a las raíces de Let's Encrypt que trae la librería (las de JW Cloud).
     void useDefaultCA();
+    /// NO verifica el certificado del servidor: solo para pruebas.
     void setInsecure();               // NO verifica el certificado: solo para pruebas
 
+    /// Tiempo máximo del saludo TLS en connect(), en ms (10000 por defecto).
     void setHandshakeTimeout(uint32_t ms);
 
+    /// Motivo del último fallo: TLS_OK, TLS_ERROR_NO_NETWORK, _HANDSHAKE, _CERTIFICATE, _MEMORY, _CA o _CLOSED.
     uint8_t lastError();
+    /// Motivo del último fallo en texto, para mostrarlo en pantalla o en Serial.
     const char *errorString();
     // Red por la que va la conexión (RED_ETHERNET, RED_WIFI o RED_NONE).
+
+    /// Red por la que va la conexión: RED_ETHERNET, RED_WIFI o RED_NONE.
     uint8_t network();
 
 private:
