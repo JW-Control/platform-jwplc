@@ -3,7 +3,7 @@
 JWPLC_ModbusRTUClass JWPLC_ModbusRTU;
 
 JWPLC_ModbusRTUClass::JWPLC_ModbusRTUClass()
-    : _impl(jwplcRs485Port())
+    : master(*this), slave(*this), _impl(jwplcRs485Port())
 {
 }
 
