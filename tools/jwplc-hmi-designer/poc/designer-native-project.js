@@ -9,6 +9,8 @@
   const HEADER_NAME = 'JWPLC_HMI_Generated.h';
   // Dentro de OpenPLC el «sketch» es la carpeta hmi/ del proyecto y no se desvincula.
   const openplc = window.JWPLCHMIHost?.mode === 'openplc';
+  // JWPLC Sim: el sketch vinculado es el abierto en el Sim; «Nuevo» no lo desvincula.
+  const hosted = openplc || window.JWPLCHMIHost?.mode === 'sim';
   let linked = null;
 
   function wait(ms) {
@@ -252,7 +254,7 @@
     });
 
     window.addEventListener('jwplc:sketch-unlinked', async () => {
-      const current = openplc ? await native.getLinkedSketch() : null;
+      const current = hosted ? await native.getLinkedSketch() : null;
       linked = current?.ok ? current : null;
       updateUi();
     });

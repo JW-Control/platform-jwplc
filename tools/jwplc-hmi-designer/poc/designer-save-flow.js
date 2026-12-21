@@ -357,6 +357,15 @@
     for (let i = 0; i < 60 && window.__jwplcNativeProjectLoaded === false; i++) await wait(50);
     await wait(300);
     if (baseline === null) markSaved();
+    // JWPLC Sim (pestaña «Pantalla»): la pestaña marca los cambios sin guardar.
+    const host = window.JWPLCHMIHost;
+    if (host?.mode === 'sim' && typeof host.setDirty === 'function') {
+      let last = null;
+      setInterval(() => {
+        const dirty = isDirty();
+        if (dirty !== last) host.setDirty((last = dirty));
+      }, 600);
+    }
   }
 
   window.JWPLCHMISaveFlow = { save, isDirty, markSaved, flushBaselineBeforeEdit, guardChanges };

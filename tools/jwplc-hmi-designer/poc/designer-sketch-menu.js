@@ -29,6 +29,9 @@
   const HEADER_NAME = 'JWPLC_HMI_Generated.h';
   const native = window.JWPLCHMINative?.isNative ? window.JWPLCHMINative : null;
   const openplc = window.JWPLCHMIHost?.mode === 'openplc';
+  // Dentro del JWPLC Sim (pestaña «Pantalla», alpha.21) el sketch es el que
+  // está abierto en el Sim: no se elige ni se crea otro desde aquí.
+  const sim = window.JWPLCHMIHost?.mode === 'sim';
   const target = (info) => (openplc ? `el proyecto OpenPLC «${info.name}»` : `el sketch «${info.name}»`);
 
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -311,7 +314,19 @@
     menu = document.createElement('div');
     menu.className = 'sketch-menu';
     menu.setAttribute('role', 'menu');
-    menu.innerHTML = openplc && info ? `
+    menu.innerHTML = sim ? (info ? `
+      <div class="sketch-menu-head">
+        <strong>${escape(info.name)}</strong>
+        ${info.path ? `<small title="${escape(info.path)}">${escape(info.path)}</small>` : ''}
+        <div class="sketch-menu-files">
+          <span class="${info.headerExists ? 'is-on' : ''}">${info.headerExists ? '✓' : '—'} ${HEADER_NAME}</span>
+          <span class="${info.projectExists ? 'is-on' : ''}">${info.projectExists ? '✓' : '—'} ${escape(info.projectFile)}</span>
+        </div>
+      </div>
+      ${menuItem('open-project', '⟲', 'Recargar HMI guardado', info.projectExists ? escape(info.projectFile) : 'Todavía no hay .jwhmi: usa «Escribir en sketch»', !info.projectExists)}
+      ${menuItem('open-ino', '⧉', 'Ver el programa', 'Pestaña Programa del Sim')}
+      ${menuItem('open-folder', '🗀', 'Abrir carpeta', 'Explorador de archivos')}` : `
+      ${menuItem('none', 'ⓘ', 'Sin sketch abierto', 'Abre o crea un sketch C++ en el Sim', true)}`) : openplc && info ? `
       <div class="sketch-menu-head">
         <strong>OpenPLC · ${escape(info.name)}</strong>
         ${info.path ? `<small title="${escape(info.path)}">${escape(info.path)}</small>` : ''}
@@ -356,7 +371,7 @@
         } else if (action === 'open-ino') {
           const result = await backend.openIno();
           if (!result?.ok) throw new Error(result?.error || 'No se pudo abrir el .ino.');
-          toast('Abriendo el sketch en el Arduino IDE…', 'ok');
+          if (!sim) toast('Abriendo el sketch en el Arduino IDE…', 'ok');
         } else if (action === 'open-folder') {
           const result = await backend.openFolder();
           if (!result?.ok) throw new Error(result?.error || 'No se pudo abrir la carpeta.');
@@ -387,7 +402,7 @@
       link.classList.toggle('linked', Boolean(info));
       link.setAttribute('aria-haspopup', 'menu');
       link.classList.toggle('sketch-menu-button', Boolean(info));
-      link.title = info ? `Sketch vinculado${info.path ? `: ${info.path}` : ''} · clic para abrir el menú` : 'Elegir un sketch Arduino existente o crear uno nuevo';
+      link.title = info ? `Sketch vinculado${info.path ? `: ${info.path}` : ''} · clic para abrir el menú` : sim ? 'Abre o crea un sketch C++ en el Sim' : 'Elegir un sketch Arduino existente o crear uno nuevo';
     }
     const status = document.getElementById('sketchLinkStatus');
     if (status) {
@@ -457,7 +472,7 @@
   window.addEventListener('jwplc:sketch-unlinked', async () => {
     closeMenu();
     // En OpenPLC «Nuevo» no desvincula: la carpeta hmi/ sigue siendo el destino.
-    refreshButtons(openplc ? await backend.info().catch(() => null) : null);
+    refreshButtons(openplc || sim ? await backend.info().catch(() => null) : null);
   });
 
   window.JWPLCHMISketchMenu = {
