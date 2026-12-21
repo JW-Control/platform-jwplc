@@ -23,6 +23,9 @@
   CreateDirectory "$PROFILE\.arduinoIDE\plugins"
   Delete "$PROFILE\.arduinoIDE\plugins\jwplc-hmi-launcher-*.vsix"
   CopyFiles /SILENT "$INSTDIR\resources\installer\jwplc-hmi-launcher-*.vsix" "$PROFILE\.arduinoIDE\plugins"
+  ; Autocompletado del JWPLC Basic (alpha.21). Borra también una copia manual sin versión.
+  Delete "$PROFILE\.arduinoIDE\plugins\jwplc-autocompletado*.vsix"
+  CopyFiles /SILENT "$INSTDIR\resources\installer\jwplc-autocompletado-*.vsix" "$PROFILE\.arduinoIDE\plugins"
 
   ; API estable usada por la extensión para localizar el Designer instalado.
   WriteRegExpandStr HKCU "Environment" "JWPLC_HMI_DESIGNER_HOME" "$INSTDIR"
@@ -39,6 +42,7 @@
 !macro customUnInstall
   ; La extensión forma parte del producto: el desinstalador la retira también.
   Delete "$PROFILE\.arduinoIDE\plugins\jwplc-hmi-launcher-*.vsix"
+  Delete "$PROFILE\.arduinoIDE\plugins\jwplc-autocompletado*.vsix"
 
   DeleteRegValue HKCU "Environment" "JWPLC_HMI_DESIGNER_HOME"
   DeleteRegKey HKCU "Software\Classes\jwplc-hmi"

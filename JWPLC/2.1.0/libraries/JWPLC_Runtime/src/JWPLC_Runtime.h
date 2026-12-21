@@ -35,8 +35,8 @@ static const uint8_t RUNTIME_DEMO_ESCALONADO = 2;
 class JWPLC_RuntimeClass
 {
 public:
-    // Activa el modo Runtime: lee el programa de la FRAM, aplica la política
-    // de arranque y toma las salidas Q, la botonera y la pantalla USER.
+    /// Activa el modo Runtime: lee el programa de la FRAM, aplica la política
+    /// de arranque y toma las salidas Q, la botonera y la pantalla USER.
     bool begin();
 
     // Si la FRAM no tiene programa, carga un programa de ejemplo (útil para
@@ -46,31 +46,47 @@ public:
     //                              con dos TON, sin entradas
     //   RUNTIME_DEMO_ESCALONADO    «Escalonado»: con I1, Q1 y Q2 se encienden
     //                              a 1 y 2 s (dos TON)
+
+    /// Si la FRAM no tiene programa, carga un ejemplo: RUNTIME_DEMO_FERIA, RUNTIME_DEMO_INTERMITENTE o RUNTIME_DEMO_ESCALONADO.
     void loadDemoIfEmpty(bool enable, uint8_t demo = RUNTIME_DEMO_FERIA);
 
-    // Como loadDemoIfEmpty(), pero también reemplaza el programa de la FRAM
-    // si es otro (por nombre): al subir el ejemplo se ve ese programa aunque
-    // la placa tuviera la «Demo feria». Si la FRAM ya lo tiene, se conserva
-    // tal cual (parámetros cambiados en el panel incluidos).
+    /// Como loadDemoIfEmpty(), pero también reemplaza el programa de la FRAM
+    /// si es otro (por nombre): al subir el ejemplo se ve ese programa aunque
+    /// la placa tuviera la «Demo feria». Si la FRAM ya lo tiene, se conserva
+    /// tal cual (parámetros cambiados en el panel incluidos).
     void loadDemo(uint8_t demo);
 
+    /// Pone el programa en marcha (RUN).
     void run();
+    /// Detiene el programa (STOP).
     void stop();
+    /// true si el programa está en marcha.
     bool isRunning() const;
 
     // Valores del programa en marcha, para Serial, Modbus o la página HMI.
+
+    /// Entrada I1..I8 del programa en marcha.
     bool input(uint8_t number) const;  // I1..I8
+    /// Salida Q1..Q8 del programa en marcha.
     bool output(uint8_t number) const; // Q1..Q8
+    /// Marca M1..M8 del programa en marcha.
     bool marker(uint8_t number) const; // M1..M8
+    /// Salida del bloque B01.. del programa.
     bool block(uint8_t number) const;  // salida del bloque B01..
+    /// Tiempo transcurrido (s) del temporizador número number.
     float blockSeconds(uint8_t number) const; // tiempo transcurrido de un temporizador (s)
+    /// Cuenta del contador número number.
     int32_t counter(uint8_t number) const;    // cuenta de un contador
+    /// Cantidad de bloques del programa.
     uint8_t blockCount() const;
 
     // Página HMI: la registra el header que genera el HMI Designer en un
     // proyecto «Runtime» (dentro de jwplcRuntimeHMISetup). No hace falta
     // llamarla desde el sketch.
+
+    /// Uso interno: lo llama el header que genera el HMI Designer en un proyecto Runtime.
     void setHMI(const JWPLC_UIField fields[], uint8_t count, uint8_t pages);
+    /// true si el programa tiene página HMI.
     bool hasHMI() const;
 
 private:

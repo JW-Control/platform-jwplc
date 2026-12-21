@@ -79,36 +79,51 @@ public:
     JWPLC_EthernetClass();
 
     // Configuración base del hardware.
+
+    /// Uso interno: pines del W5500 (CS y reset). El JWPLC Basic ya trae los correctos.
     void configure(
         uint8_t csPin = JWPLC_ETH_CS,
         uint8_t resetPin = JWPLC_ETH_RESET_PIN);
 
+    /// Uso interno: pin de reset del W5500.
     void setResetPin(uint8_t resetPin);
+    /// Avanzado: usa esta MAC (6 bytes) en lugar de la propia del equipo.
     void setMac(const uint8_t mac[6]);
+    /// Avanzado: vuelve a la MAC propia del equipo.
     void useDefaultMac();
 
+    /// Pide la IP al router (DHCP). Es lo que se usa por defecto.
     void useDHCP();
+    /// IP fija: IP del equipo, DNS, puerta de enlace y máscara, p. ej. IPAddress(192, 168, 1, 50).
     void setStaticIP(
         IPAddress localIP,
         IPAddress dnsIP,
         IPAddress gatewayIP,
         IPAddress subnetMask);
 
+    /// Avanzado: tiempos de espera del DHCP y de respuesta del W5500 (ms).
     void setTimeouts(uint32_t dhcpTimeoutMs, uint32_t responseTimeoutMs);
+    /// Avanzado: reintentos del W5500 antes de dar un envío por perdido.
     void setRetransmissionCount(uint8_t count);
 
-    // Probe físico rápido: prepara SPI/W5500 y consulta hardware/link
-    // sin solicitar DHCP ni configurar una IP útil.
+    /// Avanzado: probe físico rápido: prepara SPI/W5500 y consulta hardware/link
+    /// sin solicitar DHCP ni configurar una IP útil.
     bool probeHardware();
 
     // Servicio cooperativo usado por el autoload del runtime.
     // Cada llamada realiza sólo un paso corto y retorna. En modo DHCP incluye
     // adquisición inicial y mantenimiento renew/rebind cooperativo del lease.
+
+    /// Uso interno: el core lo llama solo para mantener la red.
     void service();
 
     // Inicialización completa síncrona. Se conserva por compatibilidad.
+
+    /// Avanzado: arranque síncrono (se conserva por compatibilidad): con el core no hace falta llamarlo.
     bool begin();
+    /// Avanzado: arranque síncrono (se conserva por compatibilidad): con el core no hace falta llamarlo.
     bool begin(const uint8_t mac[6]);
+    /// Avanzado: arranque síncrono (se conserva por compatibilidad): con el core no hace falta llamarlo.
     bool begin(
         IPAddress localIP,
         IPAddress dnsIP,
@@ -117,35 +132,60 @@ public:
 
     // Mantenimiento DHCP síncrono legado. Se conserva por compatibilidad para
     // llamadas explícitas del usuario; el autoload service() usa maintainAsync().
+
+    /// Avanzado: mantenimiento DHCP síncrono (compatibilidad): con el core no hace falta.
     int maintain();
 
     // Estado general.
+
+    /// true si el Ethernet está habilitado.
     bool isEnabled() const;
+    /// Avanzado: true si ya se intentó arrancar la red.
     bool isBeginAttempted() const;
+    /// true cuando la red está lista: cable conectado e IP asignada.
     bool isReady() const;
+    /// Avanzado: true mientras se configura la red (por ejemplo esperando DHCP).
     bool isBusy() const;
+    /// true si el chip W5500 responde.
     bool hardwarePresent();
+    /// true si el cable de red está conectado (hay enlace).
     bool linkUp();
 
+    /// Avanzado: estado del chip de red (EthernetW5500, EthernetNoHardware…).
     EthernetHardwareStatus hardwareStatus();
+    /// Estado del enlace: LinkON, LinkOFF o Unknown.
     EthernetLinkStatus linkStatus();
 
+    /// IP del equipo.
     IPAddress localIP();
+    /// Máscara de red.
     IPAddress subnetMask();
+    /// Puerta de enlace (router).
     IPAddress gatewayIP();
+    /// Servidor DNS.
     IPAddress dnsServerIP();
 
+    /// Avanzado: modo de IP: DHCP o fija.
     JWPLCEthernetMode mode() const;
+    /// Avanzado: estado interno del arranque de la red.
     JWPLCEthernetRuntimeState runtimeState() const;
+    /// Último error de la red.
     JWPLCEthernetError lastError() const;
+    /// Último error de la red en texto.
     const char *lastErrorString() const;
+    /// Estado de la red en texto, para Serial o la pantalla.
     const char *statusString();
+    /// Avanzado: código corto de diagnóstico de la red (el que se ve en la pantalla de estado).
     const char *diagnosticCode() const;
 
+    /// MAC del equipo (6 bytes).
     const uint8_t *mac() const;
+    /// Avanzado: pin CS del W5500.
     uint8_t csPin() const;
+    /// Avanzado: pin de reset del W5500.
     uint8_t resetPin() const;
 
+    /// Imprime el estado de la red, p. ej. JWPLC_Ethernet.printStatus(Serial).
     void printStatus(Stream &out);
 
 private:

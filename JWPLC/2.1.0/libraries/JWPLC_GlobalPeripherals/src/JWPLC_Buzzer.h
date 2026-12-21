@@ -34,29 +34,33 @@ struct JWPLC_BuzzerNote
 class JWPLC_BuzzerClass
 {
 public:
-    // Volumen 0..255 (0 = mudo). Se puede llamar antes del primer sonido.
+    /// Volumen 0..255 (0 = mudo). Se puede llamar antes del primer sonido.
     void setVolume(uint8_t level);
+    /// Volumen actual 0..255 (0 = mudo).
     uint8_t volume() const;
 
-    // Silencio global sin perder el volumen configurado.
+    /// Silencio global sin perder el volumen configurado.
     void setEnabled(bool enabled);
+    /// true si el buzzer no está silenciado con setEnabled(false).
     bool enabled() const;
 
-    // Nota única no bloqueante. durMs = 0 suena hasta stop().
+    /// Nota única no bloqueante. durMs = 0 suena hasta stop().
     bool tone(uint16_t freq, uint16_t durMs);
 
-    // Pitido corto (2 kHz por defecto).
+    /// Pitido corto (2 kHz por defecto).
     bool beep(uint16_t durMs = 60, uint16_t freq = 2000);
 
-    // Melodía no bloqueante. notes debe seguir vivo mientras suene (const
-    // global o static). speedPercent: 100 normal, 80 más lento, 120 más rápido.
-    // Cada nota suena el 90 % de su duración y calla el 10 % restante.
+    /// Melodía no bloqueante. notes debe seguir vivo mientras suene (const
+    /// global o static). speedPercent: 100 normal, 80 más lento, 120 más rápido.
+    /// Cada nota suena el 90 % de su duración y calla el 10 % restante.
     bool play(const JWPLC_BuzzerNote *notes, size_t count, bool loop = false, uint16_t speedPercent = 100);
 
-    // Detiene la melodía y cualquier nota.
+    /// Detiene la melodía y cualquier nota.
     void stop();
 
+    /// true mientras suena una melodía de play().
     bool isPlaying() const; // melodía en curso
+    /// true mientras suena una melodía o una nota (tone/beep).
     bool isBusy() const;    // melodía o nota sonando
 };
 

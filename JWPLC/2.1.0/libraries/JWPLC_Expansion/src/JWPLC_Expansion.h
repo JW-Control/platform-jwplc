@@ -24,19 +24,31 @@ class JWPLC_ExpansionSlaveClass
 {
 public:
     // Configuración de su FRAM (o de fábrica: ID 247, 115200 8N1).
+
+    /// Arranca como módulo de expansión: sin argumentos usa la configuración de su FRAM (de fábrica ID 247, 115200 8N1); con (id, baudios, config) la fija desde el sketch.
     bool begin();
     // Configuración fija desde el sketch: el maestro la lee pero no la cambia.
+
+    /// Arranca como módulo de expansión: sin argumentos usa la configuración de su FRAM (de fábrica ID 247, 115200 8N1); con (id, baudios, config) la fija desde el sketch.
     bool begin(uint8_t id, uint32_t baud, uint32_t config);
 
     // Antes de begin(id, ...): estado seguro de la salida q (1..8) y tiempo
     // sin el maestro (1000..5000 ms) tras el que se aplica.
+
+    /// Antes de begin(id, ...): estado seguro (SAFE_ON/SAFE_OFF…) de la salida q (1..8) si se corta el maestro.
     void setSafeState(uint8_t q, uint8_t mode);
+    /// Tiempo sin el maestro (1000..5000 ms) tras el que se aplica el estado seguro.
     void setWatchdog(uint16_t ms);
 
+    /// ID Modbus del módulo.
     uint8_t id() const;
+    /// true si la configuración la fijó el sketch y el maestro no la puede cambiar.
     bool locked() const;
+    /// true mientras el maestro se comunica con el módulo.
     bool linked() const;
+    /// true si se aplicó el estado seguro (sin maestro).
     bool safeActive() const;   // estado seguro aplicado (sin maestro)
+    /// Salidas actuales (bit 0 = Q1).
     uint8_t outputs() const;   // salidas actuales (bit 0 = Q1)
 
 private:

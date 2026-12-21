@@ -29,7 +29,10 @@ if (-not (Test-Path -LiteralPath $launcherBuilder -PathType Leaf)) {
     $launcherBuilder = Join-Path $root 'Build-ArduinoIDE-Launcher.ps1'
 }
 
-foreach ($required in @($packageJson, $packageLock, $installerNsh, $sourceIcon, $launcherBuilder)) {
+# Extensión JWPLC Autocompletado (alpha.21): viaja en el mismo Setup que el launcher.
+$autocompletadoBuilder = Join-Path $root '..\jwplc-arduino-ide-ext\Build-Vsix.ps1'
+
+foreach ($required in @($packageJson, $packageLock, $installerNsh, $sourceIcon, $launcherBuilder, $autocompletadoBuilder)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Falta un archivo requerido para generar el Setup Alpha11: $required"
     }
@@ -71,6 +74,15 @@ if (-not $vsix) {
 }
 
 Write-Host "VSIX incluido: $($vsix.FullName)" -ForegroundColor DarkGray
+
+$autocompletadoOutput = @(& $autocompletadoBuilder -OutputDirectory $electronBuild)
+$vsixAutocompletado = Get-ChildItem -LiteralPath $electronBuild -Filter 'jwplc-autocompletado-*.vsix' -File |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1
+if (-not $vsixAutocompletado) {
+    throw 'No se generó el VSIX JWPLC Autocompletado requerido por el Setup.'
+}
+Write-Host "VSIX incluido: $($vsixAutocompletado.FullName)" -ForegroundColor DarkGray
 
 Push-Location $electronRoot
 try {

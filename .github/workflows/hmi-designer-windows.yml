@@ -13,6 +13,7 @@ on:
       - tools/jwplc-hmi-designer/arduino-ide-launcher/**
       - tools/jwplc-hmi-designer/assets/**
       - tools/jwplc-hmi-designer/scripts/**
+      - tools/jwplc-arduino-ide-ext/**
       - .github/workflows/hmi-designer-windows.yml
   workflow_call:
     inputs:

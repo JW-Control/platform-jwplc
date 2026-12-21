@@ -43,28 +43,46 @@ class JWPLC_HTTPClass
 {
 public:
     // Inicia la petición (no espera). false si hay otra en curso o la URL no sirve.
+
+    /// Inicia una petición GET (no espera). false si hay otra en curso o la URL no sirve.
     bool get(const char url[]);
+    /// Inicia una petición GET (no espera). false si hay otra en curso o la URL no sirve.
     bool get(const String &url);
+    /// Inicia una petición POST con body (no espera). false si hay otra en curso o la URL no sirve.
     bool post(const char url[], const char body[], const char contentType[] = "application/json");
+    /// Inicia una petición POST con body (no espera). false si hay otra en curso o la URL no sirve.
     bool post(const String &url, const String &body, const char contentType[] = "application/json");
 
-    // Cabeceras extra para las próximas peticiones (por ejemplo "Authorization", "Bearer abc").
+    /// Cabeceras extra para las próximas peticiones (por ejemplo "Authorization", "Bearer abc").
     bool setHeader(const char name[], const char value[]);
+    /// Quita las cabeceras extra.
     void clearHeaders();
-    // Tiempo máximo para conectar y recibir la respuesta (2 a 60 s; 10 s por defecto).
+    /// Tiempo máximo para conectar y recibir la respuesta (2 a 60 s; 10 s por defecto).
     void setTimeout(uint32_t ms);
+    /// Tamaño máximo de la respuesta que se guarda (bytes).
     void setMaxResponse(uint16_t bytes);
+    /// Certificado CA en PEM para HTTPS con verificación (debe seguir existiendo).
     void setCACert(const char pem[]);
+    /// HTTPS sin verificar el certificado (solo pruebas).
     void setInsecure();
 
+    /// true mientras la petición está en curso.
     bool busy();
+    /// true una vez cuando la petición terminó (bien o mal).
     bool done();
+    /// true si la última petición respondió 2xx.
     bool ok();
+    /// Código HTTP de la última respuesta (200, 404…); negativo si falló la conexión.
     int code();
+    /// Cuerpo de la última respuesta.
     String response();
+    /// Valor de la clave key en la respuesta JSON, como texto.
     String jsonValue(const char key[]);
+    /// Valor numérico de la clave key en la respuesta JSON.
     float jsonNumber(const char key[]);
+    /// Error de la última petición en texto.
     const char *errorString();
+    /// Peticiones hechas desde el arranque.
     uint32_t requestCount();
 
 private:

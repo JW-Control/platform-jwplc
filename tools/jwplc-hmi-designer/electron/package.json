@@ -40,7 +40,8 @@
         "from": "build",
         "to": "installer",
         "filter": [
-          "jwplc-hmi-launcher-*.vsix"
+          "jwplc-hmi-launcher-*.vsix",
+          "jwplc-autocompletado-*.vsix"
         ]
       }
     ],
