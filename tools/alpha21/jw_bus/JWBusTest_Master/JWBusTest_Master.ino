@@ -687,7 +687,13 @@ void loop()
     if (!JWB_QUIET && now - lastPrintMs >= 10000)
     {
         lastPrintMs = now;
+#if JWB_FULL && JWB_GAP_DIAG
+        const uint32_t gp0 = micros();
         printStats("PARCIAL", now - startMs);
+        jwfull::gap::printUs = micros() - gp0;
+#else
+        printStats("PARCIAL", now - startMs);
+#endif
     }
     if (now - startMs >= (uint32_t)TEST_DURATION_S * 1000UL)
     {

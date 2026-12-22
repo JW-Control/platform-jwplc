@@ -114,6 +114,66 @@ struct Stats
     uint32_t cohChecks, cohTorn, cohWrites, cohLockFails, blocks;
 } s = {};
 
+#ifndef JWB_GAP_DIAG
+#define JWB_GAP_DIAG 0
+#endif
+#if JWB_GAP_DIAG
+// Diagnostico de huecos de loop(): a que trabajo de la vuelta anterior sigue cada hueco y cuanto no explica ese trabajo
+// (lo que no explica = otra tarea se llevo la CPU o algo fuera de service(), p. ej. el PARCIAL por Serial).
+namespace gap
+{
+enum Job : uint8_t { J_NADA, J_PANTALLA, J_SPI, J_FRAM, J_SD, J_VERIF, J_BLOQUEO, J_N };
+static const char *const NOMBRE[J_N] = {"nada", "pantalla", "spi", "fram", "sd", "verif", "bloqueo"};
+static const uint32_t UMBRAL_US = 5000;
+struct PorJob { uint32_t vueltas, durMax, huecos, huecoMax, sinExplicarMax; } pj[J_N] = {};
+struct Top { uint32_t huecoUs, tMs, job, durUs, tickUs, printUs, sinExplicarUs; } top[8] = {};
+static uint32_t tickMax = 0, prevDur = 0, prevTick = 0, sinExplicarMax = 0;
+static uint8_t prevJob = J_NADA;
+static volatile uint32_t printUs = 0; // lo pone el .ino al imprimir PARCIAL
+static uint32_t t0Ms = 0;
+
+static void registrar(uint32_t huecoUs)
+{
+    const uint32_t pr = printUs; printUs = 0;
+    const uint32_t expl = prevDur + prevTick + pr;
+    const uint32_t sinExpl = huecoUs > expl ? huecoUs - expl : 0;
+    PorJob &j = pj[prevJob];
+    if (huecoUs > j.huecoMax) j.huecoMax = huecoUs;
+    if (sinExpl > j.sinExplicarMax) j.sinExplicarMax = sinExpl;
+    if (sinExpl > sinExplicarMax) sinExplicarMax = sinExpl;
+    if (huecoUs < UMBRAL_US) return;
+    j.huecos++;
+    uint8_t m = 0;
+    for (uint8_t i = 1; i < 8; i++) if (top[i].huecoUs < top[m].huecoUs) m = i;
+    if (huecoUs > top[m].huecoUs)
+        top[m] = {huecoUs, millis() - t0Ms, prevJob, prevDur, prevTick, pr, sinExpl};
+}
+
+static void imprimir()
+{
+    Serial.printf("GAP | umbral=%luus | tick_cliente_max=%luus | sin_explicar_max=%luus\n", (unsigned long)UMBRAL_US,
+                  (unsigned long)tickMax, (unsigned long)sinExplicarMax);
+    for (uint8_t i = 0; i < J_N; i++)
+        if (pj[i].vueltas || pj[i].huecos)
+            Serial.printf("GAP | tras=%s vueltas=%lu dur_max=%luus huecos>umbral=%lu hueco_max=%luus sin_explicar_max=%luus\n",
+                          NOMBRE[i], (unsigned long)pj[i].vueltas, (unsigned long)pj[i].durMax,
+                          (unsigned long)pj[i].huecos, (unsigned long)pj[i].huecoMax, (unsigned long)pj[i].sinExplicarMax);
+    for (uint8_t a = 0; a < 8; a++) // de mayor a menor
+        for (uint8_t b = a + 1; b < 8; b++)
+            if (top[b].huecoUs > top[a].huecoUs) { const Top x = top[a]; top[a] = top[b]; top[b] = x; }
+    for (uint8_t i = 0; i < 8 && top[i].huecoUs; i++)
+        Serial.printf("GAP | top%u hueco=%luus t=%lums tras=%s dur=%luus tick=%luus print=%luus sin_explicar=%luus\n", i + 1,
+                      (unsigned long)top[i].huecoUs, (unsigned long)top[i].tMs, NOMBRE[top[i].job],
+                      (unsigned long)top[i].durUs, (unsigned long)top[i].tickUs, (unsigned long)top[i].printUs,
+                      (unsigned long)top[i].sinExplicarUs);
+}
+} // namespace gap
+#define GAP_JOB(J, CALL) do { const uint32_t g0 = micros(); CALL; gap::prevDur = micros() - g0; gap::prevJob = gap::J; \
+    gap::pj[gap::J].vueltas++; if (gap::prevDur > gap::pj[gap::J].durMax) gap::pj[gap::J].durMax = gap::prevDur; } while (0)
+#else
+#define GAP_JOB(J, CALL) CALL
+#endif
+
 enum FieldId : uint8_t
 {
     F_ROLE = 1,
@@ -489,12 +549,24 @@ static void coherence()
 // Despues de cada ciclo del bus: como en Alpha14, como mucho un trabajo del runtime por vuelta.
 static void service(uint32_t busOk, uint32_t busFail)
 {
+#if JWB_GAP_DIAG
+    // Con el diagnostico, el hueco se mide de entrada a entrada (incluye el tick del cliente de la vuelta anterior).
+    const uint32_t nowUs = micros();
+    if (!gap::t0Ms) gap::t0Ms = millis();
+    if (s.lastLoopUs) { const uint32_t h = nowUs - s.lastLoopUs; maxU32(h, s.loopGapMaxUs); gap::registrar(h); }
+    s.lastLoopUs = nowUs;
+    gap::prevJob = gap::J_NADA; gap::prevDur = 0;
+#if JWB_FULL_CLIENTE
+    { const uint32_t g0 = micros(); cli::tick(); gap::prevTick = micros() - g0; if (gap::prevTick > gap::tickMax) gap::tickMax = gap::prevTick; }
+#endif
+#else
 #if JWB_FULL_CLIENTE
     cli::tick(); // en cada vuelta, antes del trabajo del runtime
 #endif
     const uint32_t nowUs = micros();
     if (s.lastLoopUs) maxU32(nowUs - s.lastLoopUs, s.loopGapMaxUs);
     s.lastLoopUs = nowUs;
+#endif
 
     const uint32_t now = millis();
 #if JWB_COHERENCIA
@@ -514,6 +586,9 @@ static void service(uint32_t busOk, uint32_t busFail)
 #endif
     if (displayReady && now - lastDisplayMs >= DISPLAY_PERIOD_MS)
     {
+#if JWB_GAP_DIAG
+        const uint32_t g0 = micros();
+#endif
         lastDisplayMs = now;
         s.displayUpdates++;
 #if JWB_FULL_CLIENTE == 1
@@ -525,12 +600,16 @@ static void service(uint32_t busOk, uint32_t busFail)
         JWPLC_Display.setValue(F_BUS_FAIL, busFail);
         JWPLC_Display.setBool(F_SD, sdOk());
         JWPLC_Display.setBool(F_ETH, JWPLC_Ethernet.isReady() && JWPLC_Ethernet.linkUp());
+#if JWB_GAP_DIAG
+        gap::prevDur = micros() - g0; gap::prevJob = gap::J_PANTALLA; gap::pj[gap::J_PANTALLA].vueltas++;
+        if (gap::prevDur > gap::pj[gap::J_PANTALLA].durMax) gap::pj[gap::J_PANTALLA].durMax = gap::prevDur;
+#endif
         return;
     }
-    if (now - lastSpiMs >= SPI_PROBE_PERIOD_MS) { lastSpiMs = now; probeSpi(); return; }
-    if (now - lastFramMs >= FRAM_PERIOD_MS) { lastFramMs = now; framCycle(); return; }
-    if (now - lastSdMs >= SD_APPEND_PERIOD_MS) { lastSdMs = now; sdAppend(); return; }
-    if (now - lastSdVerifyMs >= SD_VERIFY_PERIOD_MS) { lastSdVerifyMs = now; sdVerify(); return; }
+    if (now - lastSpiMs >= SPI_PROBE_PERIOD_MS) { lastSpiMs = now; GAP_JOB(J_SPI, probeSpi()); return; }
+    if (now - lastFramMs >= FRAM_PERIOD_MS) { lastFramMs = now; GAP_JOB(J_FRAM, framCycle()); return; }
+    if (now - lastSdMs >= SD_APPEND_PERIOD_MS) { lastSdMs = now; GAP_JOB(J_SD, sdAppend()); return; }
+    if (now - lastSdVerifyMs >= SD_VERIFY_PERIOD_MS) { lastSdVerifyMs = now; GAP_JOB(J_VERIF, sdVerify()); return; }
 }
 
 // Antes de FINAL (la captura de la PC corta en FINAL).
@@ -568,5 +647,8 @@ static void print(uint32_t elapsedMs, uint32_t cycles)
                   (unsigned long)s.spiSamples, (unsigned long)s.spiFails, (unsigned long)s.spiOver1ms,
                   (unsigned long)s.spiMaxWaitUs, (unsigned long)s.displayUpdates,
                   JWPLC_Ethernet.isReady() && JWPLC_Ethernet.linkUp() ? "UP" : "DOWN", sdOk() ? "OK" : "FAIL");
+#if JWB_GAP_DIAG
+    gap::imprimir();
+#endif
 }
 } // namespace jwfull
