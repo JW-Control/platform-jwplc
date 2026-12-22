@@ -60,5 +60,6 @@ echo "### $TAG | OpenPLC + JW-Bus | $FLAGS"
   || { echo "FALLO compilacion/subida del maestro (ver $OUT/$TAG.master_build.log)"; tail -20 "$OUT/$TAG.master_build.log"; exit 1; }
 echo "maestro subido (OpenPLC + JW-Bus)"
 
-PY="${JWB_PYTHON:-python}"
+# En Git Bash «python» es un alias interactivo (winpty); dentro de un script hay que llamar a python.exe.
+PY="${JWB_PYTHON:-python.exe}"
 "$PY" -I "$HERE/jwb_capture.py" "$OUT/$TAG" "$MPORT" "${JWB_SLAVE_PORT:-COM99}" ${JWB_SLAVE2_PORT:+"$JWB_SLAVE2_PORT"}
