@@ -57,6 +57,11 @@
 #endif
 
 // JWC12: runtime completo del JWPLC en el maestro (Modbus TCP, pantalla, FRAM, microSD, sonda SPI), como Alpha14 R4.
+// JWC7: el maestro corre dentro del runtime de OpenPLC (sketch_setup/sketch_loop, ver JWBusTest_OpenPLC/).
+#ifndef JWB_OPENPLC
+#define JWB_OPENPLC 0
+#endif
+
 #ifndef JWB_FULL
 #define JWB_FULL 0
 #endif
@@ -673,8 +678,8 @@ void loop()
     }
 #if JWB_FULL
     jwfull::service(st.cyclesOk, st.cycles - st.cyclesOk);
-#else
-    delay(1);
+#elif !JWB_OPENPLC
+    delay(1); // con JWB_OPENPLC este loop() lo llama cada scan del runtime: no se frena
 #endif
 #else
     busCycle();
