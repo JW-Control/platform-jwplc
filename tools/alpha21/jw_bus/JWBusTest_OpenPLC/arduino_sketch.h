@@ -62,9 +62,29 @@ static void print(const char *tag, uint32_t cnt, uint64_t sum, uint32_t mn, uint
 }
 } // namespace jwopenplc
 
+// JWB_SIN_BUS=1: referencia sin bus. No arranca el maestro; solo mide el scan de OpenPLC durante TEST_DURATION_S y
+// termina con una linea FINAL (la que espera jwb_capture.py).
+#ifndef JWB_SIN_BUS
+#define JWB_SIN_BUS 0
+#endif
+#if JWB_SIN_BUS
+static bool opRun = false, opFin = false;
+static uint32_t opStartMs = 0;
+#define JWB_OP_MIDIENDO (opRun && !opFin)
+#else
+#define JWB_OP_MIDIENDO (busRun && !finished)
+#endif
+
 void sketch_setup()
 {
+#if JWB_SIN_BUS
+    Serial.begin(115200);
+    Serial.printf("JWBusTest MASTER | SIN BUS (solo runtime OpenPLC) | %d s\n", TEST_DURATION_S);
+    opStartMs = millis();
+    opRun = true;
+#else
     jwb_master_setup();
+#endif
     jwopenplc::opPrintMs = millis();
 }
 
@@ -72,7 +92,7 @@ void sketch_loop()
 {
     using namespace jwopenplc;
     const uint32_t now = micros();
-    if (opLastUs && busRun && !finished)
+    if (opLastUs && JWB_OP_MIDIENDO)
     {
         const uint32_t d = now - opLastUs;
         n++;
@@ -90,6 +110,16 @@ void sketch_loop()
     }
     opLastUs = now;
 
+#if JWB_SIN_BUS
+    const uint32_t ms = millis();
+    if (!opFin && ms - opStartMs >= (uint32_t)TEST_DURATION_S * 1000UL)
+    {
+        opFin = true;
+        print("FINAL", totN, totSum, 0, totMax, totOver);
+        Serial.println("FINAL | SIN BUS");
+    }
+    else if (!opFin && ms - opPrintMs >= 10000)
+#else
     const bool wasFinished = finished;
     jwb_master_loop();
     const uint32_t ms = millis();
@@ -98,6 +128,7 @@ void sketch_loop()
         print("FINAL", totN, totSum, 0, totMax, totOver);
     }
     else if (!finished && ms - opPrintMs >= 10000)
+#endif
     {
         opPrintMs = ms;
         print("PARCIAL", n, sumUs, minUs, maxUs, over);
