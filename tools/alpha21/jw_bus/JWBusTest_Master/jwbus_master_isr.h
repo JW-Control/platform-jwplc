@@ -50,6 +50,7 @@ static uint32_t gapResetCycles = 0;
 static TaskHandle_t waiter = nullptr; // tarea del bus a despertar (JWB_TAREA); nullptr = nadie
 static DRAM_ATTR volatile bool txDone = false; // TX_DONE visto por la interrupcion (JWB_TX_DORMIR)
 static DRAM_ATTR uint32_t txDoneIrqs = 0;
+static DRAM_ATTR volatile bool txSleeping = false; // durmiendo en write(): solo TX_DONE despierta (no el eco propio)
 
 static void IRAM_ATTR isr(void *)
 {
@@ -93,7 +94,7 @@ static void IRAM_ATTR isr(void *)
     isrCalls++;
     isrSumCycles += dc;
     if (dc > isrMaxCycles) isrMaxCycles = dc;
-    if (waiter && (head != tail || txDone))
+    if (waiter && (txSleeping ? txDone : (head != tail || txDone)))
     {
         BaseType_t woke = pdFALSE;
         vTaskNotifyGiveFromISR(waiter, &woke);
@@ -158,15 +159,17 @@ static void write(const uint8_t *p, size_t n)
 #if JWB_TX_DORMIR
     if (dormir)
     {
+        txSleeping = true;
         uart_ll_ena_intr_mask(HW, UART_INTR_TX_DONE);
-        // Duerme hasta TX_DONE. Los bytes que lleguen mientras tanto tambien despiertan la tarea: se
-        // vuelve a dormir. El tick de margen cubre una interrupcion perdida (cuenta como txTimeout).
+        // Duerme hasta TX_DONE. El eco de la propia trama no despierta la tarea (txSleeping): queda en el
+        // buffer y se lee despues, como antes. El tick de margen cubre una interrupcion perdida (cuenta como txTimeout).
         while (!txDone)
         {
             dt = micros() - t0;
             if (dt > limit) { txTimeouts++; break; }
             (void)ulTaskNotifyTake(pdTRUE, 1);
         }
+        txSleeping = false;
         uart_ll_disable_intr_mask(HW, UART_INTR_TX_DONE);
         dt = micros() - t0;
         if (dt > txWaitMaxUs) txWaitMaxUs = dt;

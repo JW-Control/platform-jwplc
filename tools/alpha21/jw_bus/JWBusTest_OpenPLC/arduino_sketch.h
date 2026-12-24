@@ -134,13 +134,18 @@ namespace jwopenplc
 static uint32_t opLastUs = 0, opPrintMs = 0;
 static uint32_t n = 0, minUs = UINT32_MAX, maxUs = 0, over = 0, totN = 0, totMax = 0, totOver = 0;
 static uint64_t sumUs = 0, totSum = 0;
+// Scans fuera de +-2 ms y +-5 ms del objetivo (24/12): dice si el jitter es de unos pocos scans o de todos.
+static uint32_t f2 = 0, f5 = 0, totF2 = 0, totF5 = 0;
 
-static void print(const char *tag, uint32_t cnt, uint64_t sum, uint32_t mn, uint32_t mx, uint32_t ov)
+static void print(const char *tag, uint32_t cnt, uint64_t sum, uint32_t mn, uint32_t mx, uint32_t ov, uint32_t a2,
+                  uint32_t a5)
 {
     // scan_cycle (us) lo define Baremetal.ino a partir de common_ticktime__ del programa.
-    Serial.printf("OPENPLC %s | scan objetivo=%lu us | scans=%lu prom=%lu us min=%lu us max=%lu us | tarde(>1,5x)=%lu\n",
+    Serial.printf("OPENPLC %s | scan objetivo=%lu us | scans=%lu prom=%lu us min=%lu us max=%lu us | tarde(>1,5x)=%lu"
+                  " | fuera+-2ms=%lu fuera+-5ms=%lu\n",
                   tag, (unsigned long)scan_cycle, (unsigned long)cnt, cnt ? (unsigned long)(sum / cnt) : 0UL,
-                  cnt ? (unsigned long)mn : 0UL, (unsigned long)mx, (unsigned long)ov);
+                  cnt ? (unsigned long)mn : 0UL, (unsigned long)mx, (unsigned long)ov, (unsigned long)a2,
+                  (unsigned long)a5);
 }
 } // namespace jwopenplc
 
@@ -187,6 +192,9 @@ void sketch_loop()
         if (d < minUs) minUs = d;
         if (d > maxUs) maxUs = d;
         if (d > totMax) totMax = d;
+        const uint32_t dev = d > scan_cycle ? d - scan_cycle : scan_cycle - d;
+        if (dev > 2000) { f2++; totF2++; }
+        if (dev > 5000) { f5++; totF5++; }
         if (d > scan_cycle + scan_cycle / 2)
         {
             over++;
@@ -200,7 +208,7 @@ void sketch_loop()
     if (!opFin && ms - opStartMs >= (uint32_t)TEST_DURATION_S * 1000UL)
     {
         opFin = true;
-        print("FINAL", totN, totSum, 0, totMax, totOver);
+        print("FINAL", totN, totSum, 0, totMax, totOver, totF2, totF5);
 #if JWB_WIFI
         jwwifi::report(true);
 #endif
@@ -213,7 +221,7 @@ void sketch_loop()
     const uint32_t ms = millis();
     if (!wasFinished && finished)
     {
-        print("FINAL", totN, totSum, 0, totMax, totOver);
+        print("FINAL", totN, totSum, 0, totMax, totOver, totF2, totF5);
 #if JWB_WIFI
         jwwifi::report(true);
 #endif
@@ -222,12 +230,14 @@ void sketch_loop()
 #endif
     {
         opPrintMs = ms;
-        print("PARCIAL", n, sumUs, minUs, maxUs, over);
+        print("PARCIAL", n, sumUs, minUs, maxUs, over, f2, f5);
         n = 0;
         sumUs = 0;
         minUs = UINT32_MAX;
         maxUs = 0;
         over = 0;
+        f2 = 0;
+        f5 = 0;
     }
 #if JWB_WIFI
     jwwifi::report(false);
