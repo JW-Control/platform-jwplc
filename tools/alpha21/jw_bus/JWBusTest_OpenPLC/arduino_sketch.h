@@ -102,10 +102,9 @@ static void task(void *)
             udp.endPacket();
             echoed++;
         }
-        else
-        {
-            vTaskDelay(1);
-        }
+        // Siempre cede 1 tick (hasta 1000 paquetes/s): con cola llena el eco no debe tapar a IDLE0 (24/12,
+        // tx_c0p2w: el watchdog salto con jwb_wifi corriendo en la CPU 0).
+        vTaskDelay(1);
     }
 }
 
