@@ -142,7 +142,7 @@ for paso in $PASOS; do
     g) corrida "${P}g_tarea_n1_coh_candado" "$SEG" "$T_N1 -DJWB_COHERENCIA=1" coherencia 400 ;;
     h) corrida "${P}h_sin_tarea_coh_candado" "$SEG" "$T0 -DJWB_COHERENCIA=1" coherencia 400 ;;
     l) N="${JWB_LARGO_NUCLEO:-1}"; [ "$N" = "1" ] && TL="$T_N1" || TL="$T_N0"
-       corrida "${P}l_tarea_n${N}_largo" "$LARGO" "$TL" carga 1000 ;;
+       corrida "${P}l_tarea_n${N}_largo" "$LARGO" "$TL" carga "${JWB_RITMO_L:-1000}" ;;
     s) for r in $RITMOS; do corrida "${P}s${r}_tarea_n1" "$LARGO" "$T_N1" carga "$r"; done ;;
     y) n=$(awk -F, '{print NF}' <<<"$CLI_PER"); d=$((n * LARGO + 2))
        servidor_pc "${P}y_cliente" $((d + 240)) || continue
