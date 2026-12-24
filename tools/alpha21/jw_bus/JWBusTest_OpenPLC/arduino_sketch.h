@@ -58,6 +58,11 @@
 #ifndef JWB_OP_TCP
 #define JWB_OP_TCP 0
 #endif
+// Puerto del servidor del banco: el runtime de OpenPLC (JWPLC Edition) ya atiende Modbus TCP en el 502 con la red
+// activa (debug/discovery del editor), asi que el banco usa otro.
+#ifndef JWB_OP_TCP_PORT
+#define JWB_OP_TCP_PORT 1502
+#endif
 #if JWB_OP_TCP
 #include <JWPLC_ModbusTCP.h>
 namespace jwoptcp
@@ -69,8 +74,8 @@ static void begin()
 {
     for (uint16_t i = 0; i < 125; i++) holding[i] = (uint16_t)(0x1000U + i);
     JWPLC_ModbusTCP.holding(0, holding);
-    ready = JWPLC_ModbusTCP.beginServer(1, 502);
-    Serial.printf("JWB_OP_TCP | servidor=%s motor=%s sondeo=%lu us\n", ready ? "SI" : "NO",
+    ready = JWPLC_ModbusTCP.beginServer(1, JWB_OP_TCP_PORT);
+    Serial.printf("JWB_OP_TCP | servidor=%s puerto=%d motor=%s sondeo=%lu us\n", ready ? "SI" : "NO", JWB_OP_TCP_PORT,
                   JWPLC_ModbusTCP.motor() == ASYNC ? "ASYNC" : "SYNC",
                   (unsigned long)JWPLC_MODBUS_TCP_TASK_HOT_POLL_US);
 }

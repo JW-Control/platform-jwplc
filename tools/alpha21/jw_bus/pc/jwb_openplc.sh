@@ -68,7 +68,7 @@ DUR="${JWB_OP_DUR:-300}"
 FLAGS="-DUSE_ARDUINO_SKETCH -DTEST_DURATION_S=$DUR $EXTRA"
 TCPLIB=()
 if [ -n "${JWB_TCP_RITMO:-}" ]; then
-  FLAGS="$FLAGS -DJWB_OP_TCP=1"
+  FLAGS="$FLAGS -DJWB_OP_TCP=1 -DJWB_OP_TCP_PORT=${JWB_OP_TCP_PORT:-1502}"
   # JWPLC_ModbusTCP del repo en modo fuente (el package publicado del editor no trae motor()/holding() ni el sondeo
   # de 1500 us). El resto de librerias sigue siendo el del package.
   REPO="${JWB_REPO:-$(cd "$HERE/../../../.." && pwd)}"
@@ -116,7 +116,7 @@ fi
 if [ -n "${JWB_TCP_RITMO:-}" ]; then
   TIP=$(espera_ip "JWB_OP_TCP listo IP=")
   if [ -n "$TIP" ]; then
-    "$PY" -I "$HERE/jwb_tcp_robustez.py" --host "$TIP" --rate "$JWB_TCP_RITMO" --duration $((DUR + 5)) \
+    "$PY" -I "$HERE/jwb_tcp_robustez.py" --host "$TIP" --port "${JWB_OP_TCP_PORT:-1502}" --rate "$JWB_TCP_RITMO" --duration $((DUR + 5)) \
       --out "$OUT/$TAG.tcp.txt" > "$OUT/$TAG.tcp.log" 2>&1 &
     TPID=$!; echo "$TAG: Modbus TCP a $JWB_TCP_RITMO req/s contra $TIP"
   else

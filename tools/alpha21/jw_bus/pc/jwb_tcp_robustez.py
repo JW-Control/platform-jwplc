@@ -38,6 +38,7 @@ def pct(v, q):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", required=True)
+    ap.add_argument("--port", type=int, default=502)
     ap.add_argument("--rate", type=float, default=100.0)
     ap.add_argument("--duration", type=float, default=420.0)
     ap.add_argument("--out")
@@ -61,7 +62,7 @@ def main():
     while time.perf_counter() < end:
         if sock is None:
             try:
-                sock = socket.create_connection((a.host, 502), timeout=1.0)
+                sock = socket.create_connection((a.host, a.port), timeout=1.0)
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 sock.settimeout(1.0)
                 connects += 1
