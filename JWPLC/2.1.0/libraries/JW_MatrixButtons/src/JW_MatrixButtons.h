@@ -113,6 +113,11 @@ public:
   void clearEventQueue() const;
   void clearPendingInput() const;
 
+  /// Uso interno (JWPLC_Display al pasar de IDLE a USER): limpia lo pendiente
+  /// y descarta PRESS/REPEAT/RELEASE de las teclas que siguen apretadas hasta
+  /// que se suelten. Así la tecla que despierta la pantalla no llega al sketch.
+  void clearPendingInputUntilRelease() const;
+
   // Helper genérico de eje.
   bool applyAxis(uint32_t *val, uint32_t minv, uint32_t maxv,
                  uint8_t decId, uint8_t incId,
@@ -210,6 +215,10 @@ private:
   mutable uint8_t _repHead[MAX_BTNS];
   mutable uint8_t _repTail[MAX_BTNS];
   mutable uint8_t _repCountPend[MAX_BTNS];
+
+  // Teclas cuyo PRESS/REPEAT/RELEASE se descarta hasta soltarlas
+  // (clearPendingInputUntilRelease). Bit i = botón i.
+  mutable uint32_t _swallowMask;
 
 #if defined(ARDUINO_ARCH_ESP32)
   // Sincronización + task.

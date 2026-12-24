@@ -6,10 +6,10 @@
   Úselo junto con 01.ModbusRTU_Slave_Holding en otro JWPLC Basic.
 
   Funciones mostradas:
-  - requestReadHoldingRegisters(): inicia la transacción y retorna enseguida.
+  - master.readHoldingRegisters(): inicia la transacción y retorna enseguida (motor ASYNC, el de fábrica).
   - task(): hace avanzar el motor cooperativo.
-  - masterBusy()/masterDone()/masterSucceeded(): estado de la solicitud.
-  - clearMasterResult(): libera el resultado para iniciar la siguiente.
+  - master.busy()/master.done()/master.succeeded(): estado de la solicitud.
+  - master.clearResult(): libera el resultado para iniciar la siguiente.
 */
 
 
@@ -40,9 +40,9 @@ void loop()
 
     const uint32_t now = millis();
 
-    if (JWPLC_ModbusRTU.masterDone())
+    if (JWPLC_ModbusRTU.master.done())
     {
-        if (JWPLC_ModbusRTU.masterSucceeded())
+        if (JWPLC_ModbusRTU.master.succeeded())
         {
             Serial.print("READ OK | HR0=");
             Serial.print(values[0]);
@@ -59,15 +59,15 @@ void loop()
             Serial.println(JWPLC_ModbusRTU.lastErrorString());
         }
 
-        JWPLC_ModbusRTU.clearMasterResult();
+        JWPLC_ModbusRTU.master.clearResult();
         nextRequestMs = now + 1000;
     }
 
-    if (!JWPLC_ModbusRTU.masterBusy() &&
-        !JWPLC_ModbusRTU.masterDone() &&
+    if (!JWPLC_ModbusRTU.master.busy() &&
+        !JWPLC_ModbusRTU.master.done() &&
         (int32_t)(now - nextRequestMs) >= 0)
     {
-        const bool accepted = JWPLC_ModbusRTU.requestReadHoldingRegisters(
+        const bool accepted = JWPLC_ModbusRTU.master.readHoldingRegisters(
             TARGET_SLAVE_ID,
             0,
             4,

@@ -7,6 +7,26 @@ Puedes usar el JWPLC como **Slave** o como **Master**. Para código nuevo, el
 Master trabaja por defecto en modo `ASYNC`, de forma que una comunicación no
 detenga el resto de tu `loop()`.
 
+## Funciones agrupadas: `.master` y `.slave` (desde alpha.21)
+
+Las funciones se agrupan según el papel del JWPLC en el bus:
+
+```cpp
+JWPLC_ModbusRTU.master.readHoldingRegisters(2, 0, 4, valores);  // el JWPLC pregunta
+JWPLC_ModbusRTU.slave.setHoldingRegisters(mapa, 8);             // el JWPLC responde
+```
+
+| Grupo | Funciones |
+|---|---|
+| `JWPLC_ModbusRTU.` | `begin`, `task`, `isReady`, `slaveId`, `baudRate`, `config`, `motor`, `lastError`, `lastErrorString`, `stats`, `resetStats`, `printStatus` |
+| `.master.` | `readCoils`, `readDiscreteInputs`, `readHoldingRegisters`, `readInputRegisters`, `writeSingleCoil`, `writeSingleRegister`, `writeMultipleCoils`, `writeMultipleRegisters`, `busy`, `done`, `succeeded`, `state`, `result`, `clearResult` |
+| `.slave.` | `setCoils`, `setDiscreteInputs`, `setHoldingRegisters`, `setInputRegisters`, `getCoil`/`setCoil`, `getDiscreteInput`, `getHoldingRegister`/`setHoldingRegister`, `getInputRegister`, `coilCount`, `discreteInputCount`, `holdingRegisterCount`, `inputRegisterCount`, `hasValidRequest`, `lastValidRequestMs`, `hasCoilWrite`, `lastCoilWriteMs` |
+
+Los nombres largos de antes (`masterDone()`, `requestReadHoldingRegisters()`,
+`JWPLC_ModbusRTU.setHoldingRegisters()`…) siguen funcionando, para no romper
+sketches ni proyectos OpenPLC, pero el autocompletado del JWPLC Sim ya no los
+sugiere.
+
 ## ¿Para qué sirve?
 
 Modbus RTU es un protocolo industrial muy común para comunicar:
@@ -56,7 +76,7 @@ void setup()
 {
     Serial.begin(115200);
 
-    JWPLC_ModbusRTU.setHoldingRegisters(
+    JWPLC_ModbusRTU.slave.setHoldingRegisters(
         holding,
         8);
 
@@ -156,7 +176,7 @@ Es también el modo por defecto.
 Una llamada como:
 
 ```cpp
-JWPLC_ModbusRTU.readHoldingRegisters(...);
+JWPLC_ModbusRTU.master.readHoldingRegisters(...);
 ```
 
 **inicia** la operación y regresa enseguida.
@@ -188,7 +208,7 @@ void setup()
 {
     Serial.begin(115200);
 
-    JWPLC_ModbusRTU.setHoldingRegisters(
+    JWPLC_ModbusRTU.slave.setHoldingRegisters(
         holding,
         8);
 
@@ -249,9 +269,9 @@ void loop()
     const uint32_t ahora =
         millis();
 
-    if (JWPLC_ModbusRTU.masterDone())
+    if (JWPLC_ModbusRTU.master.done())
     {
-        if (JWPLC_ModbusRTU.masterSucceeded())
+        if (JWPLC_ModbusRTU.master.succeeded())
         {
             Serial.print("HR0=");
             Serial.println(values[0]);
@@ -262,18 +282,18 @@ void loop()
                 JWPLC_ModbusRTU.lastErrorString());
         }
 
-        JWPLC_ModbusRTU.clearMasterResult();
+        JWPLC_ModbusRTU.master.clearResult();
 
         proximaLectura =
             ahora + 1000;
     }
 
-    if (!JWPLC_ModbusRTU.masterBusy() &&
-        !JWPLC_ModbusRTU.masterDone() &&
+    if (!JWPLC_ModbusRTU.master.busy() &&
+        !JWPLC_ModbusRTU.master.done() &&
         (int32_t)(ahora - proximaLectura) >= 0)
     {
         const bool aceptada =
-            JWPLC_ModbusRTU.readHoldingRegisters(
+            JWPLC_ModbusRTU.master.readHoldingRegisters(
                 2,
                 0,
                 4,
@@ -334,12 +354,12 @@ void loop()
     const uint32_t ahora =
         millis();
 
-    if (JWPLC_ModbusRTU.masterDone())
+    if (JWPLC_ModbusRTU.master.done())
     {
         const bool ok =
-            JWPLC_ModbusRTU.masterSucceeded();
+            JWPLC_ModbusRTU.master.succeeded();
 
-        JWPLC_ModbusRTU.clearMasterResult();
+        JWPLC_ModbusRTU.master.clearResult();
 
         if (!ok)
         {
@@ -368,8 +388,8 @@ void loop()
         }
     }
 
-    if (JWPLC_ModbusRTU.masterBusy() ||
-        JWPLC_ModbusRTU.masterDone() ||
+    if (JWPLC_ModbusRTU.master.busy() ||
+        JWPLC_ModbusRTU.master.done() ||
         (int32_t)(ahora - proximaOperacion) < 0)
     {
         return;
@@ -377,7 +397,7 @@ void loop()
 
     if (paso == Paso::Leer)
     {
-        JWPLC_ModbusRTU.readHoldingRegisters(
+        JWPLC_ModbusRTU.master.readHoldingRegisters(
             2,
             0,
             1,
@@ -386,7 +406,7 @@ void loop()
     }
     else
     {
-        JWPLC_ModbusRTU.writeSingleRegister(
+        JWPLC_ModbusRTU.master.writeSingleRegister(
             2,
             1,
             comando,
@@ -412,7 +432,7 @@ y luego:
 uint16_t values[4] = {};
 
 bool ok =
-    JWPLC_ModbusRTU.readHoldingRegisters(
+    JWPLC_ModbusRTU.master.readHoldingRegisters(
         2,
         0,
         4,
@@ -502,7 +522,7 @@ Coils:
 ```cpp
 uint8_t coils[2] = {};
 
-JWPLC_ModbusRTU.setCoils(
+JWPLC_ModbusRTU.slave.setCoils(
     coils,
     16);
 ```
@@ -512,7 +532,7 @@ Discrete Inputs:
 ```cpp
 uint8_t inputs[2] = {};
 
-JWPLC_ModbusRTU.setDiscreteInputs(
+JWPLC_ModbusRTU.slave.setDiscreteInputs(
     inputs,
     16);
 ```
@@ -522,7 +542,7 @@ Holding Registers:
 ```cpp
 uint16_t holding[16] = {};
 
-JWPLC_ModbusRTU.setHoldingRegisters(
+JWPLC_ModbusRTU.slave.setHoldingRegisters(
     holding,
     16);
 ```
@@ -532,7 +552,7 @@ Input Registers:
 ```cpp
 uint16_t inputRegs[16] = {};
 
-JWPLC_ModbusRTU.setInputRegisters(
+JWPLC_ModbusRTU.slave.setInputRegisters(
     inputRegs,
     16);
 ```
@@ -540,19 +560,19 @@ JWPLC_ModbusRTU.setInputRegisters(
 Consultas y escritura local:
 
 ```cpp
-JWPLC_ModbusRTU.coilCount();
-JWPLC_ModbusRTU.getCoil(...);
-JWPLC_ModbusRTU.setCoil(...);
+JWPLC_ModbusRTU.slave.coilCount();
+JWPLC_ModbusRTU.slave.getCoil(...);
+JWPLC_ModbusRTU.slave.setCoil(...);
 
-JWPLC_ModbusRTU.discreteInputCount();
-JWPLC_ModbusRTU.getDiscreteInput(...);
+JWPLC_ModbusRTU.slave.discreteInputCount();
+JWPLC_ModbusRTU.slave.getDiscreteInput(...);
 
-JWPLC_ModbusRTU.holdingRegisterCount();
-JWPLC_ModbusRTU.getHoldingRegister(...);
-JWPLC_ModbusRTU.setHoldingRegister(...);
+JWPLC_ModbusRTU.slave.holdingRegisterCount();
+JWPLC_ModbusRTU.slave.getHoldingRegister(...);
+JWPLC_ModbusRTU.slave.setHoldingRegister(...);
 
-JWPLC_ModbusRTU.inputRegisterCount();
-JWPLC_ModbusRTU.getInputRegister(...);
+JWPLC_ModbusRTU.slave.inputRegisterCount();
+JWPLC_ModbusRTU.slave.getInputRegister(...);
 ```
 
 ### Master — API recomendada
@@ -586,7 +606,7 @@ Todos reciben:
 Ejemplo:
 
 ```cpp
-JWPLC_ModbusRTU.readInputRegisters(
+JWPLC_ModbusRTU.master.readInputRegisters(
     3,
     10,
     2,
@@ -598,12 +618,12 @@ JWPLC_ModbusRTU.readInputRegisters(
 
 | Función | Uso |
 |---|---|
-| `masterBusy()` | Hay una operación en curso |
-| `masterDone()` | Hay un resultado pendiente |
-| `masterSucceeded()` | El último resultado fue correcto |
-| `masterResult()` | Código detallado |
-| `masterState()` | Estado de la máquina interna |
-| `clearMasterResult()` | Libera el resultado para la siguiente operación |
+| `master.busy()` | Hay una operación en curso |
+| `master.done()` | Hay un resultado pendiente |
+| `master.succeeded()` | El último resultado fue correcto |
+| `master.result()` | Código detallado |
+| `master.state()` | Estado de la máquina interna |
+| `master.clearResult()` | Libera el resultado para la siguiente operación |
 
 ### Diagnóstico — Intermedio
 
@@ -626,11 +646,11 @@ JWPLC_ModbusRTU.resetStats();
 ### Actividad válida del Slave — Intermedio
 
 ```cpp
-JWPLC_ModbusRTU.hasValidRequest();
-JWPLC_ModbusRTU.lastValidRequestMs();
+JWPLC_ModbusRTU.slave.hasValidRequest();
+JWPLC_ModbusRTU.slave.lastValidRequestMs();
 
-JWPLC_ModbusRTU.hasCoilWrite();
-JWPLC_ModbusRTU.lastCoilWriteMs();
+JWPLC_ModbusRTU.slave.hasCoilWrite();
+JWPLC_ModbusRTU.slave.lastCoilWriteMs();
 ```
 
 Son útiles para implementar watchdogs o fail-safe.
@@ -646,15 +666,15 @@ En RTU, `task()` debe ejecutarse frecuentemente.
 Comprueba:
 
 ```cpp
-JWPLC_ModbusRTU.masterBusy();
+JWPLC_ModbusRTU.master.busy();
 ```
 
 ### No limpiar el resultado
 
-Después de procesar `masterDone()` llama:
+Después de procesar `master.done()` llama:
 
 ```cpp
-JWPLC_ModbusRTU.clearMasterResult();
+JWPLC_ModbusRTU.master.clearResult();
 ```
 
 ### Confundir dirección Modbus con número mostrado en un manual
@@ -677,7 +697,7 @@ Los parámetros deben coincidir.
 ### Usar `delay()` para “esperar la respuesta”
 
 En modo ASYNC no hagas eso. Deja que `task()` avance la comunicación y
-consulta `masterDone()`.
+consulta `master.done()`.
 
 ## API avanzada
 
@@ -769,8 +789,8 @@ Con dos JWPLC Basic se verificó el intercambio real FC03 Master/Slave,
 incluido el progreso de Modbus RTU mientras Ethernet TCP/UDP estaba activo.
 
 **Consejo:** cuando el Master está en modo `ASYNC`, no vuelvas a iniciar
-la siguiente consulta antes de revisar `masterDone()` y liberar el resultado
-con `clearMasterResult()`. El cable desconectado puede generar timeouts
+la siguiente consulta antes de revisar `master.done()` y liberar el resultado
+con `master.clearResult()`. El cable desconectado puede generar timeouts
 normales; el código de aplicación debe decidir cómo reaccionar.
 
 ## Precompilada (desde 2.1.0-alpha.18)

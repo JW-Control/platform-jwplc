@@ -14,7 +14,7 @@
   - HR2..HR7: registros de práctica.
 
   Funciones mostradas:
-  - setHoldingRegisters(): publica el mapa del Slave.
+  - slave.setHoldingRegisters(): publica el mapa del Slave.
   - begin(): inicia Modbus/RS-485.
   - task(): atiende solicitudes; debe ejecutarse frecuentemente.
   - stats(): contadores de diagnóstico.
@@ -29,7 +29,7 @@ void setup()
     Serial.begin(115200);
     delay(300);
 
-    JWPLC_ModbusRTU.setHoldingRegisters(holding, 8);
+    JWPLC_ModbusRTU.slave.setHoldingRegisters(holding, 8);
 
     if (!JWPLC_ModbusRTU.begin(SLAVE_ID, 115200, SERIAL_8N1))
     {

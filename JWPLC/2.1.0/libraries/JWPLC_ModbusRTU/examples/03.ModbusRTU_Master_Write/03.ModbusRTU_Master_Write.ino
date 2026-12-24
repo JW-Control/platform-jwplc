@@ -7,9 +7,9 @@
   Cada 2 s escribe un valor nuevo en HR1 del Slave ID 2.
 
   Funciones mostradas:
-  - requestWriteSingleRegister(): inicia FC06 sin bloquear el loop.
+  - master.writeSingleRegister(): inicia FC06 sin bloquear el loop.
   - task(): hace avanzar la transacción.
-  - masterDone()/masterSucceeded(): resultado.
+  - master.done()/master.succeeded(): resultado.
 */
 
 
@@ -39,9 +39,9 @@ void loop()
 
     const uint32_t now = millis();
 
-    if (JWPLC_ModbusRTU.masterDone())
+    if (JWPLC_ModbusRTU.master.done())
     {
-        if (JWPLC_ModbusRTU.masterSucceeded())
+        if (JWPLC_ModbusRTU.master.succeeded())
         {
             Serial.print("WRITE OK | HR1=");
             Serial.println(valueToWrite);
@@ -52,17 +52,17 @@ void loop()
             Serial.println(JWPLC_ModbusRTU.lastErrorString());
         }
 
-        JWPLC_ModbusRTU.clearMasterResult();
+        JWPLC_ModbusRTU.master.clearResult();
         nextRequestMs = now + 2000;
     }
 
-    if (!JWPLC_ModbusRTU.masterBusy() &&
-        !JWPLC_ModbusRTU.masterDone() &&
+    if (!JWPLC_ModbusRTU.master.busy() &&
+        !JWPLC_ModbusRTU.master.done() &&
         (int32_t)(now - nextRequestMs) >= 0)
     {
         valueToWrite++;
 
-        const bool accepted = JWPLC_ModbusRTU.requestWriteSingleRegister(
+        const bool accepted = JWPLC_ModbusRTU.master.writeSingleRegister(
             TARGET_SLAVE_ID,
             1,
             valueToWrite,

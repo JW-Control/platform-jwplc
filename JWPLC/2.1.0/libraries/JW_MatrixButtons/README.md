@@ -286,7 +286,7 @@ mode = MODE_EDIT;
 JWPLC_Buttons.clearPendingInput();
 ```
 
-En Alpha8, `JWPLC_Display` ya no borra los latches del usuario al entrar/salir de USER como mecanismo normal de navegación.
+Desde alpha.21, al pasar de IDLE a USER `JWPLC_Display` limpia lo pendiente: lo que se pulsó en IDLE no llega a `pressed()`/`released()` del sketch, y la tecla que despertó la pantalla se ignora hasta soltarla. Dentro de USER, el Display sigue sin consumir los latches del usuario (regla Alpha8).
 
 ---
 

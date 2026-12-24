@@ -58,6 +58,8 @@ namespace JWPLCButtons
     bool anyPressedOrRepeated();
 
     void clearPendingInput();
+    // Limpia lo pendiente y descarta las teclas apretadas hasta soltarlas (IDLE -> USER).
+    void clearPendingInputUntilRelease();
 }
 
 // =====================================================
