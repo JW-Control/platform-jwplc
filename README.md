@@ -20,14 +20,14 @@ Ethernet. Además, `clientConnected()` detecta al instante cuando el SCADA se de
 Sigue todo lo de alpha.19: el JWPLC Basic se conecta por cable o por WiFi con la misma API, con su **panel web** con usuarios (variables,
 consignas, alarmas, tendencias y la pantalla en vivo), hora de internet, MQTT, avisos por HTTP, nombre en la red
 (`pozo1.local`) y **JW Cloud** para verlo desde cualquier lugar. Programa en **Ladder** desde OpenPLC Editor, con el
-**HMI Designer** incluido, y prueba todo en el **JWPLC Sim** antes de subirlo.
+**HMI Designer** incluido, y prueba todo en **JWPLC IDE** antes de subirlo.
 
 | Descarga | Archivo | Para qué |
 |---|---|---|
 | **OpenPLC Editor – JWPLC Edition 4.3.3-jwplc.3** | [⬇ Instalador Windows x64](https://github.com/JW-Control/openplc-editor/releases/download/jwplc-editor-v4.3.3-jwplc.3/OpenPLC-Editor.exe) | Editor OpenPLC con el HMI Designer adentro |
 | **Paquete de placas JWPLC Basic (VPP) 2.1.0-alpha.17** | [⬇ VPP firmado](https://github.com/JW-Control/openplc-editor/releases/download/jwplc-editor-v4.3.3-jwplc.3/JWPLC-Basic.vpp) | Se importa en OpenPLC Editor: placa JWPLC BASIC |
 | **JWPLC HMI Designer 2.1.0-alpha.20** | [⬇ Instalador](https://github.com/JW-Control/platform-jwplc/releases/download/v2.1.0-alpha.20/HMI-Designer-Setup.exe) · [⬇ Portable](https://github.com/JW-Control/platform-jwplc/releases/download/v2.1.0-alpha.20/HMI-Designer-Portable.exe) | Solo para usarlo con sketches de Arduino IDE (en OpenPLC ya viene incluido) |
-| **JWPLC Sim 0.7.0** (simulador del JWPLC Basic) | [⬇ Instalador y portable](https://github.com/JW-Control/jwplc-sim/releases/latest) · [repositorio](https://github.com/JW-Control/jwplc-sim) | Probar sketches y proyectos de OpenPLC en la PC, sin placa; curso con 63 lecciones |
+| **JWPLC IDE 1.0.0** (programa, simula y aprende con el JWPLC Basic; antes JWPLC Sim) | [⬇ Instalador y portable](https://github.com/JW-Control/jwplc-ide/releases/latest) · [repositorio](https://github.com/JW-Control/jwplc-ide) | Probar sketches y proyectos de OpenPLC en la PC, sin placa; curso JWPLC Basic (unidades 1 y 2 gratis) |
 
 Requisitos: Windows 10/11 de 64 bits y el package **JWPLC 2.1.0-alpha.20** instalado (ver
 [Instalación](#instalación)). Los instaladores no tienen firma de código: si Windows SmartScreen avisa, pulsa
