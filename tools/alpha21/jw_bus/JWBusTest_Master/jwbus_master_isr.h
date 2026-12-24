@@ -20,6 +20,9 @@
 // Se activa con -DJWB_MASTER_ISR=1 en el maestro (solo JW-Bus). Los esclavos no cambian.
 #pragma once
 
+#ifndef JWB_RX_LOTE
+#define JWB_RX_LOTE 1
+#endif
 #ifndef JWB_TX_DORMIR
 #define JWB_TX_DORMIR 1
 #endif
@@ -50,6 +53,7 @@ static uint32_t gapResetCycles = 0;
 static TaskHandle_t waiter = nullptr; // tarea del bus a despertar (JWB_TAREA); nullptr = nadie
 static DRAM_ATTR volatile bool txDone = false; // TX_DONE visto por la interrupcion (JWB_TX_DORMIR)
 static DRAM_ATTR uint32_t txDoneIrqs = 0;
+static DRAM_ATTR volatile uint32_t wakeAt = 1; // JWB_RX_LOTE: bytes en el buffer para despertar a la tarea
 static DRAM_ATTR volatile bool txSleeping = false; // durmiendo en write(): solo TX_DONE despierta (no el eco propio)
 
 static void IRAM_ATTR isr(void *)
@@ -94,7 +98,7 @@ static void IRAM_ATTR isr(void *)
     isrCalls++;
     isrSumCycles += dc;
     if (dc > isrMaxCycles) isrMaxCycles = dc;
-    if (waiter && (txSleeping ? txDone : (head != tail || txDone)))
+    if (waiter && (txSleeping ? txDone : (head - tail >= wakeAt)))
     {
         BaseType_t woke = pdFALSE;
         vTaskNotifyGiveFromISR(waiter, &woke);
@@ -104,10 +108,21 @@ static void IRAM_ATTR isr(void *)
 
 // Tarea del bus: duerme hasta que llegue algo (o 1 tick, para revisar plazos). Si la interrupcion avisa
 // entre la comprobacion y la espera, la notificacion queda pendiente y ulTaskNotifyTake vuelve enseguida.
-static void waitData()
+static void waitData(uint32_t faltan = 1)
 {
+#if JWB_RX_LOTE
+    // JWB_RX_LOTE (24/12): despierta cuando hay en el buffer los bytes que faltan para cerrar la trama, no por
+    // cada byte (~25 000 veces/s a 500 kbps). La interrupcion sigue siendo por byte (marca de tiempo de cada uno).
+    // wakeAt se fija ANTES de mirar el buffer: si los bytes llegan entre medio, la notificacion queda pendiente.
+    if (faltan < 1) faltan = 1;
+    wakeAt = faltan;
+    if (head - tail < faltan) (void)ulTaskNotifyTake(pdTRUE, 1);
+    wakeAt = UINT32_MAX;
+#else
+    (void)faltan;
     if (head != tail) return;
     (void)ulTaskNotifyTake(pdTRUE, 1);
+#endif
 }
 
 // Copia hasta 'max' bytes recibidos (con su marca de tiempo en ciclos).

@@ -412,7 +412,7 @@ static bool waitSlot(uint8_t want, uint32_t timeoutUs, bool quietRestart)
             {
                 if (expired) break;
 #if JWB_TAREA
-                jwmisr::waitData(); // duerme hasta el proximo byte (o 1 tick)
+                jwmisr::waitData(parser.faltan()); // duerme hasta tener los bytes que cierran la trama (o 1 tick)
 #endif
                 continue;
             }

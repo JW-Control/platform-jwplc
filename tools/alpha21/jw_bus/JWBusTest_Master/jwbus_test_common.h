@@ -219,6 +219,8 @@ struct JwbParser
     const uint8_t *payload = nullptr;
 
     void reset() { n = 0; }
+    // Bytes que faltan, como minimo, para cerrar la trama en curso (la tarea del bus duerme hasta tenerlos).
+    uint16_t faltan() const { return n < 4 ? 4 - n : (uint16_t)(6 + buf[3]) - n; }
 
     bool feed(uint8_t c, uint32_t nowUs, uint32_t gapResetUs = JWB_GAP_RESET_US)
     {
@@ -300,6 +302,14 @@ struct JwbParser1
     const uint8_t *payload = nullptr;
 
     void reset() { n = 0; }
+    // Bytes que faltan, como minimo, para cerrar la trama en curso (la tarea del bus duerme hasta tenerlos):
+    // sin trama, 2 (inicio + slot, que dice el largo); con el largo conocido, lo que resta.
+    uint16_t faltan() const
+    {
+        if (n == 0) return 2;
+        if (need == 0) return n < 2 ? 2 - n : 1;
+        return need > n ? need - n : 1;
+    }
 
     bool feed(uint8_t c, uint32_t nowUs, uint32_t gapResetUs = JWB_GAP_RESET_US)
     {
