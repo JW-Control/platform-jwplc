@@ -60,14 +60,22 @@ printf 'name=OpenPLCUserLib\nversion=1.0.0\nauthor=OpenPLC\nmaintainer=OpenPLC\n
 
 DUR="${JWB_OP_DUR:-300}"
 FLAGS="-DUSE_ARDUINO_SKETCH -DTEST_DURATION_S=$DUR $EXTRA"
-[ -n "${JWB_TCP_RITMO:-}" ] && FLAGS="$FLAGS -DJWB_OP_TCP=1"
+TCPLIB=()
+if [ -n "${JWB_TCP_RITMO:-}" ]; then
+  FLAGS="$FLAGS -DJWB_OP_TCP=1"
+  # JWPLC_ModbusTCP del repo en modo fuente (el package publicado del editor no trae motor()/holding() ni el sondeo
+  # de 1500 us). El resto de librerias sigue siendo el del package.
+  REPO="${JWB_REPO:-$(cd "$HERE/../../../.." && pwd)}"
+  JWB_PKG="$REPO/JWPLC/2.1.0/libraries" bash "$HERE/jwb_libs_fuente.sh" "$WORK/libs_tcp" JWPLC_ModbusTCP || exit 1
+  TCPLIB=(--library "$(winpath "$WORK/libs_tcp/JWPLC_ModbusTCP")")
+fi
 if [ -n "${JWB_WIFI_SSID:-}" ]; then
   printf '#pragma once\n#define JWB_WIFI_SSID "%s"\n#define JWB_WIFI_PASS "%s"\n' "$JWB_WIFI_SSID" "${JWB_WIFI_PASS:-}" > "$E/jwb_wifi_cred.h"
   FLAGS="$FLAGS -DJWB_WIFI=1"
 fi
 echo "### $TAG | OpenPLC + JW-Bus | $FLAGS"
 "$CLI" compile -b "$FQBN" --build-path "$(winpath "$WORK/build")" \
-  --library "$(winpath "$WORK/proj/src")" --library "$(winpath "$O")" \
+  --library "$(winpath "$WORK/proj/src")" --library "$(winpath "$O")" "${TCPLIB[@]}" \
   --build-property "compiler.libraries.ldflags=-L$(winpath "$O/src/esp32") -lOpenPLCUserLib" \
   --build-property "compiler.cpp.extra_flags=$FLAGS" \
   -u -p "$MPORT" "$(winpath "$WORK/proj/examples/Baremetal")" > "$OUT/$TAG.master_build.log" 2>&1 \
