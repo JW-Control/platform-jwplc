@@ -18,6 +18,10 @@
 #   JWB_OPENPLC_BOARD="JWPLC BASIC [2.0.0]"                   subcarpeta de build/
 #   JWB_MASTER_PORT=COM3   JWB_CLI=arduino-cli del editor   JWB_FQBN=jwplc:esp32:jwplcbasic
 #   JWB_OUT=./jwb_resultados   JWB_WORK=./jwb_openplc_work (copia de trabajo, se rehace en cada corrida)
+#   JWB_WIFI_SSID / JWB_WIFI_PASS (opcional): conecta el maestro a esa red y activa la carga WiFi (JWB_WIFI=1);
+#     la clave solo se escribe en la copia de trabajo, nunca en el repo. La carga la manda pc/jwb_wifi_carga.py.
+# Matriz nucleo x WiFi (24/12): sin defines = bus en el nucleo 0 continuo; "-DJWB_PERIODO_MS=2" = nucleo 0 a 2 ms;
+#   "-DJWB_TAREA=1 -DJWB_PERIODO_MS=2" = bus (tarea e interrupcion) en el nucleo 1, el del scan, a 2 ms.
 # Por defecto: CHAIN, trama v1, maestro por interrupcion, bus en tarea propia (nucleo 0), EXPMIX, 2 esclavos, 300 s.
 set -u
 TAG="${1:?uso: jwb_openplc.sh <etiqueta> [\"<defines extra>\"]}"; EXTRA="${2:-}"
@@ -51,6 +55,10 @@ cp "$SRC/src/OpenPLCUserLib.h" "$O/src/"; cp "$SRC/precompile/libOpenPLCUserLib.
 printf 'name=OpenPLCUserLib\nversion=1.0.0\nauthor=OpenPLC\nmaintainer=OpenPLC\nsentence=Programa del proyecto\nparagraph=-\ncategory=Other\nurl=-\narchitectures=*\nprecompiled=true\n' > "$O/library.properties"
 
 FLAGS="-DUSE_ARDUINO_SKETCH $EXTRA"
+if [ -n "${JWB_WIFI_SSID:-}" ]; then
+  printf '#pragma once\n#define JWB_WIFI_SSID "%s"\n#define JWB_WIFI_PASS "%s"\n' "$JWB_WIFI_SSID" "${JWB_WIFI_PASS:-}" > "$E/jwb_wifi_cred.h"
+  FLAGS="$FLAGS -DJWB_WIFI=1"
+fi
 echo "### $TAG | OpenPLC + JW-Bus | $FLAGS"
 "$CLI" compile -b "$FQBN" --build-path "$(winpath "$WORK/build")" \
   --library "$(winpath "$WORK/proj/src")" --library "$(winpath "$O")" \
