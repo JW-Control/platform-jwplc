@@ -43,7 +43,9 @@ winpath() { if command -v cygpath > /dev/null; then cygpath -m "$1"; else echo "
 
 SRC="$PROJ/build/$BOARD"
 [ -f "$SRC/examples/Baremetal/Baremetal.ino" ] || { echo "No encuentro $SRC/examples/Baremetal: compila el proyecto en el editor"; exit 1; }
-[ -f "$SRC/precompile/libOpenPLCUserLib.a" ] || { echo "Falta $SRC/precompile/libOpenPLCUserLib.a: compila el proyecto en el editor"; exit 1; }
+# Editores viejos dejan el programa precompilado en precompile/libOpenPLCUserLib.a; los nuevos (24/12) lo compilan
+# desde src/ (pou_*.cpp, configuration.cpp), que ya entra como --library.
+USERLIB_A=0; [ -f "$SRC/precompile/libOpenPLCUserLib.a" ] && USERLIB_A=1
 
 # Copia de trabajo: el proyecto del editor no se toca.
 rm -rf "$WORK"; mkdir -p "$WORK/proj" "$WORK/OpenPLCUserLib/src/esp32"
@@ -55,8 +57,12 @@ cp "$SKETCHES/JWBusTest_Master/JWBusTest_Master.ino" "$E/jwbus_master_main.h"
 cp "$SKETCHES"/JWBusTest_Master/*.h "$E/"
 # Programa Ladder ya compilado por el editor, como libreria precompilada (igual que hace el editor).
 O="$WORK/OpenPLCUserLib"
+USERLIB=()
+if [ "$USERLIB_A" = 1 ]; then
 cp "$SRC/src/OpenPLCUserLib.h" "$O/src/"; cp "$SRC/precompile/libOpenPLCUserLib.a" "$O/src/esp32/"
 printf 'name=OpenPLCUserLib\nversion=1.0.0\nauthor=OpenPLC\nmaintainer=OpenPLC\nsentence=Programa del proyecto\nparagraph=-\ncategory=Other\nurl=-\narchitectures=*\nprecompiled=true\n' > "$O/library.properties"
+USERLIB=(--library "$(winpath "$O")" --build-property "compiler.libraries.ldflags=-L$(winpath "$O/src/esp32") -lOpenPLCUserLib")
+fi
 
 DUR="${JWB_OP_DUR:-300}"
 FLAGS="-DUSE_ARDUINO_SKETCH -DTEST_DURATION_S=$DUR $EXTRA"
@@ -75,8 +81,7 @@ if [ -n "${JWB_WIFI_SSID:-}" ]; then
 fi
 echo "### $TAG | OpenPLC + JW-Bus | $FLAGS"
 "$CLI" compile -b "$FQBN" --build-path "$(winpath "$WORK/build")" \
-  --library "$(winpath "$WORK/proj/src")" --library "$(winpath "$O")" "${TCPLIB[@]}" \
-  --build-property "compiler.libraries.ldflags=-L$(winpath "$O/src/esp32") -lOpenPLCUserLib" \
+  --library "$(winpath "$WORK/proj/src")" "${USERLIB[@]}" "${TCPLIB[@]}" \
   --build-property "compiler.cpp.extra_flags=$FLAGS" \
   -u -p "$MPORT" "$(winpath "$WORK/proj/examples/Baremetal")" > "$OUT/$TAG.master_build.log" 2>&1 \
   || { echo "FALLO compilacion/subida del maestro (ver $OUT/$TAG.master_build.log)"; tail -20 "$OUT/$TAG.master_build.log"; exit 1; }
