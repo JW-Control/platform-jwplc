@@ -353,7 +353,7 @@ static void sendFrame(uint8_t type, uint8_t addr, const uint8_t *p, uint8_t len)
 #endif
     if (JWB_TURNAROUND_US) delayMicroseconds(JWB_TURNAROUND_US);
 #if JWB_MASTER_ISR
-    jwmisr::write(frame, n); // FIFO directo + espera activa del ultimo bit
+    jwmisr::write(frame, n); // FIFO directo; en tarea duerme hasta TX_DONE (JWB_TX_DORMIR)
 #else
     JWPLC_RS485.write(frame, n); // bloqueante hasta el ultimo bit
 #endif

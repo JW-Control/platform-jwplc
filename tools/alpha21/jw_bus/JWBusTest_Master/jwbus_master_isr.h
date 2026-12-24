@@ -12,8 +12,17 @@
 // Con JWB_TAREA (JWC13) la logica corre en una tarea propia: la interrupcion la despierta al llegar
 // bytes (waiter) y la tarea duerme mientras espera (waitData), en vez de esperar en espera activa.
 //
+// JWB_TX_DORMIR (24/12, matriz nucleo x WiFi): en la tarea del bus, el envio tambien duerme. Se llena el
+// FIFO de TX y la tarea espera la interrupcion TX_DONE (ultimo bit en el cable) en vez de girar en un bucle;
+// asi la CPU queda libre durante la transmision (IDLE0 y las tareas WiFi de prioridad baja pueden correr).
+// -DJWB_TX_DORMIR=0 vuelve a la espera activa para comparar. Sin tarea (loop) siempre es espera activa.
+//
 // Se activa con -DJWB_MASTER_ISR=1 en el maestro (solo JW-Bus). Los esclavos no cambian.
 #pragma once
+
+#ifndef JWB_TX_DORMIR
+#define JWB_TX_DORMIR 1
+#endif
 
 #include "driver/uart.h"
 #include "esp_cpu.h"
@@ -39,6 +48,8 @@ static DRAM_ATTR uint32_t rxOverflows = 0, ringDrops = 0;
 static uint32_t txWaitMaxUs = 0, txTimeouts = 0;
 static uint32_t gapResetCycles = 0;
 static TaskHandle_t waiter = nullptr; // tarea del bus a despertar (JWB_TAREA); nullptr = nadie
+static DRAM_ATTR volatile bool txDone = false; // TX_DONE visto por la interrupcion (JWB_TX_DORMIR)
+static DRAM_ATTR uint32_t txDoneIrqs = 0;
 
 static void IRAM_ATTR isr(void *)
 {
@@ -64,6 +75,12 @@ static void IRAM_ATTR isr(void *)
             head = h;
             n = uart_ll_get_rxfifo_len(HW);
         }
+        if (st & UART_INTR_TX_DONE)
+        {
+            uart_ll_disable_intr_mask(HW, UART_INTR_TX_DONE); // una sola por trama: write() la vuelve a armar
+            txDone = true;
+            txDoneIrqs++;
+        }
         if (st & UART_INTR_RXFIFO_OVF)
         {
             rxOverflows++;
@@ -76,7 +93,7 @@ static void IRAM_ATTR isr(void *)
     isrCalls++;
     isrSumCycles += dc;
     if (dc > isrMaxCycles) isrMaxCycles = dc;
-    if (waiter && head != tail)
+    if (waiter && (head != tail || txDone))
     {
         BaseType_t woke = pdFALSE;
         vTaskNotifyGiveFromISR(waiter, &woke);
@@ -115,6 +132,14 @@ static void drop() { tail = head; }
 // Escribe la trama en el FIFO de TX y espera a que salga el ultimo bit.
 static void write(const uint8_t *p, size_t n)
 {
+#if JWB_TX_DORMIR
+    const bool dormir = waiter != nullptr && xTaskGetCurrentTaskHandle() == waiter;
+    if (dormir)
+    {
+        txDone = false;
+        uart_ll_clr_intsts_mask(HW, UART_INTR_TX_DONE); // por si quedo marcada de la trama anterior
+    }
+#endif
     const uint32_t t0 = micros();
     size_t w = 0;
     while (w < n)
@@ -130,6 +155,24 @@ static void write(const uint8_t *p, size_t n)
     const uint32_t wire = (uint32_t)n * BYTE_US;
     const uint32_t limit = wire + 2000;
     uint32_t dt;
+#if JWB_TX_DORMIR
+    if (dormir)
+    {
+        uart_ll_ena_intr_mask(HW, UART_INTR_TX_DONE);
+        // Duerme hasta TX_DONE. Los bytes que lleguen mientras tanto tambien despiertan la tarea: se
+        // vuelve a dormir. El tick de margen cubre una interrupcion perdida (cuenta como txTimeout).
+        while (!txDone)
+        {
+            dt = micros() - t0;
+            if (dt > limit) { txTimeouts++; break; }
+            (void)ulTaskNotifyTake(pdTRUE, 1);
+        }
+        uart_ll_disable_intr_mask(HW, UART_INTR_TX_DONE);
+        dt = micros() - t0;
+        if (dt > txWaitMaxUs) txWaitMaxUs = dt;
+        return;
+    }
+#endif
     while ((dt = micros() - t0) < wire - BYTE_US || !uart_ll_is_tx_idle(HW))
     {
         if (dt > limit) { txTimeouts++; break; }
@@ -165,9 +208,9 @@ static void printCounters()
 {
     const uint32_t calls = *(volatile uint32_t *)&isrCalls;
     const uint32_t mhz = getCpuFrequencyMhz();
-    Serial.printf("MASTER-ISR isr prom=%.1fus max=%luus llamadas=%lu ovf=%lu ringDrops=%lu txEsperaMax=%luus txTimeout=%lu\n",
+    Serial.printf("MASTER-ISR isr prom=%.1fus max=%luus llamadas=%lu ovf=%lu ringDrops=%lu txEsperaMax=%luus txTimeout=%lu txDormir=%d txDone=%lu\n",
                   calls ? (double)isrSumCycles / calls / mhz : 0.0, (unsigned long)(isrMaxCycles / mhz),
                   (unsigned long)calls, (unsigned long)rxOverflows, (unsigned long)ringDrops,
-                  (unsigned long)txWaitMaxUs, (unsigned long)txTimeouts);
+                  (unsigned long)txWaitMaxUs, (unsigned long)txTimeouts, JWB_TX_DORMIR, (unsigned long)txDoneIrqs);
 }
 } // namespace jwmisr
