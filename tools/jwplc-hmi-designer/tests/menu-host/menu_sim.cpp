@@ -11,6 +11,7 @@
 #include "font_data.h"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 // Desde #239 el menú llama a jwplcUIRuntimeEnsureLinked() (definida en
@@ -355,6 +356,126 @@ int main(int argc, char **argv)
         check(JWPLC_Buttons.pend[BTN_OK] == 0, "el OK de la acción se consume");
         temperatura = 12.0f;
         check(tick() >= 0, "GO_IDLE no se lee como variable al refrescar");
+    }
+
+    printf("A21: NODOS DE CONFIGURACIÓN\n");
+    {
+        static char ipAsignada[16] = "192.168.0.87";
+        static const char *const formatos[] = {"8N1", "8E1", "8O1", "8N2"};
+        static int32_t formato = 0;
+        static uint8_t ip[4] = {192, 168, 0, 87};
+        static char pin[7] = "";
+        enum : uint8_t { A_TXT = 0, A_FMT, A_IP, A_PIN, A_APLICAR, A_PROT_ACC, A_PROT_EDIT };
+        static int32_t baudios = 19200;
+        static const JWPLC_UIMenuNode cfgNodes[] = {
+            JWPLC_UIMenuViewText(JWPLC_UI_MENU_ROOT, "IP", ipAsignada),
+            JWPLC_UIMenuEditEnum(JWPLC_UI_MENU_ROOT, "Formato", &formato, formatos, 4),
+            JWPLC_UIMenuEditIp(JWPLC_UI_MENU_ROOT, "IP fija", ip),
+            JWPLC_UIMenuEditPin(JWPLC_UI_MENU_ROOT, "PIN", pin, 4),
+            JWPLC_UIMenuAction(JWPLC_UI_MENU_ROOT, "Aplicar"),
+            JWPLC_UIMenuNodeLocked(JWPLC_UIMenuAction(JWPLC_UI_MENU_ROOT, "Usar la del proyecto")),
+            JWPLC_UIMenuNodeLocked(JWPLC_UIMenuEditNum(JWPLC_UI_MENU_ROOT, "Baudios", &baudios, 1200, 115200, 1200))};
+        const JWPLC_UIMenu cfgMenu[] = {JWPLC_UIMenuField(2, 10, 20, 300, 140, "Red", cfgNodes, sizeof(cfgNodes) / sizeof(cfgNodes[0]), 0)};
+
+        JWPLC_UIMenuNode badEnum[] = {JWPLC_UIMenuEditEnum(JWPLC_UI_MENU_ROOT, "F", &formato, nullptr, 0)};
+        JWPLC_UIMenu bad = JWPLC_UIMenuField(1, 0, 0, 100, 100, "X", badEnum, 1);
+        check(!JWPLCUI::setMenus(&bad, 1), "rechaza EDIT_ENUM sin opciones");
+        check(JWPLCUI::setMenus(cfgMenu, 1), "acepta texto, lista, IP, PIN y acciones (sin variable)");
+        g_page = 0;
+        jwplcUIMenuPrepareEnter();
+        jwplcUIMenuDrawStatic(&tft);
+        tick();
+        savePpm("menu_a21_cfg");
+        check(tick() == 0, "sin cambios no repinta");
+
+        snprintf(ipAsignada, sizeof(ipAsignada), "10.0.0.5");
+        check(tick() >= 1, "VIEW_TEXT: un texto que cambia se repinta solo");
+        check(tick() == 0, "y deja de repintar");
+
+        key(BTN_DOWN);
+        key(BTN_OK);
+        key(BTN_UP);
+        check(formato == 0, "EDIT_ENUM: no escribe antes de OK");
+        key(BTN_OK);
+        check(formato == 1, "EDIT_ENUM: UP + OK elige la opción 1 (8E1)");
+        key(BTN_OK);
+        key(BTN_DOWN, 2);
+        key(BTN_OK);
+        check(formato == 3, "EDIT_ENUM: DOWN desde 1 da la vuelta a la última (8N2)");
+        key(BTN_OK);
+        key(BTN_RIGHT);
+        key(BTN_OK);
+        check(formato == 0, "EDIT_ENUM: RIGHT avanza uno y da la vuelta");
+
+        key(BTN_DOWN);
+        key(BTN_OK);
+        check(JWPLCUI::menuEditing(), "EDIT_IP: OK entra en edición");
+        savePpm("menu_a21_ip_start");
+        key(BTN_UP, 3);
+        key(BTN_RIGHT);
+        key(BTN_DOWN, 168);
+        key(BTN_RIGHT, 2);
+        key(BTN_UP, 13);
+        savePpm("menu_a21_ip_edit");
+        check(ip[0] == 192 && ip[3] == 87, "EDIT_IP: no escribe antes de OK");
+        key(BTN_ESC);
+        check(ip[0] == 192 && ip[1] == 168 && ip[3] == 87, "EDIT_IP: ESC descarta");
+        key(BTN_OK);
+        key(BTN_UP, 3);
+        key(BTN_RIGHT);
+        key(BTN_DOWN, 168);
+        key(BTN_RIGHT, 5);
+        key(BTN_UP, 13);
+        key(BTN_OK);
+        check(ip[0] == 195 && ip[1] == 0 && ip[2] == 0 && ip[3] == 100, "EDIT_IP: octetos con LEFT/RIGHT y valor con UP/DOWN (195.0.0.100)");
+        check(JWPLCUI::menuChanged(2, &changedNode) && changedNode == A_IP, "EDIT_IP: menuChanged informa el nodo");
+
+        key(BTN_DOWN);
+        key(BTN_OK);
+        key(BTN_RIGHT);
+        key(BTN_UP, 5);
+        key(BTN_RIGHT, 2);
+        key(BTN_DOWN);
+        savePpm("menu_a21_pin_edit");
+        key(BTN_OK);
+        check(strcmp(pin, "0509") == 0, "EDIT_PIN: empieza en 0000; dígitos con LEFT/RIGHT y UP/DOWN (0509)");
+        check(JWPLCUI::menuChanged(2, &changedNode) && changedNode == A_PIN, "EDIT_PIN: menuChanged informa el nodo");
+        key(BTN_OK);
+        key(BTN_OK);
+        check(strcmp(pin, "0000") == 0, "EDIT_PIN: una edición nueva no muestra ni parte del PIN guardado");
+        JWPLCUI::menuChanged(2, &changedNode);
+
+        key(BTN_DOWN);
+        key(BTN_OK);
+        check(JWPLCUI::menuChanged(2, &changedNode) && changedNode == A_APLICAR, "ACTION: OK la informa por menuChanged");
+        check(!JWPLCUI::menuEditing(), "ACTION: no entra en edición");
+
+        printf("A21: BLOQUEO CON PIN\n");
+        uint8_t um = 0xFF, un = 0xFF;
+        key(BTN_DOWN);
+        key(BTN_OK);
+        check(JWPLCUI::menuChanged(2, &changedNode) && changedNode == A_PROT_ACC, "desbloqueado: un nodo protegido actúa");
+        JWPLCUI::setMenuLocked(true);
+        check(JWPLC_Display.menuLocked(), "setMenuLocked(true)");
+        key(BTN_OK);
+        check(!JWPLCUI::menuChanged(2, &changedNode), "bloqueado: la acción protegida no actúa");
+        check(JWPLCUI::menuUnlockRequested(&um, &un) && um == 2 && un == A_PROT_ACC, "bloqueado: deja una solicitud de desbloqueo con menú y nodo");
+        check(!JWPLCUI::menuUnlockRequested(&um, &un), "la solicitud se consume");
+        check(JWPLC_Buttons.pend[BTN_OK] == 0, "el OK bloqueado se consume");
+        key(BTN_DOWN);
+        key(BTN_OK);
+        check(!JWPLCUI::menuEditing(), "bloqueado: un EDIT protegido no entra en edición");
+        check(JWPLC_Display.menuUnlockRequested() && JWPLC_Display.menuUnlockNode() == A_PROT_EDIT, "API con punto: menuUnlockRequested() / menuUnlockNode()");
+        key(BTN_UP, 3);
+        key(BTN_OK);
+        check(JWPLCUI::menuEditing(), "bloqueado: los nodos sin protección siguen libres");
+        key(BTN_ESC);
+        JWPLC_Display.setMenuLocked(false);
+        key(BTN_DOWN, 3);
+        key(BTN_OK);
+        check(JWPLCUI::menuEditing(), "desbloqueado: el EDIT protegido edita");
+        key(BTN_ESC);
+        savePpm("menu_a21_final");
     }
 
     printf("\n%s (%d fallas)\n", failures ? "FAIL" : "PASS", failures);

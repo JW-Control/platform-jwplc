@@ -74,7 +74,7 @@
           "type": "ip-address",
           "default": "",
           "placeholder": "Ej. 192.168.0.50",
-          "help": "IP usada por el depurador Modbus TCP. Si queda vacía, se usa IP Address. Con DHCP, coloca aquí la IP detectada.",
+          "help": "IP usada por el depurador y por la carga por Ethernet (Modbus TCP). Si queda vacía, se usa IP Address. Con DHCP, coloca aquí la IP detectada. La interfaz de carga (USB o Ethernet) se elige en Configuration.",
           "visible": {
             "condition": "fields.enabled",
             "operator": "equals",

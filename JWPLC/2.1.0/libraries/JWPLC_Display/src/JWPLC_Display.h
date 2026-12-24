@@ -38,6 +38,10 @@ namespace JWPLCDisplay
     void goIdle();
     void notifyActivity();
 
+    // A21 C2: pantalla de sistema (sólo si hay páginas registradas).
+    void enterSystem();
+    bool isSystemMode();
+
     void setIdleWakeMode(IdleWakeMode mode);
     IdleWakeMode idleWakeMode();
 

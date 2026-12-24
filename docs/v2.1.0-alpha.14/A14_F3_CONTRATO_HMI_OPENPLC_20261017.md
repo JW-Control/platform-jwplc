@@ -284,3 +284,24 @@ Verificación:
   sólo lectura, escritura rechazada, guardar desde OpenPLC, recarga de la vista, enlazar en la pestaña, variables en
   vivo y guardado al salir (14/14); `tsc`, `eslint`, tests (777) en verde.
 - `[no verificado]` en la app instalada y en la placa.
+
+## 11. Versión 1.5: el Designer completo y compacto en la pestaña (07/12/2026)
+
+Pedido del propietario: editar el HMI en la misma pestaña «HMI Designer» de OpenPLC, sin abrir otra ventana, con la
+interfaz compactada. Reemplaza la 1.4 cuando el Designer trae `designer-openplc-embedded.js`; con un Designer anterior
+OpenPLC sigue con la 1.4 (vista de enlaces + ventana).
+
+| Tema | Regla |
+|---|---|
+| Pestaña | `desktop.html?host=openplc&view=editor` (`designer-openplc-embedded.js`): el Designer completo (dibujo, inspector con Diseño/Datos/Técnico, «Variable PLC», páginas, «Actualizar HMI», Live) |
+| Compacto | Sin marca ni versión, sin «Nuevo/Abrir/Guardar» (Nuevo y Abrir quedan en ⋯), sin botón de tema, sin «Vista Previa» en el panel izquierdo ni «Instalar app». Deshacer/rehacer y «OpenPLC: <proyecto> ▾» no pasan a ⋯ en el modo medio. Panel inferior contraído la primera vez. La columna de zoom va debajo de la barra de dibujo |
+| Ventana | OpenPLC elige la vista en `prepare()` según exista `designer-openplc-embedded.js` en el Designer; con la vista `editor`, `hmi-designer:open-window` no abre la ventana (sólo la pestaña) |
+| Tema | El de OpenPLC: `?theme=` al cargar y `JWPLCBindingsView.setTheme()` al cambiar; no se guarda en el Designer |
+| Guardar | Como en la 1.3: Ctrl+S / Guardar proyecto / antes de compilar guardan la pestaña |
+
+Verificación:
+
+- `[ejecutado]` platform-jwplc: `tests/openplc-embedded-smoke.cjs` (1100×700 y 1500×860, tema claro y oscuro),
+  `tests/openplc-bindings-smoke.cjs` y `tests/openplc-host-smoke.cjs`.
+- `[ejecutado]` openplc-editor (rama `v2.1.0-alpha.21/JWPLC-Sim/feature/hmi-mejora-openplc`): `tsc`, `eslint`, `prettier`.
+- `[no verificado]` en `npm run dev` y en la app instalada.

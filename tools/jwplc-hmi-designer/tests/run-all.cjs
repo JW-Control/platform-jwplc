@@ -59,6 +59,7 @@ const TESTS = [
   { file: 'port-picker-smoke.cjs', what: 'selector de puertos serie propio (app de escritorio simulada)', needs: playwright ? null : 'playwright' },
   { file: 'openplc-host-smoke.cjs', what: 'Designer en OpenPLC (puente simulado): Actualizar HMI, Variable PLC en vivo, cambios sin guardar', needs: playwright ? null : 'playwright' },
   { file: 'openplc-bindings-smoke.cjs', what: 'vista de enlaces de la pestaña de OpenPLC: sin dibujo, sólo «Variable PLC», sólo lectura con la ventana abierta', needs: playwright ? null : 'playwright' },
+  { file: 'openplc-embedded-smoke.cjs', what: 'Designer completo y compacto en la pestaña de OpenPLC (view=editor): sin marca ni Nuevo/Abrir/Guardar, se edita, tema de OpenPLC', needs: playwright ? null : 'playwright' },
   { file: 'live-bridge-flasher.test.cjs', what: 'flasheador Live Bridge (WebSerial + esptool-js + binarios ESP32)' },
   { file: 'live-bridge-host-sim.cjs', what: 'Live Bridge real en host (g++): TFT == lienzo, pushImage, protocolo v1/v2', needs: gpp ? null : 'g++' },
   { file: 'menu-host-sim.cjs', what: 'MENU: firmware real en host', needs: gpp ? null : 'g++' },

@@ -87,7 +87,10 @@ async function run() {
       rows.push([bin.toString('latin1', o + 12, o + 28).replace(/\0+$/, ''), TYPE[bin[o + 2]], SUB[`${bin[o + 2]}:${bin[o + 3]}`], bin.readUInt32LE(o + 4), bin.readUInt32LE(o + 8)]);
     }
     assert.deepStrictEqual(rows, csv);
-    assert.strictEqual(fs.readFileSync(path.join(PKG, 'boards.txt'), 'utf8').match(/^jwplcbasic\.build\.partitions=(.*)$/m)[1].trim(), 'jwplc_max_app_4mb');
+    // A21: el package arranca por defecto con jwplc_app_recovery_4mb; el Live Bridge sigue compilado con
+    // jwplc_max_app_4mb, que el package conserva como opción «maxapp» del menú PartitionScheme. Al
+    // recompilar el Live Bridge con la tabla nueva, cambiar este test (y probar el binario en placa).
+    assert.strictEqual(fs.readFileSync(path.join(PKG, 'boards.txt'), 'utf8').match(/^jwplcbasic\.menu\.PartitionScheme\.maxapp\.build\.partitions=(.*)$/m)[1].trim(), 'jwplc_max_app_4mb');
   });
 
   test('el flasher graba con flash-mode/freq/size keep, como la subida del package', () => {

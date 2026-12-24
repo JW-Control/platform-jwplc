@@ -369,9 +369,13 @@
   }
 
   function applyAdaptiveZoom(nextMode) {
+    // Con «Ajustar lienzo» fijo manda el ajuste: un zoom del modo aquí haría saltar el lienzo
+    // (se agranda o achica) y al cuadro siguiente el ajuste lo devolvería: parpadeo.
+    if (window.JWPLCHMIEditor?.isFitLocked?.()) return;
     const stored = Number(localStorage.getItem(`${STORAGE}zoom.${nextMode}`));
     if (ZOOMS.includes(stored)) return setZoom(stored, false);
     setTimeout(() => {
+      if (window.JWPLCHMIEditor?.isFitLocked?.()) return;
       const fit = bestFitZoom(nextMode === 'wide' ? 4 : 3);
       if (nextMode === 'wide') setZoom(Math.min(3, fit), false);
       else if (nextMode === 'medium') setZoom(Math.min(2, fit), false);
@@ -471,6 +475,12 @@
   let resizeTimer = null;
   addEventListener('resize', () => {
     clearTimeout(resizeTimer);
+    // Un cambio de modo se aplica ya, en el mismo cuadro que el nuevo ancho: si esperara, los
+    // paneles se moverían después y el visor (y «Ajustar lienzo») cambiaría dos veces.
+    if (mode && chooseMode() !== mode) {
+      applyMode(false);
+      return;
+    }
     resizeTimer = setTimeout(() => applyMode(false), 70);
   });
   addEventListener('jwplc:editor-refresh', syncLateNodes);

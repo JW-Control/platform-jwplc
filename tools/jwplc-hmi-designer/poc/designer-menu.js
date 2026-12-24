@@ -28,11 +28,32 @@
     // Acción: OK vuelve a la pantalla IDLE (JWPLC_UIMenuGoIdle). Sin variable.
     GO_IDLE: { label: 'Ir al inicio', icon: '⏎', kinds: [] },
     // Acción: OK cambia a otra subvista dentro de la misma página (JWPLC_UIMenuGoView).
-    GO_VIEW: { label: 'Ir a subvista', icon: '↳', kinds: [] }
+    GO_VIEW: { label: 'Ir a subvista', icon: '↳', kinds: [] },
+    // A21 (pantalla de configuración de la placa).
+    VIEW_TEXT: { label: 'Ver texto', icon: '≡', kinds: ['text'] },
+    EDIT_ENUM: { label: 'Elegir de lista', icon: '☰', kinds: ['int32'] },
+    EDIT_IP: { label: 'Editar IP', icon: '⌗', kinds: ['ip4'] },
+    EDIT_PIN: { label: 'PIN', icon: '✱', kinds: ['pin'] },
+    ACTION: { label: 'Acción', icon: '▶', kinds: [] }
   };
 
   // Ítems sin variable vinculada.
-  const hasVariable = (n) => n.type !== 'SUBMENU' && n.type !== 'GO_IDLE' && n.type !== 'GO_VIEW';
+  const ACTION_TYPES = new Set(['SUBMENU', 'GO_IDLE', 'GO_VIEW', 'ACTION']);
+  const hasVariable = (n) => !ACTION_TYPES.has(n.type);
+  // Ítems que entran en edición con OK (el lienzo puede mostrarlos "editando").
+  const EDIT_TYPES = new Set(['EDIT_NUM', 'EDIT_BOOL', 'EDIT_ENUM', 'EDIT_IP', 'EDIT_PIN']);
+  // Tipos A21 con su propio bloque de propiedades en el inspector.
+  const A21_TYPES = new Set(['VIEW_TEXT', 'EDIT_ENUM', 'EDIT_IP', 'EDIT_PIN']);
+
+  const pinDigits = (n) => clamp(Math.trunc(num(n.digits, 4)), 4, 6);
+  const textCapacity = (n) => clamp(Math.trunc(num(n.capacity, 16)), 1, 39);
+  const enumOptions = (n) => (Array.isArray(n.options) ? n.options.map((o) => String(o)) : []);
+  function parseIp(text) {
+    const parts = String(text ?? '').trim().split('.');
+    if (parts.length !== 4) return null;
+    const out = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : NaN));
+    return out.every((v) => Number.isInteger(v) && v >= 0 && v <= 255) ? out : null;
+  }
 
   const DEFAULT_COLORS = Object.freeze({
     text: 0xC618,
@@ -144,6 +165,11 @@
     if (type === 'EDIT_NUM') Object.assign(base, { label: 'Consigna', variable: `consigna${serial}`, initial: 50, min: 0, max: 100, step: 0.5, unit: '%' });
     if (type === 'EDIT_BOOL') Object.assign(base, { label: 'Habilitar', variable: `habilitar${serial}`, initial: 0 });
     if (type === 'GO_VIEW') Object.assign(base, { label: 'Abrir vista', targetView: 1 });
+    if (type === 'VIEW_TEXT') Object.assign(base, { label: 'MAC', variable: `texto${serial}`, capacity: 17, initialText: 'A4:CF:12:9B:30:7C' });
+    if (type === 'EDIT_ENUM') Object.assign(base, { label: 'Formato', variable: `opcion${serial}`, initial: 0, options: ['8N1', '8E1', '8O1', '8N2'] });
+    if (type === 'EDIT_IP') Object.assign(base, { label: 'IP', variable: `ip${serial}`, initialIp: '192.168.0.10' });
+    if (type === 'EDIT_PIN') Object.assign(base, { label: 'PIN', variable: `pin${serial}`, digits: 4 });
+    if (type === 'ACTION') Object.assign(base, { label: 'Aplicar' });
     return base;
   }
 
@@ -396,10 +422,26 @@
     }
   }
 
-  function formatValue(node, value) {
+  // Gemelo de formatNode() de JWPLC_UI_Menu.cpp. editing: vista previa "editando"
+  // (la edición de IP y PIN empieza con el cursor en el primer octeto/dígito).
+  function formatValue(node, value, editing = false) {
     if (node.type === 'SUBMENU') return '>';
     if (node.type === 'GO_IDLE') return '<';
-    if (node.type === 'GO_VIEW') return '>';
+    if (node.type === 'GO_VIEW' || node.type === 'ACTION') return '>';
+    if (node.type === 'VIEW_TEXT') return String(node.initialText ?? '').slice(0, textCapacity(node));
+    if (node.type === 'EDIT_ENUM') {
+      const opts = enumOptions(node);
+      const idx = Math.trunc(num(node.initial, 0));
+      return idx >= 0 && idx < opts.length ? opts[idx] : '?';
+    }
+    if (node.type === 'EDIT_IP') {
+      const ip = parseIp(node.initialIp) || [0, 0, 0, 0];
+      return ip.map((v, i) => (editing && i === 0 ? `[${v}]` : String(v))).join('.');
+    }
+    if (node.type === 'EDIT_PIN') {
+      const d = pinDigits(node);
+      return editing ? `[0]${'*'.repeat(d - 1)}` : '*'.repeat(d);
+    }
     if (node.valueType === 'bool') {
       const state = Boolean(num(value));
       const text = state ? node.trueText : node.falseText;
@@ -423,7 +465,7 @@
   function previewValues(field) {
     const map = new Map();
     dfsOrder(field.nodes).forEach((n) => {
-      if (n.type !== 'SUBMENU' && n.variable && !map.has(n.variable)) map.set(n.variable, num(n.initial));
+      if (hasVariable(n) && n.variable && !map.has(n.variable)) map.set(n.variable, num(n.initial));
     });
     return map;
   }
@@ -438,7 +480,7 @@
     const siblings = childrenOf(field.nodes, parentKey);
     const selected = node ? Math.max(0, siblings.indexOf(node)) : 0;
     const depth = parentKey ? levelOf(field.nodes, nodeByKey(field.nodes, parentKey)) + 1 : 1;
-    const editing = Boolean(ui.editing && node && (node.type === 'EDIT_NUM' || node.type === 'EDIT_BOOL'));
+    const editing = Boolean(ui.editing && node && EDIT_TYPES.has(node.type));
     return { parentKey, selected, depth, editing, focused: true };
   }
 
@@ -543,8 +585,8 @@
         if (selected && !st.focused && !editingRow) painter.drawRect(x, y, w, L.rowH, c.selectBackground);
       }
 
-      let value = formatValue(node, values.get(node.variable)).slice(0, 31);
-      if (editingRow && node.valueType !== 'bool') value = `<${value}>`.slice(0, 31);
+      let value = formatValue(node, values.get(node.variable), editingRow).slice(0, 31);
+      if (editingRow && node.valueType !== 'bool' && node.type !== 'EDIT_IP' && node.type !== 'EDIT_PIN') value = `<${value}>`.slice(0, 31);
       const maxValueChars = Math.trunc((w - 2 * L.padX) / L.cw);
       if (value.length > maxValueChars) value = value.slice(0, Math.max(0, maxValueChars));
       const valueW = value.length * L.cw;
@@ -609,7 +651,7 @@
       } else if (f.type === 'ICON') {
         if (v) map.set(v, f.iconVarType === 'uint8' ? 'uint8' : 'bool');
       } else if (f.type === 'TEXT') {
-        if (v) map.set(v, 'char[]');
+        if (v) map.set(v, 'text');
       }
     });
     (Array.isArray(popups) ? popups : []).forEach((p) => {
@@ -694,6 +736,26 @@
           noGlyphWarning(where, n.label);
           return;
         }
+        if (n.type === 'ACTION') {
+          noGlyphWarning(where, n.label);
+          return;
+        }
+        if (n.type === 'EDIT_ENUM') {
+          const opts = enumOptions(n);
+          if (!opts.length) errors.push(`${where}: la lista no tiene opciones.`);
+          if (opts.length > 255) errors.push(`${where}: ${opts.length} opciones; máximo 255.`);
+          const idx = Math.trunc(num(n.initial, 0));
+          if (opts.length && (idx < 0 || idx >= opts.length)) errors.push(`${where}: la opción inicial ${idx} no existe (0..${opts.length - 1}).`);
+          noGlyphWarning(where, opts.join(''));
+        }
+        if (n.type === 'EDIT_IP' && n.initialIp && !parseIp(n.initialIp)) errors.push(`${where}: IP inicial «${n.initialIp}» no válida (a.b.c.d, 0..255).`);
+        if (n.type === 'EDIT_PIN') {
+          const d = Math.trunc(num(n.digits, 4));
+          if (d < 4 || d > 6) errors.push(`${where}: el PIN tiene de 4 a 6 dígitos.`);
+        }
+        if (n.type === 'VIEW_TEXT' && String(n.initialText ?? '').length > textCapacity(n)) {
+          warnings.push(`${where}: el texto inicial supera la capacidad (${textCapacity(n)}).`);
+        }
         const variable = sanitizeSymbol(n.variable, '');
         if (!variable) { errors.push(`${where}: falta la variable C++.`); return; }
         if (!NODE_TYPES[n.type].kinds.includes(n.valueType)) errors.push(`${where}: tipo ${n.valueType} no válido para ${n.type}.`);
@@ -734,7 +796,7 @@
 
   function wrapNodeModifiers(nodeCppStr, n) {
     let out = nodeCppStr;
-    if ((n.valuePrefix || Number(n.zeroPad) > 1) && n.type !== 'SUBMENU' && n.type !== 'GO_IDLE' && n.type !== 'GO_VIEW' && n.valueType !== 'bool') {
+    if ((n.valuePrefix || Number(n.zeroPad) > 1) && (n.type === 'VIEW' || n.type === 'EDIT_NUM') && n.valueType !== 'bool') {
       const pfx = n.valuePrefix ? cppString(n.valuePrefix) : 'nullptr';
       const pad = Math.max(0, Math.min(6, Math.trunc(num(n.zeroPad, 0))));
       out = `JWPLC_UIMenuNodeFormat(${out}, ${pfx}, ${pad})`;
@@ -760,8 +822,12 @@
         out = `JWPLC_UIMenuNodeConfirm(${out}, ${pid})`;
       }
     }
+    if (n.locked) out = `JWPLC_UIMenuNodeLocked(${out})`;
     return out;
   }
+
+  // Nombre de la tabla de opciones de un EDIT_ENUM.
+  const optionsSymbol = (symbols, n) => `HMI_${symbols.get(n.key)}_OPCIONES`;
 
   function nodeCpp(menu, n, symbols) {
     const parent = n.parent ? symbols.get(n.parent) : 'JWPLC_UI_MENU_ROOT';
@@ -772,6 +838,15 @@
     if (n.type === 'SUBMENU') return wrapNodeModifiers(`JWPLC_UIMenuSubmenu(${parent}, ${label})`, n);
     if (n.type === 'GO_IDLE') return wrapNodeModifiers(`JWPLC_UIMenuGoIdle(${parent}, ${label})`, n);
     if (n.type === 'GO_VIEW') return wrapNodeModifiers(`JWPLC_UIMenuGoView(${parent}, ${label}, ${clamp(Math.trunc(num(n.targetView, 0)), 0, 7)})`, n);
+    if (n.type === 'ACTION') return wrapNodeModifiers(`JWPLC_UIMenuAction(${parent}, ${label})`, n);
+    const arrayVar = sanitizeSymbol(n.variable, 'menuVar');
+    if (n.type === 'VIEW_TEXT') return wrapNodeModifiers(`JWPLC_UIMenuViewText(${parent}, ${label}, ${arrayVar})`, n);
+    if (n.type === 'EDIT_IP') return wrapNodeModifiers(`JWPLC_UIMenuEditIp(${parent}, ${label}, ${arrayVar})`, n);
+    if (n.type === 'EDIT_PIN') return wrapNodeModifiers(`JWPLC_UIMenuEditPin(${parent}, ${label}, ${arrayVar}, ${pinDigits(n)})`, n);
+    if (n.type === 'EDIT_ENUM') {
+      const opts = optionsSymbol(symbols, n);
+      return wrapNodeModifiers(`JWPLC_UIMenuEditEnum(${parent}, ${label}, ${variable}, ${opts}, sizeof(${opts}) / sizeof(${opts}[0]))`, n);
+    }
     if (n.type === 'VIEW') {
       if (n.valueType === 'bool') return wrapNodeModifiers(`JWPLC_UIMenuView(${parent}, ${label}, ${variable}, ${cppString(n.falseText)}, ${cppString(n.trueText)})`, n);
       if (n.valueType === 'int32') return wrapNodeModifiers(`JWPLC_UIMenuView(${parent}, ${label}, ${variable}, ${unit})`, n);
@@ -825,11 +900,22 @@
         const variable = sanitizeSymbol(n.variable, 'menuVar');
         if (declared.has(variable) || fieldVars.has(variable)) return;
         declared.add(variable);
-        vars.push(`${CPP_TYPE[n.valueType] || 'float'} ${variable} = ${initialCpp(n.valueType, n.initial)};`);
+        if (n.valueType === 'text') {
+          vars.push(`char ${variable}[${textCapacity(n) + 1}] = ${cppString(String(n.initialText ?? '').slice(0, textCapacity(n)))};`);
+        } else if (n.valueType === 'ip4') {
+          vars.push(`uint8_t ${variable}[4] = {${(parseIp(n.initialIp) || [0, 0, 0, 0]).join(', ')}};`);
+        } else if (n.valueType === 'pin') {
+          vars.push(`char ${variable}[${pinDigits(n) + 1}] = "";`);
+        } else {
+          vars.push(`${CPP_TYPE[n.valueType] || 'float'} ${variable} = ${initialCpp(n.valueType, n.initial)};`);
+        }
       });
       if (vars.length) variableChunks.push(`// MENU ${m.title || m.name}\n${vars.join('\n')}`);
 
       const nodesName = `HMI_${m.id}_NODES`;
+      const optionTables = ordered.filter((n) => n.type === 'EDIT_ENUM').map((n) =>
+        `static const char *const ${optionsSymbol(symbols, n)}[] = {${(enumOptions(n).length ? enumOptions(n) : ['?']).map((o) => cppString(o)).join(', ')}};`);
+      if (optionTables.length) declChunks.push(`// Opciones de las listas de ${m.id}.\n${optionTables.join('\n')}`);
       declChunks.push(
         `// Nodos de ${m.id}: el índice es el que informa JWPLC_Display.menuNode().\n` +
         `enum : uint8_t\n{\n${ordered.map((n, i) => `    ${symbols.get(n.key)} = ${i},`).join('\n')}\n};\n\n` +
@@ -1042,6 +1128,11 @@
               <button type="button" class="insp-chip" data-menu-add="EDIT_BOOL">⏻ Editar ON/OFF</button>
               <button type="button" class="insp-chip" data-menu-add="GO_VIEW" title="Con OK cambia a otra subvista de esta misma página sin añadir pestañas">↳ Ir a subvista</button>
               <button type="button" class="insp-chip" data-menu-add="GO_IDLE" title="Con OK vuelve a la pantalla IDLE (útil con «Volver a la IDLE: Nunca»)">⏎ Ir al inicio</button>
+              <button type="button" class="insp-chip" data-menu-add="VIEW_TEXT" title="Texto de sólo lectura (IP asignada, MAC, versión)">≡ Ver texto</button>
+              <button type="button" class="insp-chip" data-menu-add="EDIT_ENUM" title="Elegir una opción de una lista (baudios, formato)">☰ Lista</button>
+              <button type="button" class="insp-chip" data-menu-add="EDIT_IP" title="Dirección IPv4 editable por octetos">⌗ IP</button>
+              <button type="button" class="insp-chip" data-menu-add="EDIT_PIN" title="PIN numérico oculto de 4 a 6 dígitos">✱ PIN</button>
+              <button type="button" class="insp-chip" data-menu-add="ACTION" title="Con OK avisa al programa (menuChanged): Aplicar, Restaurar…">▶ Acción</button>
             </div>
           </div>
           <div class="bar-card">
@@ -1285,7 +1376,7 @@
   function renderTree(field) {
     const host = section.querySelector('[data-menu-tree]');
     const selectedKey = ui(field).nodeKey;
-    const signature = JSON.stringify([field.nodes.map((n) => [n.key, n.parent, n.type, n.label, n.falseText, n.variable, n.targetView, n.confirmPopupId]), selectedKey]);
+    const signature = JSON.stringify([field.nodes.map((n) => [n.key, n.parent, n.type, n.label, n.falseText, n.variable, n.targetView, n.confirmPopupId, Boolean(n.locked)]), selectedKey]);
     if (host.dataset.signature === signature) return;
     host.dataset.signature = signature;
     const rows = [];
@@ -1298,12 +1389,15 @@
             ? '→ IDLE'
             : n.type === 'GO_VIEW'
               ? `→ V${Number(n.targetView || 0) + 1}`
-              : escapeHtml(n.variable);
+              : n.type === 'ACTION'
+                ? 'acción'
+                : escapeHtml(n.variable);
+        const lockMark = n.locked ? ' 🔒' : '';
         rows.push(`
           <div class="menu-tree-row${n.key === selectedKey ? ' active' : ''}" data-menu-node="${n.key}" style="padding-left:${6 + (depth - 1) * 14}px">
             <span class="menu-tree-icon">${NODE_TYPES[n.type].icon}</span>
             <span class="menu-tree-label">${escapeHtml(n.label || n.falseText || '(sin texto)')}</span>
-            <span class="menu-tree-var">${treeSub}</span>
+            <span class="menu-tree-var">${treeSub}${lockMark}</span>
             <span class="menu-tree-btns">
               <button type="button" data-menu-move="-1" ${i === 0 ? 'disabled' : ''} title="Subir">▲</button>
               <button type="button" data-menu-move="1" ${i === siblings.length - 1 ? 'disabled' : ''} title="Bajar">▼</button>
@@ -1330,7 +1424,7 @@
     const viewsSig = pageViews.map((v) => `${v.id}:${v.name}`).join(',');
     const popupsSig = popups.map((p) => `${p.id}:${p.preset}:${p.title || p.name || ''}`).join(',');
     const signature = node
-      ? `${node.key}|${node.type}|${node.valueType}|${Boolean(node.directToggle)}|${ui(field).editing}|${viewsSig}|${popupsSig}`
+      ? `${node.key}|${node.type}|${node.valueType}|${Boolean(node.directToggle)}|${Boolean(node.locked)}|${ui(field).editing}|${viewsSig}|${popupsSig}`
       : 'none';
     if (host.dataset.signature !== signature) {
       host.dataset.signature = signature;
@@ -1356,8 +1450,8 @@
         ${t === 'GO_VIEW' ? '<div class="insp-note">Con OK cambia a otra subvista de esta misma página sin añadir pestañas a la NAV_BAR (<code>JWPLC_UIMenuGoView</code>).</div>' : ''}
         ${!hasVariable(node) ? '' : `
           <label class="field-label">Variable C++<input class="field-input code-input" data-node-prop="variable" type="text" maxlength="32" /></label>
-          ${kinds.length > 1 ? `<span class="bar-visual-group-title insp-gap">Tipo</span><div class="insp-chip-row">${chips('data-node-kind', kinds.map((k) => [k, k === 'int32' ? 'int32_t' : k]), node.valueType)}</div>` : `<div class="insp-readouts"><span>Tipo <code class="insp-type-chip">${CPP_TYPE[node.valueType]}</code></span></div>`}
-          ${isBool ? `
+          ${kinds.length > 1 ? `<span class="bar-visual-group-title insp-gap">Tipo</span><div class="insp-chip-row">${chips('data-node-kind', kinds.map((k) => [k, k === 'int32' ? 'int32_t' : k]), node.valueType)}</div>` : `<div class="insp-readouts"><span>Tipo <code class="insp-type-chip">${cppTypeLabel(node)}</code></span></div>`}
+          ${A21_TYPES.has(t) ? a21Props(node) : isBool ? `
             <div class="insp-bool-states insp-gap">
               <label class="insp-state-card"><span>FALSE</span><input class="field-input" data-node-prop="falseText" type="text" maxlength="28" /></label>
               <span class="insp-arrow">→</span>
@@ -1385,7 +1479,7 @@
                 <label class="field-label">Paso (LEFT/RIGHT)<input class="field-input" data-node-prop="lrStep" type="number" step="1" min="0" max="1000" placeholder="10" /></label>
               </div>` : ''}
           `}
-          ${(t === 'EDIT_NUM' || (t === 'EDIT_BOOL' && !node.directToggle)) ? `
+          ${(EDIT_TYPES.has(t) && !(t === 'EDIT_BOOL' && node.directToggle)) ? `
             <button type="button" class="bar-visual-btn insp-toggle insp-wide insp-gap${ui(field).editing ? ' active' : ''}" data-node-preview-edit><span>Ver en el lienzo como "editando"</span><strong>${ui(field).editing ? 'Sí' : 'No'}</strong></button>` : ''}
         `}
         ${t === 'GO_VIEW' || (t !== 'GO_IDLE' && t !== 'SUBMENU') ? `
@@ -1395,6 +1489,7 @@
               ${viewOptions}
             </select>
           </label>` : ''}
+        <button type="button" class="bar-visual-btn insp-toggle insp-wide insp-gap${node.locked ? ' active' : ''}" data-node-toggle="locked" title="Con el MENU bloqueado (JWPLC_Display.setMenuLocked) OK no actúa y el programa pide el PIN (menuUnlockRequested)"><span>Protegido con PIN</span><strong>${node.locked ? 'Sí' : 'No'}</strong></button>
         ${t !== 'SUBMENU' ? `
           <label class="field-label insp-gap">Confirmación previa (ventana CONFIRM)
             <select class="field-input" data-node-prop="confirmPopupId">
@@ -1408,6 +1503,7 @@
       if (document.activeElement === input) return;
       const v = node[input.dataset.nodeProp];
       if (input.dataset.nodeProp === 'lrStep') input.value = (v && Number(v) > 0) ? String(v) : '';
+      else if (input.dataset.nodeProp === 'optionsText') input.value = enumOptions(node).join('\n');
       else if (input.dataset.nodeProp === 'targetView') {
         const fallback = node.type === 'GO_VIEW' ? '0' : '-1';
         input.value = (v !== undefined && v !== null && Number(v) >= 0) ? String(Number(v)) : fallback;
@@ -1417,9 +1513,42 @@
     });
   }
 
+  function cppTypeLabel(node) {
+    if (node.valueType === 'text') return `char[${textCapacity(node) + 1}]`;
+    if (node.valueType === 'ip4') return 'uint8_t[4]';
+    if (node.valueType === 'pin') return `char[${pinDigits(node) + 1}]`;
+    return CPP_TYPE[node.valueType] || node.valueType;
+  }
+
+  // Propiedades de los nodos A21 (texto, lista, IP, PIN).
+  function a21Props(node) {
+    if (node.type === 'VIEW_TEXT') {
+      return `
+        <div class="insp-two insp-gap">
+          <label class="field-label">Capacidad (caracteres)<input class="field-input" data-node-prop="capacity" type="number" min="1" max="39" /></label>
+          <label class="field-label">Texto de prueba<input class="field-input" data-node-prop="initialText" type="text" maxlength="39" /></label>
+        </div>
+        <div class="insp-note">El programa escribe el texto en la variable; la fila se repinta sola cuando cambia.</div>`;
+    }
+    if (node.type === 'EDIT_ENUM') {
+      return `
+        <label class="field-label insp-gap">Opciones (una por línea)<textarea class="field-input" data-node-prop="optionsText" rows="5"></textarea></label>
+        <label class="field-label insp-gap">Opción inicial (0 = primera)<input class="field-input" data-node-prop="initial" type="number" min="0" step="1" /></label>
+        <div class="insp-note">La variable <code>int32_t</code> guarda la posición elegida. UP/DOWN y LEFT/RIGHT recorren la lista.</div>`;
+    }
+    if (node.type === 'EDIT_IP') {
+      return `
+        <label class="field-label insp-gap">IP inicial / de prueba<input class="field-input code-input" data-node-prop="initialIp" type="text" maxlength="15" placeholder="192.168.0.10" /></label>
+        <div class="insp-note">LEFT/RIGHT eligen el octeto y UP/DOWN cambian su valor; OK guarda, ESC descarta.</div>`;
+    }
+    return `
+      <label class="field-label insp-gap">Dígitos (4 a 6)<input class="field-input" data-node-prop="digits" type="number" min="4" max="6" step="1" /></label>
+      <div class="insp-note">Se muestra con asteriscos. La edición empieza en ceros: nunca muestra el PIN guardado.</div>`;
+  }
+
   function contractText(field) {
     const symbols = nodeSymbols(field);
-    const editable = dfsOrder(field.nodes).filter((n) => n.type === 'EDIT_NUM' || n.type === 'EDIT_BOOL');
+    const editable = dfsOrder(field.nodes).filter((n) => EDIT_TYPES.has(n.type) || n.type === 'ACTION');
     const cases = editable.map((n) =>
       `        case ${symbols.get(n.key)}:\n            // ${sanitizeSymbol(n.variable, 'var')} cambió: guardar en FRAM, aplicar, etc.\n            break;`).join('\n');
     return `// Las variables del menú están declaradas en JWPLC_HMI_Generated.h.\n` +
@@ -1731,6 +1860,12 @@
           if (t.value !== '' && Number.isFinite(Number(t.value))) node[prop] = Number(t.value);
         } else if (prop === 'variable') {
           node.variable = sanitizeSymbol(t.value, '');
+        } else if (prop === 'optionsText') {
+          node.options = String(t.value).split(/\r?\n/).map((o) => o.trim()).filter((o) => o !== '');
+        } else if (prop === 'capacity') {
+          if (t.value !== '') node.capacity = clamp(Math.trunc(num(t.value, 16)), 1, 39);
+        } else if (prop === 'digits') {
+          if (t.value !== '') node.digits = clamp(Math.trunc(num(t.value, 4)), 4, 6);
         } else {
           node[prop] = t.value;
         }

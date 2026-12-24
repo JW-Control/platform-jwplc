@@ -1,0 +1,226 @@
+módulos en manifest: jwplc-basic-controller, jwplc-basic-remote-io, modbus-rtu-leer-registros, modbus-rtu-escribir-registros, modbus-rtu-leer-bits, modbus-rtu-escribir-bobinas
+
+===== A: los cuatro módulos, valores típicos =====
+  slot 1 jwplc-basic-controller         I0_0    BOOL  %IX0.0
+  slot 1 jwplc-basic-controller         I0_1    BOOL  %IX0.1
+  slot 1 jwplc-basic-controller         I0_2    BOOL  %IX0.2
+  slot 1 jwplc-basic-controller         I0_3    BOOL  %IX0.3
+  slot 1 jwplc-basic-controller         I0_4    BOOL  %IX0.4
+  slot 1 jwplc-basic-controller         I0_5    BOOL  %IX0.5
+  slot 1 jwplc-basic-controller         I0_6    BOOL  %IX0.6
+  slot 1 jwplc-basic-controller         I0_7    BOOL  %IX0.7
+  slot 1 jwplc-basic-controller         Q0_0    BOOL  %QX0.0
+  slot 1 jwplc-basic-controller         Q0_1    BOOL  %QX0.1
+  slot 1 jwplc-basic-controller         Q0_2    BOOL  %QX0.2
+  slot 1 jwplc-basic-controller         Q0_3    BOOL  %QX0.3
+  slot 1 jwplc-basic-controller         Q0_4    BOOL  %QX0.4
+  slot 1 jwplc-basic-controller         Q0_5    BOOL  %QX0.5
+  slot 1 jwplc-basic-controller         Q0_6    BOOL  %QX0.6
+  slot 1 jwplc-basic-controller         Q0_7    BOOL  %QX0.7
+  slot 2 modbus-rtu-leer-registros      REG0    INT   %IW0
+  slot 2 modbus-rtu-leer-registros      REG1    INT   %IW1
+  slot 2 modbus-rtu-leer-registros      REG2    INT   %IW2
+  slot 2 modbus-rtu-leer-registros      REG3    INT   %IW3
+  slot 2 modbus-rtu-leer-registros      COM_OK  BOOL  %IX1.0
+  slot 3 modbus-rtu-escribir-registros  REG0    INT   %QW0
+  slot 3 modbus-rtu-escribir-registros  REG1    INT   %QW1
+  slot 3 modbus-rtu-escribir-registros  COM_OK  BOOL  %IX1.1
+  slot 4 modbus-rtu-leer-bits           BIT0    BOOL  %IX1.2
+  slot 4 modbus-rtu-leer-bits           BIT1    BOOL  %IX1.3
+  slot 4 modbus-rtu-leer-bits           BIT2    BOOL  %IX1.4
+  slot 4 modbus-rtu-leer-bits           BIT3    BOOL  %IX1.5
+  slot 4 modbus-rtu-leer-bits           BIT4    BOOL  %IX1.6
+  slot 4 modbus-rtu-leer-bits           BIT5    BOOL  %IX1.7
+  slot 4 modbus-rtu-leer-bits           BIT6    BOOL  %IX2.0
+  slot 4 modbus-rtu-leer-bits           BIT7    BOOL  %IX2.1
+  slot 4 modbus-rtu-leer-bits           COM_OK  BOOL  %IX2.2
+  slot 5 modbus-rtu-escribir-bobinas    BIT0    BOOL  %QX1.0
+  slot 5 modbus-rtu-escribir-bobinas    COM_OK  BOOL  %IX2.3
+  slot 6 modbus-rtu-leer-registros      REG0    INT   %IW4
+  slot 6 modbus-rtu-leer-registros      REG1    INT   %IW5
+  slot 6 modbus-rtu-leer-registros      REG2    INT   %IW6
+  slot 6 modbus-rtu-leer-registros      REG3    INT   %IW7
+  slot 6 modbus-rtu-leer-registros      REG4    INT   %IW8
+  slot 6 modbus-rtu-leer-registros      REG5    INT   %IW9
+  slot 6 modbus-rtu-leer-registros      REG6    INT   %IW10
+  slot 6 modbus-rtu-leer-registros      REG7    INT   %IW11
+  slot 6 modbus-rtu-leer-registros      COM_OK  BOOL  %IX2.4
+  errores: ninguno
+  bytes slot 2: [0x01, 0x03, 0x00, 0x00, 0x04, 0x03, 0xe8, 0x00]
+  bytes slot 3: [0x02, 0x10, 0x01, 0x2c, 0x02, 0x01, 0xf4, 0x00]
+  bytes slot 4: [0x03, 0x02, 0x00, 0x0a, 0x08, 0x00, 0xc8, 0x01]
+  bytes slot 5: [0x04, 0x05, 0x00, 0x00, 0x01, 0x00, 0x64, 0x01]
+  bytes slot 6: [0x05, 0x04, 0x12, 0x34, 0x08, 0xea, 0x60, 0x01]
+  #define VPP_CONFIG_H
+  #define VPP_MODULE_CONFIG_ENTRIES_COUNT 5
+  #define VPP_MODULE_CONFIG_ENTRIES_0_BYTES_COUNT 8
+  #define VPP_MODULE_CONFIG_ENTRIES_0_BYTES { 1, 3, 0, 0, 4, 3, 232, 0 }
+  #define VPP_MODULE_CONFIG_ENTRIES_0_SLOT 2
+  #define VPP_MODULE_CONFIG_ENTRIES_1_BYTES_COUNT 8
+  #define VPP_MODULE_CONFIG_ENTRIES_1_BYTES { 2, 16, 1, 44, 2, 1, 244, 0 }
+  #define VPP_MODULE_CONFIG_ENTRIES_1_SLOT 3
+  #define VPP_MODULE_CONFIG_ENTRIES_2_BYTES_COUNT 8
+  #define VPP_MODULE_CONFIG_ENTRIES_2_BYTES { 3, 2, 0, 10, 8, 0, 200, 1 }
+  #define VPP_MODULE_CONFIG_ENTRIES_2_SLOT 4
+  #define VPP_MODULE_CONFIG_ENTRIES_3_BYTES_COUNT 8
+  #define VPP_MODULE_CONFIG_ENTRIES_3_BYTES { 4, 5, 0, 0, 1, 0, 100, 1 }
+  #define VPP_MODULE_CONFIG_ENTRIES_3_SLOT 5
+  #define VPP_MODULE_CONFIG_ENTRIES_4_BYTES_COUNT 8
+  #define VPP_MODULE_CONFIG_ENTRIES_4_BYTES { 5, 4, 18, 52, 8, 234, 96, 1 }
+  #define VPP_MODULE_CONFIG_ENTRIES_4_SLOT 6
+  #define VPP_MODULE_CONFIG_ENTRIES_FOREACH(X) X(0) X(1) X(2) X(3) X(4)
+  #define VPP_MODULE_CONFIGURATION_SLOTS_COUNT 6
+  #define VPP_MODULE_CONFIGURATION_SLOTS { "jwplc-basic-controller", "modbus-rtu-leer-registros", "modbus-rtu-escribir-registros", "modbus-rtu-leer-bits", "modbus-rtu-escribir-bobinas", "modbus-rtu-leer-registros" }
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_2_COUNT "4"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_2_DEVICEID 1
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_2_FUNCTION "3"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_2_ONLOSS "0"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_2_PERIODMS 1000
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_2_STARTADDRESS 0
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_3_COUNT "2"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_3_DEVICEID 2
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_3_FUNCTION "16"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_3_PERIODMS 500
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_3_STARTADDRESS 300
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_3_WRITEMODE "0"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_4_COUNT "8"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_4_DEVICEID 3
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_4_FUNCTION "2"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_4_ONLOSS "1"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_4_PERIODMS 200
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_4_STARTADDRESS 10
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_5_COUNT "1"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_5_DEVICEID 4
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_5_FUNCTION "5"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_5_PERIODMS 100
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_5_STARTADDRESS 0
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_5_WRITEMODE "1"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_6_COUNT "8"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_6_DEVICEID 5
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_6_FUNCTION "4"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_6_ONLOSS "1"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_6_PERIODMS 60000
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_6_STARTADDRESS 4660
+
+===== B: valores por defecto (slotsConfig vacío) =====
+  slot 1 jwplc-basic-controller         I0_0    BOOL  %IX0.0
+  slot 1 jwplc-basic-controller         I0_1    BOOL  %IX0.1
+  slot 1 jwplc-basic-controller         I0_2    BOOL  %IX0.2
+  slot 1 jwplc-basic-controller         I0_3    BOOL  %IX0.3
+  slot 1 jwplc-basic-controller         I0_4    BOOL  %IX0.4
+  slot 1 jwplc-basic-controller         I0_5    BOOL  %IX0.5
+  slot 1 jwplc-basic-controller         I0_6    BOOL  %IX0.6
+  slot 1 jwplc-basic-controller         I0_7    BOOL  %IX0.7
+  slot 1 jwplc-basic-controller         Q0_0    BOOL  %QX0.0
+  slot 1 jwplc-basic-controller         Q0_1    BOOL  %QX0.1
+  slot 1 jwplc-basic-controller         Q0_2    BOOL  %QX0.2
+  slot 1 jwplc-basic-controller         Q0_3    BOOL  %QX0.3
+  slot 1 jwplc-basic-controller         Q0_4    BOOL  %QX0.4
+  slot 1 jwplc-basic-controller         Q0_5    BOOL  %QX0.5
+  slot 1 jwplc-basic-controller         Q0_6    BOOL  %QX0.6
+  slot 1 jwplc-basic-controller         Q0_7    BOOL  %QX0.7
+  slot 2 modbus-rtu-leer-registros      REG0    INT   %IW0
+  slot 2 modbus-rtu-leer-registros      COM_OK  BOOL  %IX1.0
+  slot 3 modbus-rtu-escribir-bobinas    BIT0    BOOL  %QX1.0
+  slot 3 modbus-rtu-escribir-bobinas    COM_OK  BOOL  %IX1.1
+  errores: ninguno
+  bytes slot 2: [0x01, 0x03, 0x00, 0x00, 0x01, 0x03, 0xe8, 0x00]
+  bytes slot 3: [0x01, 0x0f, 0x00, 0x00, 0x01, 0x03, 0xe8, 0x00]
+  #define VPP_CONFIG_H
+  #define VPP_MODULE_CONFIG_ENTRIES_COUNT 2
+  #define VPP_MODULE_CONFIG_ENTRIES_0_BYTES_COUNT 8
+  #define VPP_MODULE_CONFIG_ENTRIES_0_BYTES { 1, 3, 0, 0, 1, 3, 232, 0 }
+  #define VPP_MODULE_CONFIG_ENTRIES_0_SLOT 2
+  #define VPP_MODULE_CONFIG_ENTRIES_1_BYTES_COUNT 8
+  #define VPP_MODULE_CONFIG_ENTRIES_1_BYTES { 1, 15, 0, 0, 1, 3, 232, 0 }
+  #define VPP_MODULE_CONFIG_ENTRIES_1_SLOT 3
+  #define VPP_MODULE_CONFIG_ENTRIES_FOREACH(X) X(0) X(1)
+  #define VPP_MODULE_CONFIGURATION_SLOTS_COUNT 3
+  #define VPP_MODULE_CONFIGURATION_SLOTS { "jwplc-basic-controller", "modbus-rtu-leer-registros", "modbus-rtu-escribir-bobinas" }
+
+===== C: fuera de rango =====
+  slot 1 jwplc-basic-controller         I0_0    BOOL  %IX0.0
+  slot 1 jwplc-basic-controller         I0_1    BOOL  %IX0.1
+  slot 1 jwplc-basic-controller         I0_2    BOOL  %IX0.2
+  slot 1 jwplc-basic-controller         I0_3    BOOL  %IX0.3
+  slot 1 jwplc-basic-controller         I0_4    BOOL  %IX0.4
+  slot 1 jwplc-basic-controller         I0_5    BOOL  %IX0.5
+  slot 1 jwplc-basic-controller         I0_6    BOOL  %IX0.6
+  slot 1 jwplc-basic-controller         I0_7    BOOL  %IX0.7
+  slot 1 jwplc-basic-controller         Q0_0    BOOL  %QX0.0
+  slot 1 jwplc-basic-controller         Q0_1    BOOL  %QX0.1
+  slot 1 jwplc-basic-controller         Q0_2    BOOL  %QX0.2
+  slot 1 jwplc-basic-controller         Q0_3    BOOL  %QX0.3
+  slot 1 jwplc-basic-controller         Q0_4    BOOL  %QX0.4
+  slot 1 jwplc-basic-controller         Q0_5    BOOL  %QX0.5
+  slot 1 jwplc-basic-controller         Q0_6    BOOL  %QX0.6
+  slot 1 jwplc-basic-controller         Q0_7    BOOL  %QX0.7
+  slot 2 modbus-rtu-leer-registros      REG0    INT   %IW0
+  slot 2 modbus-rtu-leer-registros      COM_OK  BOOL  %IX1.0
+  errores: 
+    Backplane slot 2 (Modbus RTU · Leer registros): Slave ID del equipo 248 is out of range 1..247.
+    Backplane slot 2 (Modbus RTU · Leer registros): Dirección inicial 70000 is out of range 0..65535.
+    Backplane slot 2 (Modbus RTU · Leer registros): Período (ms) 10 is out of range 50..60000.
+
+===== D: mismo equipo en dos módulos (deviceId repetido) =====
+  slot 1 jwplc-basic-controller         I0_0    BOOL  %IX0.0
+  slot 1 jwplc-basic-controller         I0_1    BOOL  %IX0.1
+  slot 1 jwplc-basic-controller         I0_2    BOOL  %IX0.2
+  slot 1 jwplc-basic-controller         I0_3    BOOL  %IX0.3
+  slot 1 jwplc-basic-controller         I0_4    BOOL  %IX0.4
+  slot 1 jwplc-basic-controller         I0_5    BOOL  %IX0.5
+  slot 1 jwplc-basic-controller         I0_6    BOOL  %IX0.6
+  slot 1 jwplc-basic-controller         I0_7    BOOL  %IX0.7
+  slot 1 jwplc-basic-controller         Q0_0    BOOL  %QX0.0
+  slot 1 jwplc-basic-controller         Q0_1    BOOL  %QX0.1
+  slot 1 jwplc-basic-controller         Q0_2    BOOL  %QX0.2
+  slot 1 jwplc-basic-controller         Q0_3    BOOL  %QX0.3
+  slot 1 jwplc-basic-controller         Q0_4    BOOL  %QX0.4
+  slot 1 jwplc-basic-controller         Q0_5    BOOL  %QX0.5
+  slot 1 jwplc-basic-controller         Q0_6    BOOL  %QX0.6
+  slot 1 jwplc-basic-controller         Q0_7    BOOL  %QX0.7
+  slot 2 modbus-rtu-leer-registros      REG0    INT   %IW0
+  slot 2 modbus-rtu-leer-registros      REG1    INT   %IW1
+  slot 2 modbus-rtu-leer-registros      COM_OK  BOOL  %IX1.0
+  slot 3 modbus-rtu-escribir-registros  REG0    INT   %QW0
+  slot 3 modbus-rtu-escribir-registros  COM_OK  BOOL  %IX1.1
+  errores: ninguno
+  bytes slot 2: [0x07, 0x03, 0x00, 0x00, 0x02, 0x03, 0xe8, 0x00]
+  bytes slot 3: [0x07, 0x10, 0x00, 0x00, 0x01, 0x03, 0xe8, 0x00]
+  #define VPP_CONFIG_H
+  #define VPP_MODULE_CONFIG_ENTRIES_COUNT 2
+  #define VPP_MODULE_CONFIG_ENTRIES_0_BYTES_COUNT 8
+  #define VPP_MODULE_CONFIG_ENTRIES_0_BYTES { 7, 3, 0, 0, 2, 3, 232, 0 }
+  #define VPP_MODULE_CONFIG_ENTRIES_0_SLOT 2
+  #define VPP_MODULE_CONFIG_ENTRIES_1_BYTES_COUNT 8
+  #define VPP_MODULE_CONFIG_ENTRIES_1_BYTES { 7, 16, 0, 0, 1, 3, 232, 0 }
+  #define VPP_MODULE_CONFIG_ENTRIES_1_SLOT 3
+  #define VPP_MODULE_CONFIG_ENTRIES_FOREACH(X) X(0) X(1)
+  #define VPP_MODULE_CONFIGURATION_SLOTS_COUNT 3
+  #define VPP_MODULE_CONFIGURATION_SLOTS { "jwplc-basic-controller", "modbus-rtu-leer-registros", "modbus-rtu-escribir-registros" }
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_2_COUNT "2"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_2_DEVICEID 7
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_3_COUNT "1"
+  #define VPP_MODULE_CONFIGURATION_SLOTSCONFIG_3_DEVICEID 7
+
+===== E: servidor RTU del proyecto en Serial2 =====
+  slot 1 jwplc-basic-controller         I0_0    BOOL  %IX0.0
+  slot 1 jwplc-basic-controller         I0_1    BOOL  %IX0.1
+  slot 1 jwplc-basic-controller         I0_2    BOOL  %IX0.2
+  slot 1 jwplc-basic-controller         I0_3    BOOL  %IX0.3
+  slot 1 jwplc-basic-controller         I0_4    BOOL  %IX0.4
+  slot 1 jwplc-basic-controller         I0_5    BOOL  %IX0.5
+  slot 1 jwplc-basic-controller         I0_6    BOOL  %IX0.6
+  slot 1 jwplc-basic-controller         I0_7    BOOL  %IX0.7
+  slot 1 jwplc-basic-controller         Q0_0    BOOL  %QX0.0
+  slot 1 jwplc-basic-controller         Q0_1    BOOL  %QX0.1
+  slot 1 jwplc-basic-controller         Q0_2    BOOL  %QX0.2
+  slot 1 jwplc-basic-controller         Q0_3    BOOL  %QX0.3
+  slot 1 jwplc-basic-controller         Q0_4    BOOL  %QX0.4
+  slot 1 jwplc-basic-controller         Q0_5    BOOL  %QX0.5
+  slot 1 jwplc-basic-controller         Q0_6    BOOL  %QX0.6
+  slot 1 jwplc-basic-controller         Q0_7    BOOL  %QX0.7
+  slot 2 modbus-rtu-leer-bits           BIT0    BOOL  %IX1.0
+  slot 2 modbus-rtu-leer-bits           COM_OK  BOOL  %IX1.1
+  errores: 
+    The Modbus RTU server uses Serial2, which Backplane slot 2 (Modbus RTU · Leer bits) reserves for its bus. Select another serial port for the server or remove the module.

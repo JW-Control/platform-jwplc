@@ -58,11 +58,16 @@
         id,
         nodes: names.map((name, i) => {
           const line = nodes[i] || '';
+          // A21: texto, IP y PIN se pasan como arreglo (sin &); los nodos pueden ir
+          // envueltos en modificadores (JWPLC_UIMenuNodeLocked(...), etc.).
+          const arrayVar = /JWPLC_UIMenu(?:ViewText|EditIp|EditPin)\(\s*\w+\s*,\s*"(?:[^"\\]|\\.)*"\s*,\s*(\w+)/.exec(line)?.[1];
+          const action = /JWPLC_UIMenuAction\(/.test(line);
           return {
             name,
             label: /"((?:[^"\\]|\\.)*)"/.exec(line)?.[1] || '',
-            variable: /&(\w+)/.exec(line)?.[1] || '',
-            editable: /^JWPLC_UIMenuEdit/.test(line)
+            variable: /&(\w+)/.exec(line)?.[1] || arrayVar || '',
+            editable: /JWPLC_UIMenuEdit\w*\(/.test(line) || action,
+            action
           };
         })
       });
@@ -117,7 +122,9 @@
         '        switch (JWPLC_Display.menuNode())',
         '        {');
       editable.forEach((n) => {
-        out.push(`        case ${n.name}:`, `            // «${n.label}» -> ${n.variable || 'variable'} ya tiene el valor nuevo`, '            break;');
+        out.push(`        case ${n.name}:`, n.action
+          ? `            // «${n.label}»: el operador eligió esta acción`
+          : `            // «${n.label}» -> ${n.variable || 'variable'} ya tiene el valor nuevo`, '            break;');
       });
       out.push('        default:', '            break;', '        }', '    }');
     });
