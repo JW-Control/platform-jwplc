@@ -26,9 +26,9 @@ permissions:
   actions: read   # buscar el marcador de SIM_REGRESSION de otro run
 
 env:
-  # Commit de jwplc-sim del gate SIM_REGRESSION. Debe ser el mismo que el de
+  # Commit de jwplc-ide (JWPLC IDE 1.0.0) del gate SIM_REGRESSION. Debe ser el mismo que el de
   # «uses:» del job sim-regression (y el de release-jwplc-package.yml).
-  JWSIM_REF: "871e00e9f9d8f8425d53e8b8a0e2b74022495541"
+  JWSIM_REF: "921e7eff40bc5878e6f0d1d09f831919bdf95669"
   ARDUINO_CLI_VERSION: "1.x"
   # Última alpha publicada usada únicamente como bootstrap del toolchain.
   # El árbol completo JWPLC/2.1.0 del PR se superpone después con rsync --delete.
@@ -171,7 +171,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # ¿Este árbol del package ya pasó SIM_REGRESSION con este jwplc-sim?
+  # ¿Este árbol del package ya pasó SIM_REGRESSION con este jwplc-ide?
   # (p. ej. el PR «…/main» → release/v2.1.x tiene el mismo árbol que la
   # última feature fusionada). Si es así, no se repite el barrido.
   sim-cache:
@@ -187,15 +187,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: tools/ci/sim_regression_marker.sh "$JWSIM_REF"
 
-  # Mismo gate que en la release (SIM_REGRESSION de JWPLC Sim), sobre el
+  # Mismo gate que en la release (SIM_REGRESSION de JWPLC IDE), sobre el
   # árbol del PR: avisa de una regresión simulada antes de llegar a publicar.
   sim-regression:
-    name: SIM_REGRESSION (JWPLC Sim)
+    name: SIM_REGRESSION (JWPLC IDE)
     needs: sim-cache
     if: ${{ needs.sim-cache.outputs.reuse != 'true' }}
-    uses: JW-Control/jwplc-sim/.github/workflows/sim-regression.yml@871e00e9f9d8f8425d53e8b8a0e2b74022495541
+    uses: JW-Control/jwplc-ide/.github/workflows/sim-regression.yml@921e7eff40bc5878e6f0d1d09f831919bdf95669
     with:
-      sim_ref: 871e00e9f9d8f8425d53e8b8a0e2b74022495541
+      sim_ref: 921e7eff40bc5878e6f0d1d09f831919bdf95669
 
   # Deja el marcador para que la Release (y el CI siguiente) no repitan el
   # barrido sobre el mismo árbol. Ver tools/ci/sim_regression_marker.sh.

@@ -14,19 +14,19 @@ permissions:
   actions: read   # buscar el marcador de SIM_REGRESSION del CI
 
 env:
-  # Commit de jwplc-sim del gate SIM_REGRESSION. Debe ser el mismo que el de
+  # Commit de jwplc-ide (JWPLC IDE 1.0.0) del gate SIM_REGRESSION. Debe ser el mismo que el de
   # «uses:» del job sim-regression (y el de ci-jwplc-package-smoke.yml).
-  JWSIM_REF: "871e00e9f9d8f8425d53e8b8a0e2b74022495541"
+  JWSIM_REF: "921e7eff40bc5878e6f0d1d09f831919bdf95669"
 
 jobs:
-  # Gate SIM_REGRESSION (JWPLC Sim, G5): compila y simula este árbol del
+  # Gate SIM_REGRESSION (JWPLC IDE, G5): compila y simula este árbol del
   # package (paridad del core, headers y autoload; matriz de ejemplos con sus
   # pruebas). Si falla, no se publica. Va antes de los gates físicos de taller
   # y no los reemplaza. Para actualizar el simulador, cambiar el commit de
-  # jwplc-sim en «uses», en «sim_ref» y en JWSIM_REF (los tres iguales).
+  # jwplc-ide en «uses», en «sim_ref» y en JWSIM_REF (los tres iguales).
   #
   # Sin barrido doble: si el CI del PR que trajo este árbol a release/v2.1.x
-  # ya pasó SIM_REGRESSION con el mismo jwplc-sim, dejó un marcador
+  # ya pasó SIM_REGRESSION con el mismo jwplc-ide, dejó un marcador
   # (tools/ci/sim_regression_marker.sh) y aquí no se repite.
   sim-cache:
     name: SIM_REGRESSION ya pasado en el CI
@@ -44,12 +44,12 @@ jobs:
           echo "SIM_REGRESSION: ver la salida de este paso (REUSED = pasó en el CI de este mismo árbol)." >> "$GITHUB_STEP_SUMMARY"
 
   sim-regression:
-    name: SIM_REGRESSION (JWPLC Sim)
+    name: SIM_REGRESSION (JWPLC IDE)
     needs: sim-cache
     if: ${{ needs.sim-cache.outputs.reuse != 'true' }}
-    uses: JW-Control/jwplc-sim/.github/workflows/sim-regression.yml@871e00e9f9d8f8425d53e8b8a0e2b74022495541
+    uses: JW-Control/jwplc-ide/.github/workflows/sim-regression.yml@921e7eff40bc5878e6f0d1d09f831919bdf95669
     with:
-      sim_ref: 871e00e9f9d8f8425d53e8b8a0e2b74022495541
+      sim_ref: 921e7eff40bc5878e6f0d1d09f831919bdf95669
 
   release:
     name: Preparar y publicar package JWPLC
