@@ -56,8 +56,11 @@ JWPLC_ModbusTCP.unlockData();
   ahí `task()`/`poll()` y el gancho del core no hacen nada; el cuerpo de siempre (`serviceOnce()`) lo corre la tarea
   `jwplc_mbtcp`.
 - Ritmo de la tarea: con tráfico en los últimos `JWPLC_MODBUS_TCP_TASK_HOT_WINDOW_MS` (20 ms) revisa el W5500 cada
-  `JWPLC_MODBUS_TCP_TASK_HOT_POLL_US` (200 µs) con un `esp_timer` que la despierta (sin espera activa, el núcleo
-  puede ir a la tarea ociosa); sin tráfico, una vez por tick (1 ms). No usa el pin INT del W5500: Alpha14 cerró INT
+  `JWPLC_MODBUS_TCP_TASK_HOT_POLL_US` con un `esp_timer` que la despierta (sin espera activa, el núcleo
+  puede ir a la tarea ociosa); sin tráfico, cada `JWPLC_MODBUS_TCP_TASK_IDLE_POLL_US` (igual al anterior por
+  defecto). El sondeo empezó en 200 µs (reposo 1 ms) y el 24/12/2026 pasó a 1500 µs en los dos casos tras el
+  barrido 200–2000 µs con WiFi y JW-Bus: ~364 req/s, latencia media 2,7 ms y casi sin huecos de `loop()` > 20 ms
+  (con 200 µs: ~600 req/s y ~226 huecos > 20 ms por minuto). No usa el pin INT del W5500: Alpha14 cerró INT
   para la v2 (`A14_G3B_E1_INT_RSR_DRAIN_RESULT_20261002.md`, colas peores que el sondeo).
 - Candado de tablas: mutex recursivo. En modo tarea el servidor lo toma para leer o escribir tablas; si el programa no
   lo suelta en `JWPLC_MODBUS_TCP_DATA_LOCK_TIMEOUT_MS` (100 ms) responde la excepción 0x06 (Server Device Busy) y suma

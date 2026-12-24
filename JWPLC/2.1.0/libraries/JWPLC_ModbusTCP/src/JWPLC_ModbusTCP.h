@@ -145,10 +145,18 @@ enum JWPLCModbusWordOrder : uint8_t
 #endif
 
 // Con tráfico reciente la tarea revisa el W5500 cada HOT_POLL_US (temporizador
-// esp_timer, sin espera activa); sin tráfico durante HOT_WINDOW_MS vuelve a
-// revisar una vez por tick (1 ms).
+// esp_timer, sin espera activa); sin tráfico durante HOT_WINDOW_MS pasa a
+// revisar cada IDLE_POLL_US. 1500 µs se eligió con el barrido del 24/12/2026
+// (WiFi + JW-Bus): ~364 req/s y casi sin huecos de loop() > 20 ms; con 200 µs
+// daba ~600 req/s pero ~226 huecos > 20 ms por minuto.
 #ifndef JWPLC_MODBUS_TCP_TASK_HOT_POLL_US
-#define JWPLC_MODBUS_TCP_TASK_HOT_POLL_US 200UL
+#define JWPLC_MODBUS_TCP_TASK_HOT_POLL_US 1500UL
+#endif
+
+// Sin clientes no tiene sentido revisar más seguido que con tráfico: cada
+// revisión ocupa el bus SPI que comparten TFT, FRAM y SD.
+#ifndef JWPLC_MODBUS_TCP_TASK_IDLE_POLL_US
+#define JWPLC_MODBUS_TCP_TASK_IDLE_POLL_US JWPLC_MODBUS_TCP_TASK_HOT_POLL_US
 #endif
 
 #ifndef JWPLC_MODBUS_TCP_TASK_HOT_WINDOW_MS
@@ -437,7 +445,7 @@ private:
     bool ensureDataMutex();
     void serviceOnce();
     void taskLoop();
-    void waitHotPoll();
+    void waitPoll(uint32_t us);
     static void taskEntry(void *arg);
     static void hotTimerCallback(void *arg);
     bool processFunction(uint8_t functionCode,

@@ -366,7 +366,7 @@ bool JWPLC_ModbusTCPClass::beginTask(uint8_t core, uint8_t priority)
     return true;
 }
 
-void JWPLC_ModbusTCPClass::waitHotPoll()
+void JWPLC_ModbusTCPClass::waitPoll(uint32_t us)
 {
     esp_timer_handle_t timer = static_cast<esp_timer_handle_t>(_hotTimer);
     if (timer == nullptr)
@@ -376,14 +376,15 @@ void JWPLC_ModbusTCPClass::waitHotPoll()
     }
 
     (void)esp_timer_stop(timer); // por si el anterior venció por el tick de respaldo
-    if (esp_timer_start_once(timer, JWPLC_MODBUS_TCP_TASK_HOT_POLL_US) != ESP_OK)
+    if (esp_timer_start_once(timer, us) != ESP_OK)
     {
         vTaskDelay(1);
         return;
     }
 
-    // Respaldo: aunque el temporizador falle, la tarea despierta en 2 ticks.
-    (void)ulTaskNotifyTake(pdTRUE, 2);
+    // Respaldo: aunque el temporizador falle, la tarea despierta 2 ticks
+    // después del plazo pedido.
+    (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(us / 1000UL) + 2);
 }
 
 void JWPLC_ModbusTCPClass::taskLoop()
@@ -423,14 +424,8 @@ void JWPLC_ModbusTCPClass::taskLoop()
             hot = false;
         }
 
-        if (hot)
-        {
-            waitHotPoll();
-        }
-        else
-        {
-            vTaskDelay(1);
-        }
+        waitPoll(hot ? JWPLC_MODBUS_TCP_TASK_HOT_POLL_US
+                     : JWPLC_MODBUS_TCP_TASK_IDLE_POLL_US);
     }
 }
 
