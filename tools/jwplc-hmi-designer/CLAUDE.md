@@ -1,5 +1,12 @@
 # CLAUDE.md — tools/jwplc-hmi-designer
 
+> **Editor congelado (24/12/2026).** El editor visual (`poc/`) se mudó a JWPLC IDE
+> (`JW-Control/jwplc-ide`, `app/renderer/hmi/`) y desde ahí se desarrolla: es una
+> función del IDE, no un programa aparte. Aquí quedan, sin cambios nuevos, la CLI
+> `jwhmi`, el esquema, los ejemplos y la copia de `poc/` que usan la CLI, el
+> OpenPLC Editor y el lanzador del Arduino IDE. No se publican nuevos instaladores
+> del Designer suelto; la app Electron y sus workflows se retiran más adelante.
+
 Contexto local del HMI Designer. Lee primero `/CLAUDE.md` (reglas globales) y
 `docs/v2.1.0-alpha.15/ALPHA15_STATUS.md` (estado vivo).
 

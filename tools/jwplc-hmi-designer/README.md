@@ -1,5 +1,12 @@
 # JWPLC HMI Designer
 
+> **Editor congelado (24/12/2026).** El editor visual (`poc/`) se mudó a JWPLC IDE
+> (`JW-Control/jwplc-ide`, `app/renderer/hmi/`) y desde ahí se desarrolla: es una
+> función del IDE, no un programa aparte. Aquí quedan, sin cambios nuevos, la CLI
+> `jwhmi`, el esquema, los ejemplos y la copia de `poc/` que usan la CLI, el
+> OpenPLC Editor y el lanzador del Arduino IDE. No se publican nuevos instaladores
+> del Designer suelto; la app Electron y sus workflows se retiran más adelante.
+
 Herramienta visual para diseñar la HMI/TFT del **JWPLC Basic** sobre `JWPLC_Display` / `JWPLC_UI`.
 
 Estado de cierre:
