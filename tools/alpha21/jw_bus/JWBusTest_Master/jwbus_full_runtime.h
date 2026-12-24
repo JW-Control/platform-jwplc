@@ -131,9 +131,14 @@ static uint32_t tickMax = 0, prevDur = 0, prevTick = 0, sinExplicarMax = 0;
 static uint8_t prevJob = J_NADA;
 static volatile uint32_t printUs = 0; // lo pone el .ino al imprimir PARCIAL
 static uint32_t t0Ms = 0;
+// Cuantas veces pasa cada tamano de hueco (24/12): el maximo solo no dice si es una vez o cada segundo.
+static const uint32_t HIST_MS[] = {5, 10, 20, 50};
+static uint32_t hist[4] = {}, vueltasTot = 0;
 
 static void registrar(uint32_t huecoUs)
 {
+    vueltasTot++;
+    for (uint8_t i = 0; i < 4; i++) if (huecoUs > HIST_MS[i] * 1000UL) hist[i]++;
     const uint32_t pr = printUs; printUs = 0;
     const uint32_t expl = prevDur + prevTick + pr;
     const uint32_t sinExpl = huecoUs > expl ? huecoUs - expl : 0;
@@ -153,6 +158,8 @@ static void imprimir()
 {
     Serial.printf("GAP | umbral=%luus | tick_cliente_max=%luus | sin_explicar_max=%luus\n", (unsigned long)UMBRAL_US,
                   (unsigned long)tickMax, (unsigned long)sinExplicarMax);
+    Serial.printf("GAP | vueltas=%lu | huecos >5ms=%lu >10ms=%lu >20ms=%lu >50ms=%lu\n", (unsigned long)vueltasTot,
+                  (unsigned long)hist[0], (unsigned long)hist[1], (unsigned long)hist[2], (unsigned long)hist[3]);
     for (uint8_t i = 0; i < J_N; i++)
         if (pj[i].vueltas || pj[i].huecos)
             Serial.printf("GAP | tras=%s vueltas=%lu dur_max=%luus huecos>umbral=%lu hueco_max=%luus sin_explicar_max=%luus\n",
