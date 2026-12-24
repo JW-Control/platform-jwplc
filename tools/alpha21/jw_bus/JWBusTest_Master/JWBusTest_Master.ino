@@ -65,6 +65,11 @@
 #ifndef JWB_FULL
 #define JWB_FULL 0
 #endif
+// JWB_WIFI=1 (24/12): eco UDP por WiFi en el nucleo 0 mientras corre el banco (TCP en el nucleo 0 + WiFi).
+// Con JWB_OPENPLC lo arranca y lo reporta JWBusTest_OpenPLC/arduino_sketch.h.
+#include "jwbus_wifi_carga.h"
+#define JWB_WIFI_AQUI (JWB_WIFI && !JWB_OPENPLC)
+
 #if JWB_FULL
 #include "jwbus_full_runtime.h"
 #endif
@@ -576,6 +581,9 @@ void setup()
 #if JWB_FULL
     jwfull::begin();
 #endif
+#if JWB_WIFI_AQUI
+    jwwifi::begin();
+#endif
     delay(500); // deja arrancar a los esclavos
     startMs = lastPrintMs = millis();
 }
@@ -661,6 +669,9 @@ static void busTask(void *)
 void loop()
 {
     if (finished) return;
+#if JWB_WIFI_AQUI
+    jwwifi::report(false); // antes de la espera del cliente TCP: el script lee de aqui la IP WiFi
+#endif
 #if JWB_FULL
     if (!jwfull::gate()) // con JWB_FULL_ESPERA_TCP, la ventana empieza con el cliente TCP
     {
@@ -723,6 +734,9 @@ void loop()
 #endif
 #if JWB_FULL
         jwfull::print(now - startMs, st.cycles);
+#endif
+#if JWB_WIFI_AQUI
+        jwwifi::report(true);
 #endif
         printStats("FINAL", now - startMs);
         finished = true;

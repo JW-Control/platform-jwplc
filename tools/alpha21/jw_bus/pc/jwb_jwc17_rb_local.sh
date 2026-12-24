@@ -58,6 +58,15 @@ export JWB_LIBRARIES="$LIBS"
 # JWB_BUS_TAREA (2 = bus en el nucleo 0, 1 = en el del loop) y JWB_BUS_EXTRA (p. ej. "-DJWB_PERIODO_MS=2"): 24/12,
 # matriz nucleo x WiFi; con WiFi el bus va en el nucleo 1 a ritmo fijo.
 BASE="-DTEST_PROTOCOL=1 -DJWB_MASTER_ISR=1 -DJWB_ISR=1 -DJWB_TRAMA=1 -DJWBUS_MODE=1 -DTEST_PROFILE=1 -DJWB_TAREA=${JWB_BUS_TAREA:-2} ${JWB_BUS_EXTRA:-}"
+# WiFi activo durante la corrida (24/12, TCP en el nucleo 0 + WiFi): con JWB_WIFI_SSID / JWB_WIFI_PASS el maestro se
+# conecta a esa red y la PC le manda la carga UDP de pc/jwb_wifi_carga.py (JWB_WIFI_CARGA="paquetes/s bytes", por
+# defecto "200 512") mientras corre la carga TCP. La clave queda solo en JWBusTest_Master/jwb_wifi_cred.h (ignorado
+# por git). La PC necesita llegar a las dos IP del maestro: cable a la red de la placa y la misma red WiFi.
+if [ -n "${JWB_WIFI_SSID:-}" ]; then
+  printf '#pragma once\n#define JWB_WIFI_SSID "%s"\n#define JWB_WIFI_PASS "%s"\n' "$JWB_WIFI_SSID" "${JWB_WIFI_PASS:-}" \
+    > "$HERE/../JWBusTest_Master/jwb_wifi_cred.h"
+  BASE="$BASE -DJWB_WIFI=1"
+fi
 T0="-DJWB_TCP_TAREA=0"
 T_N0="-DJWB_TCP_TAREA=1 -DJWB_TCP_TAREA_NUCLEO=0 -DJWB_TCP_TAREA_PRIO=2"
 T_N1="-DJWB_TCP_TAREA=1 -DJWB_TCP_TAREA_NUCLEO=1 -DJWB_TCP_TAREA_PRIO=3"
@@ -88,6 +97,21 @@ corrida() {
   done
   if [ -z "$ip" ]; then echo "FALLO: $tag no anuncio su IP"; wait "$run"; return 1; fi
   echo "$tag: $cli a $rate contra $ip durante $((dur + 5)) s"
+  local wpid="" wip=""
+  if [ -n "${JWB_WIFI_SSID:-}" ]; then
+    for _ in $(seq 1 60); do
+      wip=$(sed -n 's/.*WIFI | conectado IP=\([0-9.]*\).*/\1/p' "$log" | head -1)
+      [ -n "$wip" ] && break
+      sleep 1
+    done
+    if [ -n "$wip" ]; then
+      python -I "$HERE/jwb_wifi_carga.py" "$wip" $((dur + 5)) ${JWB_WIFI_CARGA:-200 512} "$OUT/$tag" > /dev/null 2>&1 &
+      wpid=$!
+      echo "$tag: carga WiFi ${JWB_WIFI_CARGA:-200 512} contra $wip"
+    else
+      echo "AVISO: $tag sin IP WiFi en 60 s: corre sin carga WiFi"
+    fi
+  fi
   if [ "$cli" = "ninguno" ]; then
     :
   elif [ "$cli" = "capacidad" ]; then
@@ -98,6 +122,9 @@ corrida() {
     python -I "$HERE/jwb_tcp_robustez.py" --host "$ip" --rate "$rate" --duration $((dur + 5)) --out "$OUT/$tag.tcp.txt"
   fi
   wait "$run"
+  [ -n "$wpid" ] && wait "$wpid"
+  [ -n "$wip" ] && grep -h "FINAL" "$OUT/$tag.wifi.log" | tail -2
+  grep -h "WIFI" "$log" | tail -2
   grep -h "JWC17 |\|CLIENTE | periodo" "$log" | tail -6
 }
 
