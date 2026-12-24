@@ -51,6 +51,61 @@
 // JWB_WIFI=1: carga WiFi en paralelo (matriz nucleo 0/1 x WiFi, 24/12), en jwbus_wifi_carga.h.
 #include "jwbus_wifi_carga.h"
 
+// JWB_OP_TCP=1 (24/12): servidor Modbus TCP como lo usa un programa real, con el motor por defecto (ASYNC = tarea
+// propia en el nucleo 1, prioridad 3, sondeo de la libreria). 125 holding registers = 0x1000 + i, los que espera
+// pc/jwb_tcp_robustez.py. Los contadores del scan vuelven a cero cuando se conecta el cliente de la PC, para que la
+// ventana del scan sea la de la carga TCP. El proyecto de OpenPLC no debe tener su propio servidor Modbus TCP.
+#ifndef JWB_OP_TCP
+#define JWB_OP_TCP 0
+#endif
+#if JWB_OP_TCP
+#include <JWPLC_ModbusTCP.h>
+namespace jwoptcp
+{
+static uint16_t holding[125];
+static bool ready = false, announced = false, connected = false;
+
+static void begin()
+{
+    for (uint16_t i = 0; i < 125; i++) holding[i] = (uint16_t)(0x1000U + i);
+    JWPLC_ModbusTCP.holding(0, holding);
+    ready = JWPLC_ModbusTCP.beginServer(1, 502);
+    Serial.printf("JWB_OP_TCP | servidor=%s motor=%s sondeo=%lu us\n", ready ? "SI" : "NO",
+                  JWPLC_ModbusTCP.motor() == ASYNC ? "ASYNC" : "SYNC",
+                  (unsigned long)JWPLC_MODBUS_TCP_TASK_HOT_POLL_US);
+}
+
+// true la primera vez que hay cliente conectado (para reiniciar la ventana del scan).
+static bool service()
+{
+    if (!announced && JWPLC_ModbusTCP.serverReady())
+    {
+        announced = true;
+        Serial.print("JWB_OP_TCP listo IP=");
+        Serial.println(JWPLC_Ethernet.localIP());
+    }
+    if (!connected && JWPLC_ModbusTCP.clientConnected())
+    {
+        connected = true;
+        JWPLC_ModbusTCP.resetStats();
+        Serial.println("JWB_OP_TCP cliente conectado: empieza la ventana del scan");
+        return true;
+    }
+    return false;
+}
+
+static void report()
+{
+    const JWPLCModbusTCPStats st = JWPLC_ModbusTCP.stats();
+    Serial.printf("OPENPLC TCP | ok=%lu rx=%lu excepciones=%lu protocolo=%lu timeouts=%lu bus_lock=%lu data_lock=%lu"
+                  " conexiones=%lu\n",
+                  (unsigned long)st.requestsOk, (unsigned long)st.rxFrames, (unsigned long)st.exceptionsSent,
+                  (unsigned long)st.protocolErrors, (unsigned long)st.frameTimeouts, (unsigned long)st.busLockTimeouts,
+                  (unsigned long)st.dataLockTimeouts, (unsigned long)st.clientConnections);
+}
+} // namespace jwoptcp
+#endif
+
 namespace jwopenplc
 {
 static uint32_t opLastUs = 0, opPrintMs = 0;
@@ -89,6 +144,9 @@ void sketch_setup()
 #if JWB_WIFI
     jwwifi::begin();
 #endif
+#if JWB_OP_TCP
+    jwoptcp::begin();
+#endif
 #if JWB_SIN_BUS
     Serial.begin(115200);
     Serial.printf("JWBusTest MASTER | SIN BUS (solo runtime OpenPLC) | %d s\n", TEST_DURATION_S);
@@ -103,6 +161,14 @@ void sketch_setup()
 void sketch_loop()
 {
     using namespace jwopenplc;
+#if JWB_OP_TCP
+    if (jwoptcp::service())
+    {
+        // La ventana del scan empieza con la carga TCP (la del bus sigue desde su arranque).
+        n = totN = 0; sumUs = totSum = 0; minUs = UINT32_MAX; maxUs = totMax = 0;
+        over = totOver = 0; f2 = f5 = totF2 = totF5 = 0; opLastUs = 0;
+    }
+#endif
     const uint32_t now = micros();
     if (opLastUs && JWB_OP_MIDIENDO)
     {
@@ -131,6 +197,9 @@ void sketch_loop()
     {
         opFin = true;
         print("FINAL", totN, totSum, 0, totMax, totOver, totF2, totF5);
+#if JWB_OP_TCP
+        jwoptcp::report();
+#endif
 #if JWB_WIFI
         jwwifi::report(true);
 #endif
@@ -144,6 +213,9 @@ void sketch_loop()
     if (!wasFinished && finished)
     {
         print("FINAL", totN, totSum, 0, totMax, totOver, totF2, totF5);
+#if JWB_OP_TCP
+        jwoptcp::report();
+#endif
 #if JWB_WIFI
         jwwifi::report(true);
 #endif
@@ -152,7 +224,7 @@ void sketch_loop()
 #endif
     {
         opPrintMs = ms;
-        print("PARCIAL", n, sumUs, minUs, maxUs, over, f2, f5);
+        if (!JWB_QUIET) print("PARCIAL", n, sumUs, minUs, maxUs, over, f2, f5);
         n = 0;
         sumUs = 0;
         minUs = UINT32_MAX;
