@@ -258,17 +258,55 @@ static bool verifyInputs(uint8_t s, const uint8_t *in, uint8_t len)
 
 #if TEST_PROTOCOL == PROTO_RTU
 // =============================== RTU ========================================
+// JWB_RTU_FASES=1 (28/12, v3 vs v2): mide dentro de la espera de cada respuesta RTU el tiempo que el bucle NO
+// corrio (otra tarea lo desalojo: hueco entre el fin de un task() y el inicio del siguiente) y el tiempo dentro de
+// task(). Asi se separa "la CPU estaba en otra cosa" de "la UART/la libreria tardo".
+#ifndef JWB_RTU_FASES
+#define JWB_RTU_FASES 0
+#endif
+#if JWB_RTU_FASES
+static uint32_t rfTrans = 0, rfTaskMaxUs = 0;
+static uint32_t rfRobadoMaxUs = 0, rfRobadoEventos = 0;
+static uint64_t rfEsperaTot64 = 0, rfTaskTot64 = 0, rfRobadoTot64 = 0;
+static void printRtuFases(uint32_t ciclos)
+{
+    const double c = ciclos ? (double)ciclos : 1.0, t = rfTrans ? (double)rfTrans : 1.0;
+    Serial.printf("RTU-FASES | trans=%lu | espera prom=%.1fus | dentro de task() prom=%.1fus/trans max=%luus"
+                  " | robado (desalojo >%dus) total=%.1fms eventos=%lu max=%luus | por ciclo: espera=%.1fus task=%.1fus robado=%.1fus\n",
+                  (unsigned long)rfTrans, rfEsperaTot64 / t, rfTaskTot64 / t, (unsigned long)rfTaskMaxUs,
+                  20, rfRobadoTot64 / 1000.0, (unsigned long)rfRobadoEventos, (unsigned long)rfRobadoMaxUs,
+                  rfEsperaTot64 / c, rfTaskTot64 / c, rfRobadoTot64 / c);
+}
+#endif
+
 static bool rtuWait()
 {
+#if JWB_RTU_FASES
+    const uint32_t w0 = micros();
+    uint32_t finPrev = w0;
+#endif
     while (!JWPLC_ModbusRTU.masterDone())
     {
+#if JWB_RTU_FASES
+        const uint32_t a = micros();
+        const uint32_t hueco = a - finPrev;
+        if (hueco > 20) { rfRobadoTot64 += hueco; rfRobadoEventos++; if (hueco > rfRobadoMaxUs) rfRobadoMaxUs = hueco; }
         JWPLC_ModbusRTU.task();
+        finPrev = micros();
+        const uint32_t dt = finPrev - a;
+        rfTaskTot64 += dt; if (dt > rfTaskMaxUs) rfTaskMaxUs = dt;
+#else
+        JWPLC_ModbusRTU.task();
+#endif
 #if JWB_FULL
         // Como el maestro RTU cooperativo de Alpha14 R4: el servidor TCP se atiende mientras se espera
         // cada respuesta, no solo entre ciclos (el core lo atiende antes y despues de cada loop()).
         JWPLC_ModbusTCP.task();
 #endif
     }
+#if JWB_RTU_FASES
+    rfTrans++; rfEsperaTot64 += (uint32_t)(micros() - w0);
+#endif
     const bool ok = JWPLC_ModbusRTU.masterSucceeded();
     JWPLC_ModbusRTU.clearMasterResult();
     if (!ok) st.timeouts++;
@@ -731,6 +769,9 @@ void loop()
 #endif
 #if JWB_SISTEMA == 1
         printSistema();
+#endif
+#if JWB_RTU_FASES && TEST_PROTOCOL == PROTO_RTU
+        printRtuFases(st.cycles);
 #endif
 #if JWB_FULL
         jwfull::print(now - startMs, st.cycles);
