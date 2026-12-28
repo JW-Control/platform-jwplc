@@ -15,7 +15,11 @@
 
 #define ST7789_DRIVER
 
+#if defined(JWPLC_BASIC_V3)
+#define TFT_WIDTH  240   // v3: ST7789 240x320 (se usa apaisada, 320x240)
+#else
 #define TFT_WIDTH  170
+#endif
 #define TFT_HEIGHT 320
 
 #define TFT_RGB_ORDER TFT_BGR

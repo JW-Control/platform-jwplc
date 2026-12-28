@@ -26,7 +26,11 @@ extern "C" bool __attribute__((weak)) jwplcTFTMirrorWanted() { return false; }
 #error "JWPLC_TFT: ST7789_DRIVER requerido"
 #endif
 
-#if TFT_WIDTH != 170 || TFT_HEIGHT != 320
+#if defined(JWPLC_BASIC_V3)
+#if TFT_WIDTH != 240 || TFT_HEIGHT != 320
+#error "JWPLC_TFT: Basic v3 requiere panel fisico 240x320"
+#endif
+#elif TFT_WIDTH != 170 || TFT_HEIGHT != 320
 #error "JWPLC_TFT: H3E.2A requiere panel fisico Basic v2 170x320"
 #endif
 
@@ -64,10 +68,17 @@ namespace
 
     static constexpr uint8_t ACTIVE_ROTATION = 1;
     static constexpr uint8_t ST7789_CMD_DISPON = 0x29;
+#if defined(JWPLC_BASIC_V3)
+    static constexpr uint16_t NATIVE_WIDTH = 240;
+    static constexpr uint16_t NATIVE_HEIGHT = 320;
+    static constexpr uint16_t LOGICAL_WIDTH = 320;
+    static constexpr uint16_t LOGICAL_HEIGHT = 240;
+#else
     static constexpr uint16_t NATIVE_WIDTH = 170;
     static constexpr uint16_t NATIVE_HEIGHT = 320;
     static constexpr uint16_t LOGICAL_WIDTH = 320;
     static constexpr uint16_t LOGICAL_HEIGHT = 170;
+#endif
 }
 
 // Estado de texto extendido (0.3.0). Se guarda fuera de la clase para no
@@ -204,13 +215,21 @@ bool JWPLC_TFTClass::isReady() const
 
 JWPLC_TFTPanel JWPLC_TFTClass::panel() const
 {
+#if defined(JWPLC_BASIC_V3)
+    return JWPLC_TFTPanel::BASIC_V3_ST7789_240X320_RESERVED;
+#else
     return JWPLC_TFTPanel::BASIC_V2_ST7789_170X320;
+#endif
 }
 
 JWPLC_TFTPanelInfo JWPLC_TFTClass::panelInfo() const
 {
     return {
+#if defined(JWPLC_BASIC_V3)
+        "JWPLC Basic v3 ST7789 240x320",
+#else
         "JWPLC Basic v2 ST7789 170x320",
+#endif
         NATIVE_WIDTH,
         NATIVE_HEIGHT,
         LOGICAL_WIDTH,
