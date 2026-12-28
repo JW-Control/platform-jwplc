@@ -1,6 +1,7 @@
 #include "JWPLC_SysScreen.h"
 
 #include <JWPLC_Display.h>
+#include <JWPLC_Display_Geometry.h>
 #include <JWPLC_Ethernet.h>
 #include <JWPLC_SysConfig.h>
 
@@ -136,7 +137,7 @@ namespace
     {
         // Seleccionada = sólo borde turquesa sobre la tarjeta oscura: texto en blanco (en negro no se lee).
         JWPLC_UIMenuColors colors(0xFFFF, 0x0000, 0x07FF, 0xFFFF, 0x07FF, 0x0000, 0xFD20, 0xFFFF, 0x0000, 0x39E7);
-        JWPLC_UIMenu m = JWPLC_UIMenuField(id, 4, 22, 312, 126, title, nodes, count, 0, 1, false, colors);
+        JWPLC_UIMenu m = JWPLC_UIMenuField(id, 4, 22, 312, JWPLC_DISPLAY_H - 44, title, nodes, count, 0, 1, false, colors);
         return JWPLC_UIMenuCardStyle(m, 3, 4, 4, 8, true, true);
     }
 

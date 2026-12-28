@@ -1,4 +1,5 @@
 #include "JWPLC_IdleScreen.h"
+#include "JWPLC_Display_Geometry.h"
 #include <JWPLC_TFT.h>
 
 #include <cstring>
@@ -67,13 +68,15 @@ namespace JWPLCIdleScreen
     // =====================================================
     // Layout
     // =====================================================
-    static constexpr int SCREEN_W = 320;
-    static constexpr int SCREEN_H = 170;
+    static constexpr int SCREEN_W = JWPLC_DISPLAY_W;
+    static constexpr int SCREEN_H = JWPLC_DISPLAY_H;
+    // v3 (240 de alto): mismas columnas que la v2, filas más separadas para ocupar toda la pantalla.
+    static constexpr bool ALTO_240 = (SCREEN_H >= 240);
 
     static constexpr int BORDER_X = 0;
     static constexpr int BORDER_Y = 0;
     static constexpr int BORDER_W = 320;
-    static constexpr int BORDER_H = 170;
+    static constexpr int BORDER_H = SCREEN_H;
 
     static constexpr int TITLE_X = 6;
     static constexpr int TITLE_Y = 4;
@@ -86,15 +89,15 @@ namespace JWPLCIdleScreen
 
     static constexpr int STATUS_LABEL_X = 20;
     static constexpr int STATUS_BOX_X = 62;
-    static constexpr int STATUS_Y0 = 20;
-    static constexpr int STATUS_STEP_Y = 22;
+    static constexpr int STATUS_Y0 = ALTO_240 ? 28 : 20;
+    static constexpr int STATUS_STEP_Y = ALTO_240 ? 30 : 22;
     static constexpr int STATUS_BOX_W = 36;
     static constexpr int STATUS_BOX_H = 12;
 
     static constexpr int RTC_TIME_X = 8;
-    static constexpr int RTC_TIME_Y = 138;
+    static constexpr int RTC_TIME_Y = SCREEN_H - 32; // v2: 138
     static constexpr int RTC_DATE_X = 8;
-    static constexpr int RTC_DATE_Y = 156;
+    static constexpr int RTC_DATE_Y = SCREEN_H - 14; // v2: 156
 
     static constexpr int RTC_TIME_CHAR_W = 12; // fuente base GLCD con textSize(2)
     static constexpr int RTC_HH_X = RTC_TIME_X;
@@ -107,10 +110,10 @@ namespace JWPLCIdleScreen
 
     static constexpr int IN_HDR_X = 156;
     static constexpr int OUT_HDR_X = 252;
-    static constexpr int IO_HDR_Y = 8;
+    static constexpr int IO_HDR_Y = ALTO_240 ? 12 : 8;
 
-    static constexpr int IO_ROW_Y0 = 33;
-    static constexpr int IO_ROW_STEP = 16;
+    static constexpr int IO_ROW_Y0 = ALTO_240 ? 44 : 33;
+    static constexpr int IO_ROW_STEP = ALTO_240 ? 24 : 16;
 
     static constexpr int IN_TEXT_X = 138;
     static constexpr int IN_BOX_X = 167;
@@ -416,7 +419,7 @@ namespace JWPLCIdleScreen
             return;
 
         tft->drawFastVLine(LEFT_DIV_X, 2, SCREEN_H - 4, C_DIVIDER);
-        tft->drawFastVLine(MID_DIV_X, 2, 166, C_DIVIDER);
+        tft->drawFastVLine(MID_DIV_X, 2, SCREEN_H - 4, C_DIVIDER);
         tft->drawFastHLine(RTC_TIME_X - 2, RTC_TIME_Y - 6, LEFT_DIV_X - 12, C_DIVIDER);
     }
 

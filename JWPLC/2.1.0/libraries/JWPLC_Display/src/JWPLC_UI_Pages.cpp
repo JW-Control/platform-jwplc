@@ -1,4 +1,5 @@
 #include "JWPLC_UI_Pages.h"
+#include "JWPLC_Display_Geometry.h"
 #include <JWPLC_TFT.h>
 
 #include "JWPLC_Display_API.h"
@@ -17,8 +18,8 @@ namespace
     static constexpr int16_t INDICATOR_H = 12;
     static constexpr int16_t INDICATOR_TEXT_DX = 4;
     static constexpr int16_t INDICATOR_TEXT_DY = 2;
-    static constexpr int16_t SCREEN_W = 320;
-    static constexpr int16_t SCREEN_H = 170;
+    static constexpr int16_t SCREEN_W = JWPLC_DISPLAY_W;
+    static constexpr int16_t SCREEN_H = JWPLC_DISPLAY_H;
 
     // Alpha15: posición y visibilidad configurables (setPageIndicator). Por
     // defecto, el overlay de Alpha11 arriba a la derecha.

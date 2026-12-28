@@ -19,6 +19,7 @@
 #include "JWPLC_Display_API.h"
 #include "JWPLC_UI_SystemMenu.h"
 #include "JWPLC_UI_SystemHooks.h"
+#include "JWPLC_Display_Geometry.h"
 #include <JWPLC_TFT.h>
 
 #include <JWPLC_GlobalPeripherals.h>
@@ -31,9 +32,9 @@ namespace
 {
     constexpr uint8_t MAX_PAGES = 4; // + la página del PIN
     constexpr uint8_t MAX_CONFIRMS = 8;
-    constexpr int16_t SCREEN_W = 320;
+    constexpr int16_t SCREEN_W = JWPLC_DISPLAY_W;
     constexpr int16_t TITLE_H = 19;
-    constexpr int16_t NAV_Y = 150;
+    constexpr int16_t NAV_Y = JWPLC_DISPLAY_H - 20; // barra inferior (v2: 150)
     constexpr int16_t NAV_H = 20;
     constexpr uint32_t IDLE_EXIT_MS = 5UL * 60UL * 1000UL;
 
