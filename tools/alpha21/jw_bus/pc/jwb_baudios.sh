@@ -11,8 +11,9 @@
 # 1, 2, 4 y 5 Mbps son divisores exactos del reloj de 80 MHz de la UART.
 set -u
 P="${1:?prefijo}"; HERE="$(cd "$(dirname "$0")" && pwd)"
-export JWB_FQBN="${JWB_FQBN:-jwplc_local:esp32:jwplcbasicv3}"
-export JWB_MASTER_FQBN="${JWB_MASTER_FQBN:-jwplc_local:esp32:jwplcbasicv3}"
+# Siempre v3 en los dos (ignora un JWB_FQBN=...jwplcbasic exportado para las pruebas con esclavo v2).
+export JWB_FQBN="${JWB_BAUDIOS_FQBN:-jwplc_local:esp32:jwplcbasicv3}"
+export JWB_MASTER_FQBN="$JWB_FQBN"
 export JWB_NUM_DEVICES=1
 OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"
 LARGO="${JWB_LARGO_S:-120}"
