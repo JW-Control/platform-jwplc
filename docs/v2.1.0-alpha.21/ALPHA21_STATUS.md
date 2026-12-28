@@ -1,21 +1,18 @@
 # v2.1.0-alpha.21 — JWPLC Sim: estado vivo
 
-Actualizado: `2026-12-28` (cierre de pruebas del JW-Bus y Modbus TCP: PR #276 fusionado, 30 min con `.a`, varios
-clientes TCP con reparto por rondas). Las secciones 1–4 conservan el estado del 15/12 salvo donde se indica.
+Actualizado: `2026-12-28` (cierre JW-Bus y Modbus TCP, §0). Las secciones 1–4 conservan el estado del 15/12.
 
 ## 0. Cierre JW-Bus y Modbus TCP (28/12)
 
 - PR #276 (`v2.1.0-alpha.21/JWPLC-Sim/feature/modbus-tcp-tarea` → `…/main`) fusionado el 28/12 en `c7a0c044`, con
   SIM_REGRESSION en rojo por el JWPLC IDE fijado en el CI (`921e7eff`, no conoce `JWPLC_SysConfig`/`JWPLC_SysScreen`
-  ni las pruebas nuevas de Modbus TCP). El IDE está solo en local: el commit fijado se cambia cuando lo suban.
-  Último SHA de la rama fusionada: `f57449ca`.
+  ni las pruebas nuevas de Modbus TCP); se cambia cuando suban el IDE. Último SHA de la rama: `f57449ca`.
 - Feature `v2.1.0-alpha.21/JWPLC-Sim/feature/jw-bus-cierre-docs`: `jwb_capture.py` espera la duración de la corrida
   (`9a8602f1`); reparto por rondas en `EthernetServer::available()` y `libJWPLC_Ethernet.a` regenerado (`0886305e`);
   resultados y cifras para el datasheet en `A21_JW_BUS_CAPACIDAD_MODULOS_20261228.md`.
 - Configuración final: núcleo 0 solo WiFi; JW-Bus núcleo 1 prio 4, periodo 2 ms (≤8 módulos); Modbus TCP núcleo 1
   prio 3, sondeo 1500 µs. `JWPLC_ModbusTCP` y `JWPLC_Ethernet` con `.a` regenerado (precompiled=full).
-- El JW-Bus no es todavía librería del package: entra como protocolo validado en banco; librería, periodo automático
-  y selector de protocolo del puerto en alpha.22.
+- El JW-Bus aún no es librería del package (banco validado); librería, periodo automático y selector: alpha.22.
 
 ```text
 A21_JWB_CAPACIDAD_MODULOS=PASS_PHYSICAL
