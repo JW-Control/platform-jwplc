@@ -1,4 +1,4 @@
-// Driver del ADS1115 de la JWPLC Basic v3 (entradas analógicas aisladas). Ver jwplc_analog.h.
+// Driver del ADS1115 de la JWPLC Basic v3 (entradas analógicas aisladas) y objeto JWPLC_AI. Ver jwplc_analog.h.
 #include "jwplc_hardware_config.h"
 #include "jwplc_analog.h"
 
@@ -7,6 +7,7 @@
 #if defined(JWPLC_HAS_ADS1115) && JWPLC_HAS_ADS1115
 
 #include "jwplc_i2c_bridge.h"
+#include "freertos/FreeRTOS.h"
 
 // Arduino.h redirige analogRead()/analogReadMilliVolts() a los wrappers de abajo; aquí se llaman las del ESP32.
 #undef analogRead
@@ -14,34 +15,73 @@
 
 namespace
 {
-    constexpr uint8_t  ADS_ADDR        = 0x48;
-    constexpr uint8_t  REG_CONVERSION  = 0x00;
-    constexpr uint8_t  REG_CONFIG      = 0x01;
-    // OS=1 (convertir), MUX=1xx (AINx contra GND), PGA=010 (±2,048 V), MODE=1 (una conversión),
-    // DR=101 (250 SPS, 4 ms), comparador apagado (COMP_QUE=11).
-    constexpr uint16_t CFG_BASE        = 0x8000u | (2u << 9) | (1u << 8) | (5u << 5) | 0x0003u;
-    constexpr uint32_t CONV_MS         = 5;      // 4 ms de conversión + margen
-    constexpr uint32_t WINDOW_MS       = 100;    // promedio publicado (nota 6 de la hoja AI_Cuad)
-    constexpr uint32_t RETRY_MS        = 1000;   // sin Bottom: probar de nuevo cada segundo
-    constexpr uint8_t  MAX_FAILS       = 5;      // fallas I2C seguidas antes de darlo por ausente
+    constexpr uint8_t  ADS_ADDR       = 0x48;
+    constexpr uint8_t  REG_CONVERSION = 0x00;
+    constexpr uint8_t  REG_CONFIG     = 0x01;
+    // OS=1 (convertir), MODE=1 (una conversión), DR=101 (250 SPS, 4 ms), comparador apagado (COMP_QUE=11).
+    // MUX (AINx contra GND) y PGA se agregan por canal.
+    constexpr uint16_t CFG_BASE       = 0x8000u | (1u << 8) | (5u << 5) | 0x0003u;
+    constexpr uint16_t PGA_2048       = 2u;  // ±2,048 V: tensión o shunt >= 300 Ω
+    constexpr uint16_t PGA_1024       = 3u;  // ±1,024 V: shunt < 300 Ω (250 Ω da 0,83 V a 20 mA)
+    constexpr uint32_t CONV_MS        = 5;   // 4 ms de conversión + margen
+    constexpr uint32_t RETRY_MS       = 1000;
+    constexpr uint8_t  MAX_FAILS      = 5;
+    constexpr uint8_t  MAX_TAPS       = 32;
+    constexpr uint8_t  TAPS[4]        = {1, 4, 16, 32};
+
+    struct Canal
+    {
+        uint8_t  modo = AI_0_10V;
+        uint8_t  filtro = AI_FILTRO_DEBIL;
+        uint16_t shunt = 500;
+        float    escMin = 0.0f;
+        float    escMax = 100.0f;
+        // Promedio móvil en µV del borne.
+        int32_t  muestras[MAX_TAPS] = {};
+        uint8_t  pos = 0;
+        uint8_t  llenas = 0;
+        int64_t  suma = 0;
+        volatile int32_t uv = 0;     // valor filtrado publicado (µV del borne)
+        volatile bool valido = false;
+    };
+
+    Canal    g_ch[JWPLC_AI_CHANNELS];
+    portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 
     bool     g_present = false;
+    bool     g_probed = false;
     bool     g_converting = false;
     uint8_t  g_channel = 0;
     uint8_t  g_fails = 0;
+    uint16_t g_convPga = PGA_2048;
     uint32_t g_convStartMs = 0;
     uint32_t g_lastProbeMs = 0;
-    uint32_t g_windowStartMs = 0;
-    bool     g_probed = false;
 
-    int32_t  g_sum[JWPLC_AI_CHANNELS] = {};
-    uint16_t g_count[JWPLC_AI_CHANNELS] = {};
-    volatile int32_t g_mv[JWPLC_AI_CHANNELS] = {};
-    volatile bool    g_valid[JWPLC_AI_CHANNELS] = {};
+    int8_t indice(uint16_t entrada)
+    {
+        if (jwplc_isAnalogPinValue(entrada))
+            return (int8_t)(entrada & 0xFFu);
+        if (entrada < JWPLC_AI_CHANNELS)
+            return (int8_t)entrada;
+        return -1;
+    }
+
+    uint16_t pgaDe(const Canal &c)
+    {
+        return (c.modo != AI_0_10V && c.shunt < 300) ? PGA_1024 : PGA_2048;
+    }
+
+    void reiniciarFiltro(Canal &c)
+    {
+        c.pos = 0;
+        c.llenas = 0;
+        c.suma = 0;
+    }
 
     bool startConversion(uint8_t ch)
     {
-        const uint16_t cfg = CFG_BASE | (uint16_t)((4u + ch) << 12);
+        g_convPga = pgaDe(g_ch[ch]);
+        const uint16_t cfg = CFG_BASE | (uint16_t)((4u + ch) << 12) | (uint16_t)(g_convPga << 9);
         const uint8_t data[2] = {(uint8_t)(cfg >> 8), (uint8_t)(cfg & 0xFF)};
         return jwplcI2C_writeRegs(ADS_ADDR, REG_CONFIG, 2, data) == 0;
     }
@@ -55,37 +95,83 @@ namespace
         return true;
     }
 
-    // Tensión en el borne: ADC a ±2,048 V (62,5 µV/LSB) por el divisor 100k/20k (×6) = 375 µV/LSB = raw·3/8 mV.
-    int32_t rawToMilliVolts(int32_t raw)
+    // µV en el borne: LSB = FS/32768 en el ADC, por el divisor 100k/20k (×6).
+    // ±2,048 V -> 375 µV/LSB; ±1,024 V -> 187,5 µV/LSB.
+    int32_t rawToMicroVolts(int32_t raw, uint16_t pga)
     {
         if (raw < 0)
             raw = 0;
-        return (raw * 3) / 8;
+        return (pga == PGA_1024) ? (raw * 375) / 2 : raw * 375;
+    }
+
+    void agregarMuestra(Canal &c, int32_t uv)
+    {
+        const uint8_t n = TAPS[c.filtro & 3];
+        if (c.llenas >= n)
+        {
+            // Quitar la muestra más vieja de la ventana actual.
+            const uint8_t vieja = (uint8_t)((c.pos + MAX_TAPS - n) % MAX_TAPS);
+            c.suma -= c.muestras[vieja];
+        }
+        else
+        {
+            c.llenas++;
+        }
+        c.muestras[c.pos] = uv;
+        c.suma += uv;
+        c.pos = (uint8_t)((c.pos + 1) % MAX_TAPS);
+        c.uv = (int32_t)(c.suma / c.llenas);
+        c.valido = true;
     }
 
     void markAbsent()
     {
         g_present = false;
         g_converting = false;
+        portENTER_CRITICAL(&g_mux);
         for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
         {
-            g_valid[i] = false;
-            g_sum[i] = 0;
-            g_count[i] = 0;
+            g_ch[i].valido = false;
+            reiniciarFiltro(g_ch[i]);
         }
+        portEXIT_CRITICAL(&g_mux);
     }
 
-    void publishWindow()
+    bool leerCanal(int8_t i, int32_t *uv)
     {
-        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+        if (i < 0 || !g_present || !g_ch[i].valido)
+            return false;
+        *uv = g_ch[i].uv;
+        return true;
+    }
+
+    float miliamperiosDe(int8_t i, int32_t uv)
+    {
+        const uint16_t r = g_ch[i].shunt ? g_ch[i].shunt : 500;
+        return (uv / 1000.0f) / (float)r;  // mV / Ω = mA
+    }
+
+    // Escala S7 según el modo: 0..27648 = 0..10 V, 0..20 mA o 4..20 mA.
+    long s7De(int8_t i, int32_t uv)
+    {
+        float s7 = 0.0f;
+        switch (g_ch[i].modo)
         {
-            if (g_count[i] == 0)
-                continue;
-            g_mv[i] = rawToMilliVolts(g_sum[i] / (int32_t)g_count[i]);
-            g_valid[i] = true;
-            g_sum[i] = 0;
-            g_count[i] = 0;
+        case AI_0_20MA:
+            s7 = miliamperiosDe(i, uv) * 27648.0f / 20.0f;
+            break;
+        case AI_4_20MA:
+            s7 = (miliamperiosDe(i, uv) - 4.0f) * 27648.0f / 16.0f;
+            if (s7 < -4864.0f)
+                s7 = -4864.0f;  // tope inferior del S7 en 4–20 mA
+            break;
+        default:
+            s7 = (uv / 1000.0f) * 27648.0f / 10000.0f;
+            break;
         }
+        if (s7 > 32767.0f)
+            s7 = 32767.0f;
+        return lroundf(s7);
     }
 }
 
@@ -104,7 +190,6 @@ extern "C" void jwplcAnalogTick(void)
         g_present = true;
         g_fails = 0;
         g_channel = 0;
-        g_windowStartMs = now;
     }
 
     if (g_converting)
@@ -115,8 +200,10 @@ extern "C" void jwplcAnalogTick(void)
         if (readConversion(&raw))
         {
             g_fails = 0;
-            g_sum[g_channel] += raw;
-            g_count[g_channel]++;
+            const int32_t uv = rawToMicroVolts(raw, g_convPga);
+            portENTER_CRITICAL(&g_mux);
+            agregarMuestra(g_ch[g_channel], uv);
+            portEXIT_CRITICAL(&g_mux);
         }
         else if (++g_fails >= MAX_FAILS)
         {
@@ -125,12 +212,6 @@ extern "C" void jwplcAnalogTick(void)
         }
         g_converting = false;
         g_channel = (uint8_t)((g_channel + 1) % JWPLC_AI_CHANNELS);
-    }
-
-    if ((uint32_t)(now - g_windowStartMs) >= WINDOW_MS)
-    {
-        g_windowStartMs = now;
-        publishWindow();
     }
 
     if (startConversion(g_channel))
@@ -144,38 +225,125 @@ extern "C" void jwplcAnalogTick(void)
     }
 }
 
-extern "C" bool jwplcAnalogPresent(void)
+// =====================================================
+// JWPLC_AI
+// =====================================================
+
+JWPLC_AIClass JWPLC_AI;
+
+void JWPLC_AIClass::modo(uint16_t entrada, uint8_t m)
+{
+    const int8_t i = indice(entrada);
+    if (i < 0 || m > AI_4_20MA)
+        return;
+    portENTER_CRITICAL(&g_mux);
+    if (g_ch[i].modo != m)
+    {
+        g_ch[i].modo = m;
+        reiniciarFiltro(g_ch[i]);  // puede cambiar el PGA: no mezclar muestras
+    }
+    portEXIT_CRITICAL(&g_mux);
+}
+
+void JWPLC_AIClass::shunt(uint16_t entrada, uint16_t ohm)
+{
+    const int8_t i = indice(entrada);
+    if (i < 0 || ohm == 0)
+        return;
+    portENTER_CRITICAL(&g_mux);
+    g_ch[i].shunt = ohm;
+    reiniciarFiltro(g_ch[i]);
+    portEXIT_CRITICAL(&g_mux);
+}
+
+void JWPLC_AIClass::filtro(uint16_t entrada, uint8_t f)
+{
+    const int8_t i = indice(entrada);
+    if (i < 0 || f > AI_FILTRO_FUERTE)
+        return;
+    portENTER_CRITICAL(&g_mux);
+    g_ch[i].filtro = f;
+    reiniciarFiltro(g_ch[i]);
+    portEXIT_CRITICAL(&g_mux);
+}
+
+void JWPLC_AIClass::escala(uint16_t entrada, float minimo, float maximo)
+{
+    const int8_t i = indice(entrada);
+    if (i < 0)
+        return;
+    g_ch[i].escMin = minimo;
+    g_ch[i].escMax = maximo;
+}
+
+long JWPLC_AIClass::leer(uint16_t entrada)
+{
+    const int8_t i = indice(entrada);
+    int32_t uv = 0;
+    return leerCanal(i, &uv) ? s7De(i, uv) : 0;
+}
+
+float JWPLC_AIClass::valor(uint16_t entrada)
+{
+    const int8_t i = indice(entrada);
+    int32_t uv = 0;
+    if (!leerCanal(i, &uv))
+        return g_ch[i < 0 ? 0 : i].escMin;
+    const float p = s7De(i, uv) / 27648.0f;
+    return g_ch[i].escMin + p * (g_ch[i].escMax - g_ch[i].escMin);
+}
+
+float JWPLC_AIClass::voltios(uint16_t entrada)
+{
+    return milivoltios(entrada) / 1000.0f;
+}
+
+long JWPLC_AIClass::milivoltios(uint16_t entrada)
+{
+    int32_t uv = 0;
+    return leerCanal(indice(entrada), &uv) ? (uv + 500) / 1000 : 0;
+}
+
+float JWPLC_AIClass::miliamperios(uint16_t entrada)
+{
+    const int8_t i = indice(entrada);
+    int32_t uv = 0;
+    return leerCanal(i, &uv) ? miliamperiosDe(i, uv) : 0.0f;
+}
+
+uint8_t JWPLC_AIClass::falla(uint16_t entrada)
+{
+    const int8_t i = indice(entrada);
+    int32_t uv = 0;
+    if (!leerCanal(i, &uv))
+        return AI_SIN_MODULO;
+    if (g_ch[i].modo == AI_0_10V)
+        return (uv > 11760000) ? AI_SOBRERANGO : AI_OK;
+    const float ma = miliamperiosDe(i, uv);
+    if (g_ch[i].modo == AI_4_20MA && ma < 3.8f)
+        return AI_LAZO_ABIERTO;
+    return (ma > 20.5f) ? AI_SOBRERANGO : AI_OK;
+}
+
+bool JWPLC_AIClass::presente()
 {
     return g_present;
-}
-
-extern "C" bool jwplcAnalogValid(uint8_t channel)
-{
-    return channel < JWPLC_AI_CHANNELS && g_present && g_valid[channel];
-}
-
-extern "C" int32_t jwplcAnalogMilliVolts(uint8_t channel)
-{
-    return jwplcAnalogValid(channel) ? g_mv[channel] : 0;
-}
-
-extern "C" uint16_t jwplcAnalogS7(uint8_t channel)
-{
-    const int32_t s7 = (jwplcAnalogMilliVolts(channel) * 27648) / 10000;
-    return (uint16_t)(s7 > 32767 ? 32767 : s7);
 }
 
 extern "C" uint16_t jwplc_analogRead(uint16_t pin)
 {
     if (jwplc_isAnalogPinValue(pin))
-        return jwplcAnalogS7((uint8_t)(pin & 0xFFu));
+    {
+        const long v = JWPLC_AI.leer(pin);
+        return (uint16_t)(v < 0 ? 0 : v);
+    }
     return analogRead((uint8_t)pin);
 }
 
 extern "C" uint32_t jwplc_analogReadMilliVolts(uint16_t pin)
 {
     if (jwplc_isAnalogPinValue(pin))
-        return (uint32_t)jwplcAnalogMilliVolts((uint8_t)(pin & 0xFFu));
+        return (uint32_t)JWPLC_AI.milivoltios(pin);
     return analogReadMilliVolts((uint8_t)pin);
 }
 

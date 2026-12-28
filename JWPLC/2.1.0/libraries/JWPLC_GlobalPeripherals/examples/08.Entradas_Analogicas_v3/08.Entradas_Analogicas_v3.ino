@@ -1,28 +1,42 @@
 /*
   08.Entradas_Analogicas_v3
 
-  Entradas analógicas aisladas de la JWPLC Basic v3 (AI0_0..AI0_3, en la Bottom).
-  Cada entrada mide 0 a 12,3 V, o 4 a 20 mA con un shunt externo de 500 ohm entre el borne y GND24V.
+  Entradas analógicas aisladas de la JWPLC Basic v3 (AI0_0..AI0_3, borne AI de la Bottom).
+  Cada entrada mide 0 a 12,3 V, o 0/4 a 20 mA con un shunt externo entre el borne y GND24V
+  (500 ohm por defecto; con 250 ohm el core usa más ganancia y no se pierde resolución).
 
-  El core lee las cuatro entradas solo, en segundo plano, y entrega el promedio de cada una cada 100 ms:
-  - analogRead(AI0_x)            -> escala tipo S7-1200: 0 = 0 V, 27648 = 10 V (= 20 mA con 500 ohm).
-  - analogReadMilliVolts(AI0_x)  -> tensión del borne en mV.
+  El core lee las cuatro entradas solo, en segundo plano (cada una cada 20 ms), y las filtra.
+  En este ejemplo:
+  - AI0_0: tensión 0-10 V, mostrada en V.
+  - AI0_1: transmisor de presión 4-20 mA de 0 a 10 bar con shunt de 500 ohm.
+  - AI0_2 y AI0_3: tensión, con su valor en escala S7 (27648 = 10 V).
 
-  Monitor serie a 115200: una línea por segundo con las cuatro entradas.
+  Monitor serie a 115200: una línea por segundo.
   En la JWPLC Basic v2 las entradas analógicas son otras (I_VP / I_VN): este ejemplo solo avisa.
 */
 
 #if defined(JWPLC_BASIC_V3)
 
-// Corriente con el shunt de 500 ohm: I [mA] = V [mV] / 500 ohm.
-float miliamperios(uint16_t entrada)
+const char *nombreFalla(uint8_t falla)
 {
-    return analogReadMilliVolts(entrada) / 500.0f;
+    if (falla == AI_SIN_MODULO)
+        return "sin modulo";
+    if (falla == AI_LAZO_ABIERTO)
+        return "lazo abierto";
+    if (falla == AI_SOBRERANGO)
+        return "sobrerango";
+    return "ok";
 }
 
 void setup()
 {
     Serial.begin(115200);
+
+    // AI0_1: transmisor 4-20 mA de 0 a 10 bar.
+    JWPLC_AI.modo(AI0_1, AI_4_20MA);
+    JWPLC_AI.shunt(AI0_1, 500);
+    JWPLC_AI.escala(AI0_1, 0.0, 10.0);
+    JWPLC_AI.filtro(AI0_1, AI_FILTRO_MEDIO);
 }
 
 void loop()
@@ -32,16 +46,13 @@ void loop()
         return;
     ultimo = millis();
 
-    for (uint8_t i = 0; i < AI0_COUNT; ++i)
-    {
-        const uint16_t entrada = AI0_X[i];
-        Serial.printf("AI0_%u: %5u  %6.3f V  %6.2f mA   ",
-                      i,
-                      analogRead(entrada),
-                      analogReadMilliVolts(entrada) / 1000.0f,
-                      miliamperios(entrada));
-    }
-    Serial.println();
+    Serial.printf("AI0_0 %.3f V | AI0_1 %.2f mA = %.2f bar (%s) | AI0_2 %ld | AI0_3 %ld\n",
+                  JWPLC_AI.voltios(AI0_0),
+                  JWPLC_AI.miliamperios(AI0_1),
+                  JWPLC_AI.valor(AI0_1),
+                  nombreFalla(JWPLC_AI.falla(AI0_1)),
+                  JWPLC_AI.leer(AI0_2),
+                  JWPLC_AI.leer(AI0_3));
 }
 
 #else
