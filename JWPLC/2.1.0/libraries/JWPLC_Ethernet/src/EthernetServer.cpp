@@ -25,6 +25,12 @@
 
 uint16_t EthernetServer::server_port[MAX_SOCK_NUM];
 
+// Reparto por rondas (alpha.21, 28/12): available() devolvía siempre el socket de
+// número más alto con datos, y con varios clientes que piden seguido los de número
+// bajo se quedaban sin turno (banco mc2: 6 clientes, 2 sin ninguna respuesta).
+// Ahora se elige el primer socket con datos después del último entregado.
+static uint8_t s_jwplcUltimoSocket = MAX_SOCK_NUM - 1;
+
 
 void EthernetServer::begin()
 {
@@ -60,7 +66,12 @@ EthernetClient EthernetServer::available()
 			uint8_t stat = Ethernet.socketStatus(i);
 			if (stat == SnSR::ESTABLISHED || stat == SnSR::CLOSE_WAIT) {
 				if (Ethernet.socketRecvAvailable(i) > 0) {
-					sockindex = i;
+					// Primero con datos después del último entregado; si no hay
+					// ninguno después, el primero con datos desde el inicio.
+					if (sockindex == MAX_SOCK_NUM ||
+					    (sockindex <= s_jwplcUltimoSocket && i > s_jwplcUltimoSocket)) {
+						sockindex = i;
+					}
 				} else {
 					// remote host closed connection, our end still open
 					if (stat == SnSR::CLOSE_WAIT) {
@@ -76,6 +87,7 @@ EthernetClient EthernetServer::available()
 		}
 	}
 	if (!listening) begin();
+	if (sockindex < MAX_SOCK_NUM) s_jwplcUltimoSocket = sockindex;
 	return EthernetClient(sockindex);
 }
 
