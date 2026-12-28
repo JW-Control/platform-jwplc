@@ -4,6 +4,9 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <SD.h>
+#if defined(JWPLC_BASIC_V3)
+#include <SD_MMC.h> // v3: microSD por SDMMC (A22)
+#endif
 
 class JW_SD;
 

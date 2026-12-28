@@ -347,8 +347,8 @@ void HardwareSerial::begin(unsigned long baud, uint32_t config, int8_t rxPin, in
   rxPin = rxPin < 0 ? _rxPin : rxPin;
   txPin = txPin < 0 ? _txPin : txPin;
 
-#if defined(JWPLC_BASIC)
-  // JWPLC Basic: los pines por defecto de la UART1 del ESP32 (RX1=26, TX1=27)
+#if defined(JWPLC_BASIC) && !defined(JWPLC_BASIC_V3)
+  // JWPLC Basic v2: los pines por defecto de la UART1 del ESP32 (RX1=26, TX1=27)
   // son el buzzer y EN_IO, que habilita los reles. Serial1 sin pines tomaria
   // EN_IO, asi que aqui se exigen pines explicitos y nunca se acepta EN_IO.
   if (_uart_nr == UART_NUM_1 && rxPin < 0 && txPin < 0) {
@@ -356,6 +356,10 @@ void HardwareSerial::begin(unsigned long baud, uint32_t config, int8_t rxPin, in
                    " defecto (26/27) son el buzzer y EN_IO. Use Serial1.begin(baud, SERIAL_8N1, rx, tx).\r\n");
     return;
   }
+#endif
+#if defined(JWPLC_BASIC)
+  // v2 y v3: EN_IO (habilita los reles) nunca se acepta como pin de UART. En la v3 los pines por
+  // defecto de Serial1/Serial2 ya son los del JW-Bus y del RS-485 (pins_arduino.h de la variante).
   if (rxPin == (int8_t)EN_IO || txPin == (int8_t)EN_IO) {
     ets_printf("\r\n[JWPLC] Serial%u.begin() rechazado: GPIO%d es EN_IO (habilita los reles).\r\n",
                    (unsigned)_uart_nr, (int)EN_IO);

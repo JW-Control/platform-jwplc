@@ -528,6 +528,9 @@ void SPIClass::writePattern_(const uint8_t *data, uint8_t size, uint8_t repeat) 
 SPIClass SPI(VSPI);
 #else
 SPIClass SPI(FSPI);
+#if defined(JWPLC_BASIC_V3)
+SPIClass JWPLC_SPI_PANEL(HSPI);
+#endif
 #endif
 
 #endif /* SOC_GPSPI_SUPPORTED */

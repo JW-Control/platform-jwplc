@@ -14,8 +14,9 @@
 #define ACK_CHECK_EN              0x1
 #define WIREC_TIMEOUT_MS          1000
 
-#define WIREC_SDA_PIN             GPIO_NUM_21
-#define WIREC_SCL_PIN             GPIO_NUM_22
+#include "jwplc_hardware_config.h"
+#define WIREC_SDA_PIN             ((gpio_num_t)JWPLC_I2C_SDA_PIN)  // v2: 21, v3: 8
+#define WIREC_SCL_PIN             ((gpio_num_t)JWPLC_I2C_SCL_PIN)  // v2: 22, v3: 9
 
 static i2c_port_t i2c_master_port = I2C_MASTER_NUM;
 static bool g_wirec_initialized = false;

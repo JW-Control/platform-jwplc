@@ -148,10 +148,18 @@ bool JWPLC_TFTClass::begin(uint32_t timeoutMs)
         return false;
     }
 
+#if defined(JWPLC_BASIC_V3)
+    // v3: la TFT va en el bus SPI3 (compartido con la FRAM), no en el del W5500.
+    JWPLC_SPI_PANEL.begin(
+        JWPLC_PANEL_SPI_SCK,
+        JWPLC_PANEL_SPI_MISO,
+        JWPLC_PANEL_SPI_MOSI);
+#else
     SPI.begin(
         JWPLC_SPI_SCK,
         JWPLC_SPI_MISO,
         JWPLC_SPI_MOSI);
+#endif
 
     if (!jwplcSPI_acquire(timeoutMs))
     {
@@ -169,6 +177,13 @@ bool JWPLC_TFTClass::begin(uint32_t timeoutMs)
     g_backend.fillScreen(JWPLC_TFT_BLACK);
     g_backend.writecommand(ST7789_CMD_DISPON);
     delay(120);
+
+#if defined(JWPLC_BASIC_V3)
+    // v3: la luz de la pantalla tiene control (IO45 -> AO6604). Se enciende recién con la GRAM en negro,
+    // así no se ve basura al arrancar. IO45 es pin de arranque: el hardware lo deja en bajo al encender.
+    pinMode(JWPLC_TFT_BL, OUTPUT);
+    digitalWrite(JWPLC_TFT_BL, HIGH);
+#endif
 
     syncTextState();
     syncCursorState();

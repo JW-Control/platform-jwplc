@@ -228,7 +228,7 @@ esp32.menu.ZigbeeMode.zczr.build.zigbee_libs=-lesp_zb_api.zczr -lzboss_stack.zcz
 ###    JWPLC Basic Board    ###
 ###############################
 
-jwplcbasic.name=JWPLC Basic
+jwplcbasic.name=JWPLC Basic v2
 
 jwplcbasic.bootloader.tool=esptool_py
 jwplcbasic.bootloader.tool.default=esptool_py
@@ -281,6 +281,71 @@ jwplcbasic.menu.PartitionScheme.recovery.upload.extra_flags=0x390000 "{runtime.p
 jwplcbasic.menu.PartitionScheme.maxapp=Programa máximo 3,9 MB (sin recuperación)
 jwplcbasic.menu.PartitionScheme.maxapp.build.partitions=jwplc_max_app_4mb
 jwplcbasic.menu.PartitionScheme.maxapp.upload.maximum_size=4063232
+
+###############################
+###  JWPLC Basic v3 (S3)    ###
+###############################
+# A22 (aprobado por el propietario 28/12/2026): placa v3 con ESP32-S3-WROOM-1U-N16R2 (flash 16 MB QIO, PSRAM quad 2 MB).
+# Carga, Serial y logs por el USB nativo (IO19/IO20, Hardware CDC + JTAG). Debug None.
+# Core y librerías desde fuente para el S3 hasta el cierre del alpha (luego .a en src/esp32s3).
+# Pines: variants/jwplcbasicv3 y cores/jwcontrol/jwplc_hardware_config.h (JWPLC_BASIC_V3).
+
+jwplcbasicv3.name=JWPLC Basic v3
+
+jwplcbasicv3.bootloader.tool=esptool_py
+jwplcbasicv3.bootloader.tool.default=esptool_py
+
+jwplcbasicv3.upload.tool=esptool_py
+jwplcbasicv3.upload.tool.default=esptool_py
+jwplcbasicv3.upload.tool.network=esp_ota
+
+jwplcbasicv3.upload.maximum_size=15663104
+jwplcbasicv3.upload.maximum_data_size=327680
+jwplcbasicv3.upload.speed=921600
+jwplcbasicv3.upload.erase_cmd=
+jwplcbasicv3.upload.flags=
+jwplcbasicv3.upload.extra_flags=
+jwplcbasicv3.upload.use_1200bps_touch=false
+jwplcbasicv3.upload.wait_for_upload_port=false
+
+jwplcbasicv3.serial.disableDTR=false
+jwplcbasicv3.serial.disableRTS=false
+
+jwplcbasicv3.build.tarch=xtensa
+jwplcbasicv3.build.bootloader_addr=0x0
+jwplcbasicv3.build.target=esp32s3
+jwplcbasicv3.build.mcu=esp32s3
+jwplcbasicv3.build.core=jwcontrol
+jwplcbasicv3.build.variant=jwplcbasicv3
+jwplcbasicv3.build.board=JWPLCBASICV3
+
+jwplcbasicv3.build.usb_mode=1
+jwplcbasicv3.build.cdc_on_boot=1
+jwplcbasicv3.build.msc_on_boot=0
+jwplcbasicv3.build.dfu_on_boot=0
+jwplcbasicv3.build.code_debug=0
+
+jwplcbasicv3.build.f_cpu=240000000L
+jwplcbasicv3.build.flash_size=16MB
+jwplcbasicv3.build.flash_freq=80m
+jwplcbasicv3.build.flash_mode=dio
+jwplcbasicv3.build.boot=qio
+jwplcbasicv3.build.boot_freq=80m
+jwplcbasicv3.build.psram_type=qspi
+jwplcbasicv3.build.memory_type={build.boot}_{build.psram_type}
+jwplcbasicv3.build.partitions=jwplc_v3_app_recovery_16mb
+jwplcbasicv3.build.defines=-DJWPLC_BASIC -DJWPLC_BASIC_V3 -DBOARD_HAS_PSRAM -DHAVE_TCA6424A -DJWPLC_HAS_RTC=1 -DJWPLC_HAS_FRAM=1 -DJWPLC_HAS_SD=1 -DJWPLC_HAS_ETHERNET=1 -DJWPLC_FRAM_SIZE_BYTES=32768
+jwplcbasicv3.build.loop_core=
+jwplcbasicv3.build.event_core=
+
+# Particiones como en la v2 (sin FATFS). La primera opción es la que usa OpenPLC.
+# La recuperación del S3 (firmware/JWPLC_Recovery_S3.bin) aún no existe: la partición queda reservada.
+jwplcbasicv3.menu.PartitionScheme.recovery=Programa 14,9 MB + recuperación por red (recomendado)
+jwplcbasicv3.menu.PartitionScheme.recovery.build.partitions=jwplc_v3_app_recovery_16mb
+jwplcbasicv3.menu.PartitionScheme.recovery.upload.maximum_size=15663104
+jwplcbasicv3.menu.PartitionScheme.maxapp=Programa máximo 15,9 MB (sin recuperación)
+jwplcbasicv3.menu.PartitionScheme.maxapp.build.partitions=jwplc_v3_max_app_16mb
+jwplcbasicv3.menu.PartitionScheme.maxapp.upload.maximum_size=16711680
 
 ###############################
 ### JWPLC Basic Core Board  ###

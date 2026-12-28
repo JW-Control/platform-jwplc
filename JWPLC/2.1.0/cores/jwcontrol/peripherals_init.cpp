@@ -135,6 +135,17 @@ void initPeripherals(void)
     gpio_set_level((gpio_num_t)JWPLC_TFT_RST, 0);
 
     gpio_set_level((gpio_num_t)EN_IO, 0);
+
+#if defined(JWPLC_BASIC_V3)
+    // v3: la luz de la TFT tiene control (IO45); queda apagada hasta que JWPLC_TFT termine de iniciar.
+    gpio_set_direction((gpio_num_t)JWPLC_TFT_BL, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)JWPLC_TFT_BL, 0);
+    // v3: el RESET del TCA6424A (activo en bajo) llega de la Top por JCONN-3. Pulso y lo deja en alto.
+    gpio_set_direction((gpio_num_t)JWPLC_TCA_RST_PIN, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)JWPLC_TCA_RST_PIN, 0);
+    vTaskDelay(pdMS_TO_TICKS(1));
+    gpio_set_level((gpio_num_t)JWPLC_TCA_RST_PIN, 1);
+#endif
     vTaskDelay(pdMS_TO_TICKS(2));
 
     jwplcSystemInitState();

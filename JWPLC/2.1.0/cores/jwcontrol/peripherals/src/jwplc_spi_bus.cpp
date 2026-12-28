@@ -30,7 +30,7 @@ static void jwplcSPI_configureCSPins()
     pinMode(JWPLC_TFT_CS, OUTPUT);
     digitalWrite(JWPLC_TFT_CS, HIGH);
 
-#if JWPLC_HAS_SD
+#if JWPLC_HAS_SD && !defined(JWPLC_BASIC_V3)
     pinMode(JWPLC_SD_CS, OUTPUT);
     digitalWrite(JWPLC_SD_CS, HIGH);
 #endif
@@ -95,7 +95,7 @@ void jwplcSPI_deselectAll(void)
 {
     digitalWrite(JWPLC_TFT_CS, HIGH);
 
-#if JWPLC_HAS_SD
+#if JWPLC_HAS_SD && !defined(JWPLC_BASIC_V3)
     digitalWrite(JWPLC_SD_CS, HIGH);
 #endif
 
@@ -110,7 +110,7 @@ void jwplcSPI_deselectAll(void)
 
 void jwplcSPI_prepareForTFT(void)
 {
-#if JWPLC_HAS_SD
+#if JWPLC_HAS_SD && !defined(JWPLC_BASIC_V3)
     digitalWrite(JWPLC_SD_CS, HIGH);
 #endif
 

@@ -41,7 +41,12 @@ JW_RTC JWPLC_RTC;
 // Esta instancia queda accesible desde el sketch a través del header.
 // La inicialización se realiza automáticamente si JWPLC_HAS_FRAM=1.
 #if !defined(JWPLC_RECOVERY_BUILD)
+#if defined(JWPLC_BASIC_V3)
+// v3: la FRAM comparte con la TFT el bus SPI3 (JWPLC_SPI_PANEL); el SPI global es del W5500.
+JW_FRAM JWPLC_FRAM(JWPLC_FRAM_CS, &JWPLC_SPI_PANEL, JWPLC_SPI_FRAM_HZ);
+#else
 JW_FRAM JWPLC_FRAM(JWPLC_FRAM_CS, &SPI, JWPLC_SPI_FRAM_HZ);
+#endif
 #endif
 
 static bool g_framReady = false;
@@ -342,7 +347,11 @@ static bool initFRAM()
     // SPI.begin() se llama aquí porque este módulo sí tiene acceso a la
     // librería Arduino SPI. Esto permite inicializar FRAM antes de que
     // el sketch del usuario la consulte.
+#if defined(JWPLC_BASIC_V3)
+    JWPLC_SPI_PANEL.begin(JWPLC_PANEL_SPI_SCK, JWPLC_PANEL_SPI_MISO, JWPLC_PANEL_SPI_MOSI);
+#else
     SPI.begin(JWPLC_SPI_SCK, JWPLC_SPI_MISO, JWPLC_SPI_MOSI);
+#endif
 
     if (!jwplcSPI_begin())
     {
@@ -407,8 +416,10 @@ static bool initSD()
 
     JWPLC_SD.setEnabled(true);
 
+#if !JWPLC_SD_USES_SDMMC
     // SPI compartido del ecosistema JWPLC.
     SPI.begin(JWPLC_SPI_SCK, JWPLC_SPI_MISO, JWPLC_SPI_MOSI);
+#endif
 
     if (!jwplcSPI_begin())
     {

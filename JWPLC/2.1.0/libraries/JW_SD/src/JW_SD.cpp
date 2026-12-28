@@ -1,5 +1,17 @@
 #include "JW_SD.h"
 
+// JWPLC Basic v3 (A22): la microSD va por SDMMC de 1 bit (CLK 16, CMD 17, D0 18), no por SPI.
+// La API de JW_SD no cambia; solo el sistema de archivos que hay debajo.
+#if defined(JWPLC_BASIC_V3)
+#include <SD_MMC.h>
+#define JW_SD_FS SD_MMC
+#define JW_SD_MMC_CLK 16
+#define JW_SD_MMC_CMD 17
+#define JW_SD_MMC_D0  18
+#else
+#define JW_SD_FS SD
+#endif
+
 #if defined(ESP32)
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -460,9 +472,18 @@ bool JW_SD::mountCard(
     {
         // Invalida el VFS/FS anterior antes de registrar
         // la tarjeta fisicamente reinsertada.
-        SD.end();
+        JW_SD_FS.end();
     }
 
+#if defined(JWPLC_BASIC_V3)
+    // 1 bit, sin formatear si falla el montaje. La frecuencia la fija el driver (20 MHz por defecto).
+    JW_SD_FS.setPins(JW_SD_MMC_CLK, JW_SD_MMC_CMD, JW_SD_MMC_D0);
+    _ready =
+        JW_SD_FS.begin(
+            "/sdcard",
+            true,
+            false);
+#else
     _spi->begin();
 
     _ready =
@@ -470,6 +491,7 @@ bool JW_SD::mountCard(
             _csPin,
             *_spi,
             _frequency);
+#endif
 #else
     (void)forceRemount;
 
@@ -506,12 +528,12 @@ void JW_SD::unmountCard()
     _ready = false;
 
 #if defined(ESP32)
-    // SD.end() desmonta el filesystem anterior.
+    // JW_SD_FS.end() desmonta el filesystem anterior.
     // No se exige que la tarjeta siga presente.
     if (lock(
             _callbackTimeoutMs))
     {
-        SD.end();
+        JW_SD_FS.end();
         unlock();
     }
 #endif
@@ -809,7 +831,7 @@ uint8_t JW_SD::cardType()
         return 0;
     }
 
-    uint8_t value = SD.cardType();
+    uint8_t value = JW_SD_FS.cardType();
     unlockForOperation();
 
     return value;
@@ -831,7 +853,7 @@ uint64_t JW_SD::cardSize()
         return 0;
     }
 
-    uint64_t value = SD.cardSize();
+    uint64_t value = JW_SD_FS.cardSize();
     unlockForOperation();
 
     return value;
@@ -853,7 +875,7 @@ bool JW_SD::exists(const char *path)
         return false;
     }
 
-    bool ok = SD.exists(path);
+    bool ok = JW_SD_FS.exists(path);
     unlockForOperation();
 
     setError(ok ? JW_SD_OK : JW_SD_ERR_OPERATION_FAILED);
@@ -873,7 +895,7 @@ bool JW_SD::mkdir(const char *path)
         return false;
     }
 
-    bool ok = SD.mkdir(path);
+    bool ok = JW_SD_FS.mkdir(path);
     unlockForOperation();
 
     setError(ok ? JW_SD_OK : JW_SD_ERR_OPERATION_FAILED);
@@ -893,7 +915,7 @@ bool JW_SD::rmdir(const char *path)
         return false;
     }
 
-    bool ok = SD.rmdir(path);
+    bool ok = JW_SD_FS.rmdir(path);
     unlockForOperation();
 
     setError(ok ? JW_SD_OK : JW_SD_ERR_OPERATION_FAILED);
@@ -913,7 +935,7 @@ bool JW_SD::remove(const char *path)
         return false;
     }
 
-    bool ok = SD.remove(path);
+    bool ok = JW_SD_FS.remove(path);
     unlockForOperation();
 
     setError(ok ? JW_SD_OK : JW_SD_ERR_OPERATION_FAILED);
@@ -934,7 +956,7 @@ bool JW_SD::rename(const char *pathFrom, const char *pathTo)
     }
 
 #if defined(ESP32)
-    bool ok = SD.rename(pathFrom, pathTo);
+    bool ok = JW_SD_FS.rename(pathFrom, pathTo);
 #else
     bool ok = false;
 #endif
@@ -962,7 +984,7 @@ JWPLCFile JW_SD::open(const char *path, uint8_t mode)
         return JWPLCFile();
     }
 
-    File file = SD.open(path, mode);
+    File file = JW_SD_FS.open(path, mode);
     unlockForOperation();
 
     if (!file)
@@ -992,7 +1014,7 @@ File JW_SD::openNative(const char *path, uint8_t mode)
         return File();
     }
 
-    File file = SD.open(path, mode);
+    File file = JW_SD_FS.open(path, mode);
     unlockForOperation();
 
     if (!file)

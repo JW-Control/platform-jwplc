@@ -11,6 +11,30 @@ extern "C" {
 // =====================================================
 // Pines SPI compartidos JWPLC Basic
 // =====================================================
+#if defined(JWPLC_BASIC_V3)
+// JWPLC Basic v3 (ESP32-S3): dos buses SPI y microSD por SDMMC.
+// JWPLC_SPI_* = bus del W5500 (objeto SPI global, FSPI).
+#define JWPLC_SPI_MOSI 11
+#define JWPLC_SPI_MISO 12
+#define JWPLC_SPI_SCK  13
+#define JWPLC_ETH_CS   14
+#define JWPLC_ETH_RESET_PIN 10   // JWPLC_Ethernet hace el pulso de reset al iniciar
+
+// Bus de la TFT y la FRAM (objeto JWPLC_SPI_PANEL, HSPI/SPI3).
+#define JWPLC_PANEL_SPI_MOSI 40
+#define JWPLC_PANEL_SPI_MISO 35
+#define JWPLC_PANEL_SPI_SCK  41
+#define JWPLC_TFT_CS   37
+#define JWPLC_TFT_DC   38
+#define JWPLC_TFT_RST  39
+#define JWPLC_TFT_BL   45   // TFT-PWM (pin de arranque: en bajo al encender)
+#define JWPLC_FRAM_CS  36
+
+// microSD por SDMMC de 1 bit (no usa SPI).
+#define JWPLC_SD_MMC_CLK  16
+#define JWPLC_SD_MMC_CMD  17
+#define JWPLC_SD_MMC_D0   18
+#else
 #define JWPLC_SPI_MOSI 23
 #define JWPLC_SPI_MISO 19
 #define JWPLC_SPI_SCK  18
@@ -22,6 +46,12 @@ extern "C" {
 #define JWPLC_SD_CS    32
 #define JWPLC_FRAM_CS  13
 #define JWPLC_ETH_CS   5
+
+// En la v2 la TFT y la FRAM comparten el único bus.
+#define JWPLC_PANEL_SPI_MOSI JWPLC_SPI_MOSI
+#define JWPLC_PANEL_SPI_MISO JWPLC_SPI_MISO
+#define JWPLC_PANEL_SPI_SCK  JWPLC_SPI_SCK
+#endif
 
 // =====================================================
 // Frecuencias SPI sugeridas

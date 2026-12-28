@@ -142,6 +142,10 @@ public:
 
 #if !defined(NO_GLOBAL_INSTANCES) && !defined(NO_GLOBAL_SPI)
 extern SPIClass SPI;
+#if defined(JWPLC_BASIC_V3)
+// JWPLC Basic v3: el SPI global queda para el W5500 (FSPI); la TFT y la FRAM comparten este (HSPI/SPI3).
+extern SPIClass JWPLC_SPI_PANEL;
+#endif
 #endif
 
 #endif /* SOC_GPSPI_SUPPORTED */
