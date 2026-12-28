@@ -33,6 +33,7 @@
 #define JWPLC_BTN_COL2_PIN  1    // DI3
 #define JWPLC_SD_DETECT_PIN 3    // SD-DETECT (sin eFuse de JTAG)
 #define JWPLC_SD_USES_SDMMC 1    // microSD por SDMMC 1 bit (CLK16, CMD17, D0 18)
+#define JWPLC_SD_CS         255  // sin CS: la microSD de la v3 no va por SPI
 #define JWPLC_ETH_INT_PIN   15
 #define JWPLC_RS485_RX_PIN  47   // UART2 -> THVD1426 (auto-dirección)
 #define JWPLC_RS485_TX_PIN  48
