@@ -11,6 +11,7 @@
 #   e  bus + runtime completo + Modbus TCP a 1000 req/s por Ethernet (como ce)
 #   w  bus + runtime + WiFi con carga UDP 200 paquetes/s (como cw; TCP testigo 1 req/s). Requiere JWB_WIFI_SSID/PASS
 #      y antena en el v3.
+#   JWB_EXTRA="-D..." agrega defines al maestro en e/w/x (p. ej. -DJWB_SISTEMA=1 = perfilador de la tarea del sistema).
 #   x  bus + runtime + Ethernet 1000 req/s + WiFi (como cx8, con 1 esclavo). Requiere JWB_WIFI_SSID/PASS.
 # Placas: el maestro compila con jwplc_local:esp32:jwplcbasicv3 y el esclavo con jwplc_local:esp32:jwplcbasic (package
 # del repo, rama de la v3). JWB_CLI = arduino-cli (por defecto el del OpenPLC Editor JWPLC Edition).
