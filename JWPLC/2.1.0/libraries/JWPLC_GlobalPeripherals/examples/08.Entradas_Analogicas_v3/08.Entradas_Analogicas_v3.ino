@@ -17,13 +17,13 @@
 
 #if defined(JWPLC_BASIC_V3)
 
-const char *nombreFalla(uint8_t falla)
+String nombreFalla(uint8_t falla)
 {
-    if (falla == AI_SIN_MODULO)
+    if (falla == AI_NO_MODULE)
         return "sin modulo";
-    if (falla == AI_LAZO_ABIERTO)
+    if (falla == AI_OPEN_LOOP)
         return "lazo abierto";
-    if (falla == AI_SOBRERANGO)
+    if (falla == AI_OVERRANGE)
         return "sobrerango";
     return "ok";
 }
@@ -33,10 +33,10 @@ void setup()
     Serial.begin(115200);
 
     // AI0_1: transmisor 4-20 mA de 0 a 10 bar.
-    JWPLC_AI.modo(AI0_1, AI_4_20MA);
+    JWPLC_AI.mode(AI0_1, AI_4_20MA);
     JWPLC_AI.shunt(AI0_1, 500);
-    JWPLC_AI.escala(AI0_1, 0.0, 10.0);
-    JWPLC_AI.filtro(AI0_1, AI_FILTRO_MEDIO);
+    JWPLC_AI.scale(AI0_1, 0.0, 10.0);
+    JWPLC_AI.filter(AI0_1, AI_FILTER_MEDIUM);
 }
 
 void loop()
@@ -47,12 +47,12 @@ void loop()
     ultimo = millis();
 
     Serial.printf("AI0_0 %.3f V | AI0_1 %.2f mA = %.2f bar (%s) | AI0_2 %ld | AI0_3 %ld\n",
-                  JWPLC_AI.voltios(AI0_0),
-                  JWPLC_AI.miliamperios(AI0_1),
-                  JWPLC_AI.valor(AI0_1),
-                  nombreFalla(JWPLC_AI.falla(AI0_1)),
-                  JWPLC_AI.leer(AI0_2),
-                  JWPLC_AI.leer(AI0_3));
+                  JWPLC_AI.volts(AI0_0),
+                  JWPLC_AI.milliamps(AI0_1),
+                  JWPLC_AI.value(AI0_1),
+                  nombreFalla(JWPLC_AI.fault(AI0_1)).c_str(),
+                  JWPLC_AI.read(AI0_2),
+                  JWPLC_AI.read(AI0_3));
 }
 
 #else

@@ -489,9 +489,9 @@ namespace JWPLCIdleScreen
                              uint16_t *color)
     {
         const uint16_t entrada = (uint16_t)(JWPLC_AI_PIN_BASE + i);
-        const uint8_t falla = JWPLC_AI.falla(entrada);
+        const uint8_t falla = JWPLC_AI.fault(entrada);
         tag[0] = '\0';
-        if (falla == AI_SIN_MODULO)
+        if (falla == AI_NO_MODULE)
         {
             snprintf(texto, n, "---");
             *barra = 0;
@@ -499,26 +499,26 @@ namespace JWPLCIdleScreen
             return;
         }
 
-        const bool corriente = JWPLC_AI.modo(entrada) != AI_0_10V;
+        const bool corriente = JWPLC_AI.mode(entrada) != AI_0_10V;
         if (corriente)
         {
-            const long ua = lroundf(JWPLC_AI.miliamperios(entrada) * 100.0f);  // centésimas de mA
+            const long ua = lroundf(JWPLC_AI.milliamps(entrada) * 100.0f);  // centésimas de mA
             snprintf(texto, n, "%ld,%02ld mA", ua / 100, ua % 100);
             *color = C_AI_MA;
         }
         else
         {
-            const long mv = JWPLC_AI.milivoltios(entrada);
+            const long mv = JWPLC_AI.millivolts(entrada);
             snprintf(texto, n, "%ld,%02ld V", mv / 1000, (mv % 1000) / 10);
             *color = C_AI_V;
         }
 
-        if (falla == AI_LAZO_ABIERTO)
+        if (falla == AI_OPEN_LOOP)
             snprintf(tag, nt, "<4mA");
-        else if (falla == AI_SOBRERANGO)
+        else if (falla == AI_OVERRANGE)
             snprintf(tag, nt, "ALTO");
 
-        long s7 = JWPLC_AI.leer(entrada);
+        long s7 = JWPLC_AI.read(entrada);
         if (s7 < 0)
             s7 = 0;
         if (s7 > 27648)

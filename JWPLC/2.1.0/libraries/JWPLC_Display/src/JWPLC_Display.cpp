@@ -715,7 +715,7 @@ static void buildIdleInfoLines(JWPLCIdleScreen::StatusPanel &panel)
              (unsigned long)((s / 3600UL) % 24UL),
              (unsigned long)((s / 60UL) % 60UL));
     snprintf(panel.info2, sizeof(panel.info2), "AI %-10s  RAM libre %lu KB",
-             JWPLC_AI.presente() ? "ADS1115 OK" : "sin Bottom",
+             JWPLC_AI.present() ? "ADS1115 OK" : "sin Bottom",
              (unsigned long)(ESP.getFreeHeap() / 1024UL));
 }
 #endif

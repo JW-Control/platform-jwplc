@@ -32,7 +32,7 @@ namespace
     struct Canal
     {
         uint8_t  modo = AI_0_10V;
-        uint8_t  filtro = AI_FILTRO_DEBIL;
+        uint8_t  filtro = AI_FILTER_LOW;
         uint16_t shunt = 500;
         float    escMin = 0.0f;
         float    escMax = 100.0f;
@@ -231,7 +231,7 @@ extern "C" void jwplcAnalogTick(void)
 
 JWPLC_AIClass JWPLC_AI;
 
-void JWPLC_AIClass::modo(uint16_t entrada, uint8_t m)
+void JWPLC_AIClass::mode(uint16_t entrada, uint8_t m)
 {
     const int8_t i = indice(entrada);
     if (i < 0 || m > AI_4_20MA)
@@ -245,7 +245,7 @@ void JWPLC_AIClass::modo(uint16_t entrada, uint8_t m)
     portEXIT_CRITICAL(&g_mux);
 }
 
-uint8_t JWPLC_AIClass::modo(uint16_t entrada)
+uint8_t JWPLC_AIClass::mode(uint16_t entrada)
 {
     const int8_t i = indice(entrada);
     return i < 0 ? AI_0_10V : g_ch[i].modo;
@@ -262,10 +262,10 @@ void JWPLC_AIClass::shunt(uint16_t entrada, uint16_t ohm)
     portEXIT_CRITICAL(&g_mux);
 }
 
-void JWPLC_AIClass::filtro(uint16_t entrada, uint8_t f)
+void JWPLC_AIClass::filter(uint16_t entrada, uint8_t f)
 {
     const int8_t i = indice(entrada);
-    if (i < 0 || f > AI_FILTRO_FUERTE)
+    if (i < 0 || f > AI_FILTER_HIGH)
         return;
     portENTER_CRITICAL(&g_mux);
     g_ch[i].filtro = f;
@@ -273,7 +273,7 @@ void JWPLC_AIClass::filtro(uint16_t entrada, uint8_t f)
     portEXIT_CRITICAL(&g_mux);
 }
 
-void JWPLC_AIClass::escala(uint16_t entrada, float minimo, float maximo)
+void JWPLC_AIClass::scale(uint16_t entrada, float minimo, float maximo)
 {
     const int8_t i = indice(entrada);
     if (i < 0)
@@ -282,14 +282,14 @@ void JWPLC_AIClass::escala(uint16_t entrada, float minimo, float maximo)
     g_ch[i].escMax = maximo;
 }
 
-long JWPLC_AIClass::leer(uint16_t entrada)
+long JWPLC_AIClass::read(uint16_t entrada)
 {
     const int8_t i = indice(entrada);
     int32_t uv = 0;
     return leerCanal(i, &uv) ? s7De(i, uv) : 0;
 }
 
-float JWPLC_AIClass::valor(uint16_t entrada)
+float JWPLC_AIClass::value(uint16_t entrada)
 {
     const int8_t i = indice(entrada);
     int32_t uv = 0;
@@ -299,39 +299,39 @@ float JWPLC_AIClass::valor(uint16_t entrada)
     return g_ch[i].escMin + p * (g_ch[i].escMax - g_ch[i].escMin);
 }
 
-float JWPLC_AIClass::voltios(uint16_t entrada)
+float JWPLC_AIClass::volts(uint16_t entrada)
 {
-    return milivoltios(entrada) / 1000.0f;
+    return millivolts(entrada) / 1000.0f;
 }
 
-long JWPLC_AIClass::milivoltios(uint16_t entrada)
+long JWPLC_AIClass::millivolts(uint16_t entrada)
 {
     int32_t uv = 0;
     return leerCanal(indice(entrada), &uv) ? (uv + 500) / 1000 : 0;
 }
 
-float JWPLC_AIClass::miliamperios(uint16_t entrada)
+float JWPLC_AIClass::milliamps(uint16_t entrada)
 {
     const int8_t i = indice(entrada);
     int32_t uv = 0;
     return leerCanal(i, &uv) ? miliamperiosDe(i, uv) : 0.0f;
 }
 
-uint8_t JWPLC_AIClass::falla(uint16_t entrada)
+uint8_t JWPLC_AIClass::fault(uint16_t entrada)
 {
     const int8_t i = indice(entrada);
     int32_t uv = 0;
     if (!leerCanal(i, &uv))
-        return AI_SIN_MODULO;
+        return AI_NO_MODULE;
     if (g_ch[i].modo == AI_0_10V)
-        return (uv > 11760000) ? AI_SOBRERANGO : AI_OK;
+        return (uv > 11760000) ? AI_OVERRANGE : AI_OK;
     const float ma = miliamperiosDe(i, uv);
     if (g_ch[i].modo == AI_4_20MA && ma < 3.8f)
-        return AI_LAZO_ABIERTO;
-    return (ma > 20.5f) ? AI_SOBRERANGO : AI_OK;
+        return AI_OPEN_LOOP;
+    return (ma > 20.5f) ? AI_OVERRANGE : AI_OK;
 }
 
-bool JWPLC_AIClass::presente()
+bool JWPLC_AIClass::present()
 {
     return g_present;
 }
@@ -340,7 +340,7 @@ extern "C" uint16_t jwplc_analogRead(uint16_t pin)
 {
     if (jwplc_isAnalogPinValue(pin))
     {
-        const long v = JWPLC_AI.leer(pin);
+        const long v = JWPLC_AI.read(pin);
         return (uint16_t)(v < 0 ? 0 : v);
     }
     return analogRead((uint8_t)pin);
@@ -349,7 +349,7 @@ extern "C" uint16_t jwplc_analogRead(uint16_t pin)
 extern "C" uint32_t jwplc_analogReadMilliVolts(uint16_t pin)
 {
     if (jwplc_isAnalogPinValue(pin))
-        return (uint32_t)JWPLC_AI.milivoltios(pin);
+        return (uint32_t)JWPLC_AI.millivolts(pin);
     return analogReadMilliVolts((uint8_t)pin);
 }
 
