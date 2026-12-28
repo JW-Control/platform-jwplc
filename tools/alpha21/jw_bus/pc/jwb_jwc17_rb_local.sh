@@ -89,6 +89,8 @@ cli_flags() { echo "-DJWB_CLI_IP=${JWB_PC_IP//./,} -DJWB_CLI_PERIODOS=$1 -DJWB_C
 # corrida <etiqueta> <segundos> "<defines>" <cliente de la PC: carga|coherencia|ninguno> <ritmo>
 corrida() {
   local tag="$1" dur="$2" flags="$3" cli="$4" rate="$5"
+  # Log viejo de una corrida anterior con la misma etiqueta: la IP se leeria de ahi y la carga empezaria antes de subir.
+  rm -f "$OUT/$tag.master.log"
   bash "$HERE/jwb_run.sh" "$tag" "$BASE -DTEST_DURATION_S=$dur $flags -DJWB_FULL=1 -DJWB_FULL_ESPERA_TCP=1" &
   local run=$! log="$OUT/$tag.master.log" ip=""
   for _ in $(seq 1 240); do
