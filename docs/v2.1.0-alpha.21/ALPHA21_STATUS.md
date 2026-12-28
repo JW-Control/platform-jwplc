@@ -1,7 +1,28 @@
 # v2.1.0-alpha.21 — JWPLC Sim: estado vivo
 
-Actualizado: `2026-12-15` (JW-Bus: JWC16, cliente TCP a 10 ms sin errores; JWC15, servidor TCP ~1280 req/s; JWC14-B4, TCP desde la PC de Alpha14 951 req/s; JWC14, Modbus TCP con la PC por cable; antes, cierre de las features de carga por
-Modbus TCP, configuración de la placa, sensores RTU, upstream 4.4.1 y manual de usuario).
+Actualizado: `2026-12-28` (cierre de pruebas del JW-Bus y Modbus TCP: PR #276 fusionado, 30 min con `.a`, varios
+clientes TCP con reparto por rondas). Las secciones 1–4 conservan el estado del 15/12 salvo donde se indica.
+
+## 0. Cierre JW-Bus y Modbus TCP (28/12)
+
+- PR #276 (`v2.1.0-alpha.21/JWPLC-Sim/feature/modbus-tcp-tarea` → `…/main`) fusionado el 28/12 en `c7a0c044`, con
+  SIM_REGRESSION en rojo por el JWPLC IDE fijado en el CI (`921e7eff`, no conoce `JWPLC_SysConfig`/`JWPLC_SysScreen`
+  ni las pruebas nuevas de Modbus TCP). El IDE está solo en local: el commit fijado se cambia cuando lo suban.
+  Último SHA de la rama fusionada: `f57449ca`.
+- Feature `v2.1.0-alpha.21/JWPLC-Sim/feature/jw-bus-cierre-docs`: `jwb_capture.py` espera la duración de la corrida
+  (`9a8602f1`); reparto por rondas en `EthernetServer::available()` y `libJWPLC_Ethernet.a` regenerado (`0886305e`);
+  resultados y cifras para el datasheet en `A21_JW_BUS_CAPACIDAD_MODULOS_20261228.md`.
+- Configuración final: núcleo 0 solo WiFi; JW-Bus núcleo 1 prio 4, periodo 2 ms (≤8 módulos); Modbus TCP núcleo 1
+  prio 3, sondeo 1500 µs. `JWPLC_ModbusTCP` y `JWPLC_Ethernet` con `.a` regenerado (precompiled=full).
+- El JW-Bus no es todavía librería del package: entra como protocolo validado en banco; librería, periodo automático
+  y selector de protocolo del puerto en alpha.22.
+
+```text
+A21_JWB_CAPACIDAD_MODULOS=PASS_PHYSICAL
+A21_JWB_FIN30_A=PASS_PHYSICAL             # 30 min, 2 esclavos + WiFi + Ethernet, 0 errores bus/TCP
+A21_TCP_VARIOS_CLIENTES=PASS_PHYSICAL     # 6 clientes atendidos tras el reparto por rondas
+A21_CI_SIM_REGRESSION=BLOCKED             # espera que el JWPLC IDE se suba y se cambie el commit fijado
+```
 
 ## 1. Ramas y sincronización
 
@@ -39,11 +60,7 @@ autor antes del cierre:
 | Upstream 4.4.1 + maestro Modbus: TCP con `JWPLC_Ethernet`, Remote Devices RTU en Serial2, avisos, bloques `JW_MB_READ/WRITE` | `A21_MODBUS_MAESTRO_UPSTREAM_441_Y_DISPOSITIVOS_20261211.md` | U0–U3 PASS_PHYSICAL; U4 cerrada |
 | Guía y manual de usuario (LaTeX, preparado para varios modelos) | `A21_GUIA_MODBUS_MAESTRO_JWPLC_20261214.md`, `docs/manual/` | PASS |
 
-En `…/feature/jw-bus` (salida de `…/feature/upstream-4.4.1`, todavía sin fusionar en ella): banco RTU vs JW-Bus v0
-del jefe en `tools/alpha21/jw_bus/` y plan en `A21_JW_BUS_BANCO_Y_PLAN_20261214.md`. En placa (1 maestro + 1 esclavo):
-JW-Bus CHAIN ×2,13 (EXPMIX) y ×4,56 (DIDO) sobre RTU; POLL ×1,12 y ×2,42. Con 2 esclavos (7 saltos por ciclo, como
-8 placas): CHAIN ×1,82 y ×3,68. Antes de integrar se caracteriza y mejora JW-Bus (plan §6). Reporte para el jefe:
-`A21_JW_BUS_REPORTE_JEFE_20261214.md`.
+JW-Bus: banco y plan en `tools/alpha21/jw_bus/` y `A21_JW_BUS_BANCO_Y_PLAN_20261214.md`; cierre en §0.
 
 Librerías en modo fuente durante la línea (cambiaron en A21): `JWPLC_Display`, que tiene `.a` viejo y se regenera en
 el cierre. `JWPLC_SysConfig`, `JWPLC_SysScreen` y `JWPLC_GlobalPeripherals` son nuevas o solo fuente: decidir si se
