@@ -34,7 +34,9 @@
 set -u
 P="${1:-k}"; HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="${JWB_REPO:-$(cd "$HERE/../../../.." && pwd)}"
-OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"; export JWB_OUT="$OUT" JWB_NUM_DEVICES=1; unset JWB_SLAVE2_PORT
+OUT="${JWB_OUT:-$PWD/jwb_resultados}"; mkdir -p "$OUT"; export JWB_OUT="$OUT"
+# Un esclavo por defecto; con JWB_SLAVE2_PORT (28/12) corre con 2 esclavos fisicos (jwb_run.sh pasa NUM_DEVICES=2).
+if [ -z "${JWB_SLAVE2_PORT:-}" ]; then export JWB_NUM_DEVICES=1; else unset JWB_NUM_DEVICES; fi
 PASOS="${JWB_PASOS:-a b c d e f g h}"; SEG="${JWB_SEG:-120}"; LARGO="${JWB_LARGO_S:-300}"
 RITMOS="${JWB_RITMOS:-100 250 400 500 750 1000}"
 RITMOS_MIXTO="${JWB_RITMOS_MIXTO:-100 500}"; CLI_PER="${JWB_CLI_PERIODOS:-100,50,20,10,5}"; CLI_MIX="${JWB_CLI_MIXTO_MS:-10}"
