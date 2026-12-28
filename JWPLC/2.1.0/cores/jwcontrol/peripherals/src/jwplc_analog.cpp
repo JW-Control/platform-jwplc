@@ -245,6 +245,12 @@ void JWPLC_AIClass::modo(uint16_t entrada, uint8_t m)
     portEXIT_CRITICAL(&g_mux);
 }
 
+uint8_t JWPLC_AIClass::modo(uint16_t entrada)
+{
+    const int8_t i = indice(entrada);
+    return i < 0 ? AI_0_10V : g_ch[i].modo;
+}
+
 void JWPLC_AIClass::shunt(uint16_t entrada, uint16_t ohm)
 {
     const int8_t i = indice(entrada);

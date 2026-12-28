@@ -3,6 +3,7 @@
 #include <JWPLC_TFT.h>
 
 #include <cstring>
+#include <cmath>
 #include <cstdio>
 
 namespace JWPLCIdleScreen
@@ -70,8 +71,10 @@ namespace JWPLCIdleScreen
     // =====================================================
     static constexpr int SCREEN_W = JWPLC_DISPLAY_W;
     static constexpr int SCREEN_H = JWPLC_DISPLAY_H;
-    // v3 (240 de alto): mismas columnas que la v2, filas más separadas para ocupar toda la pantalla.
+    // v3 (240 de alto): los 170 px de arriba son idénticos a la v2 y debajo va la franja de entradas analógicas
+    // y dos líneas de estado (boceto aprobado para implementar el 28/12).
     static constexpr bool ALTO_240 = (SCREEN_H >= 240);
+    static constexpr int TOP_H = 170;
 
     static constexpr int BORDER_X = 0;
     static constexpr int BORDER_Y = 0;
@@ -89,15 +92,15 @@ namespace JWPLCIdleScreen
 
     static constexpr int STATUS_LABEL_X = 20;
     static constexpr int STATUS_BOX_X = 62;
-    static constexpr int STATUS_Y0 = ALTO_240 ? 28 : 20;
-    static constexpr int STATUS_STEP_Y = ALTO_240 ? 30 : 22;
+    static constexpr int STATUS_Y0 = 20;
+    static constexpr int STATUS_STEP_Y = 22;
     static constexpr int STATUS_BOX_W = 36;
     static constexpr int STATUS_BOX_H = 12;
 
     static constexpr int RTC_TIME_X = 8;
-    static constexpr int RTC_TIME_Y = SCREEN_H - 32; // v2: 138
+    static constexpr int RTC_TIME_Y = TOP_H - 32;
     static constexpr int RTC_DATE_X = 8;
-    static constexpr int RTC_DATE_Y = SCREEN_H - 14; // v2: 156
+    static constexpr int RTC_DATE_Y = TOP_H - 14;
 
     static constexpr int RTC_TIME_CHAR_W = 12; // fuente base GLCD con textSize(2)
     static constexpr int RTC_HH_X = RTC_TIME_X;
@@ -110,10 +113,21 @@ namespace JWPLCIdleScreen
 
     static constexpr int IN_HDR_X = 156;
     static constexpr int OUT_HDR_X = 252;
-    static constexpr int IO_HDR_Y = ALTO_240 ? 12 : 8;
+    static constexpr int IO_HDR_Y = 8;
 
-    static constexpr int IO_ROW_Y0 = ALTO_240 ? 44 : 33;
-    static constexpr int IO_ROW_STEP = ALTO_240 ? 24 : 16;
+    static constexpr int IO_ROW_Y0 = 33;
+    static constexpr int IO_ROW_STEP = 16;
+
+    // Franja v3: 4 tarjetas de entrada analógica y 2 líneas de estado.
+    static constexpr int AI_Y = TOP_H + 3;
+    static constexpr int AI_W = 76;
+    static constexpr int AI_H = 42;
+    static constexpr int AI_STEP_X = 79;
+    static constexpr int AI_X0 = 4;
+    static constexpr int AI_BAR_W = 70;
+    static constexpr int INFO1_Y = 222;
+    static constexpr int INFO2_Y = 231;
+    static constexpr uint32_t AI_PERIOD_MS = 500;
 
     static constexpr int IN_TEXT_X = 138;
     static constexpr int IN_BOX_X = 167;
@@ -418,10 +432,179 @@ namespace JWPLCIdleScreen
         if (!tft)
             return;
 
-        tft->drawFastVLine(LEFT_DIV_X, 2, SCREEN_H - 4, C_DIVIDER);
-        tft->drawFastVLine(MID_DIV_X, 2, SCREEN_H - 4, C_DIVIDER);
+        tft->drawFastVLine(LEFT_DIV_X, 2, TOP_H - 4, C_DIVIDER);
+        tft->drawFastVLine(MID_DIV_X, 2, TOP_H - 4, C_DIVIDER);
         tft->drawFastHLine(RTC_TIME_X - 2, RTC_TIME_Y - 6, LEFT_DIV_X - 12, C_DIVIDER);
     }
+
+    // =====================================================
+    // Franja v3 (320x240): entradas analógicas y estado
+    // =====================================================
+#if JWPLC_DISPLAY_H >= 240
+    static constexpr uint16_t C_AI_V = 0x867D;   // celeste (mismo que entrada activa)
+    static constexpr uint16_t C_AI_MA = 0x5FE0;  // verde
+    static constexpr uint16_t C_LABEL = 0xCE59;  // gris claro
+
+    static char g_aiText[JWPLC_AI_CHANNELS][12];
+    static char g_aiTag[JWPLC_AI_CHANNELS][8];
+    static int16_t g_aiBar[JWPLC_AI_CHANNELS];
+    static uint16_t g_aiBarColor[JWPLC_AI_CHANNELS];
+    static uint32_t g_lastAiMs = 0;
+    static char g_lastInfo1[54];
+    static char g_lastInfo2[54];
+
+    static void resetAnalogCache()
+    {
+        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+        {
+            g_aiText[i][0] = '\0';
+            g_aiTag[i][0] = '\0';
+            g_aiBar[i] = -1;
+            g_aiBarColor[i] = 0;
+        }
+        g_lastInfo1[0] = '\0';
+        g_lastInfo2[0] = '\0';
+        g_lastAiMs = 0;
+    }
+
+    static void drawAnalogBandStatic()
+    {
+        tft->drawFastHLine(2, TOP_H, SCREEN_W - 4, C_DIVIDER);
+        tft->setTextSize(1);
+        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+        {
+            const int x = AI_X0 + i * AI_STEP_X;
+            tft->drawRect(x, AI_Y, AI_W, AI_H, C_DIVIDER);
+            tft->setTextColor(C_LABEL, C_BG);
+            tft->setCursor(x + 3, AI_Y + 3);
+            tft->print("AI0.");
+            tft->print(i);
+            tft->drawRect(x + 3, AI_Y + 30, AI_BAR_W, 8, C_DIVIDER);
+        }
+        resetAnalogCache();
+    }
+
+    // Texto con coma decimal, como el resto de la pantalla en español.
+    static void formatAnalog(uint8_t i, char *texto, size_t n, char *tag, size_t nt, int16_t *barra,
+                             uint16_t *color)
+    {
+        const uint16_t entrada = (uint16_t)(JWPLC_AI_PIN_BASE + i);
+        const uint8_t falla = JWPLC_AI.falla(entrada);
+        tag[0] = '\0';
+        if (falla == AI_SIN_MODULO)
+        {
+            snprintf(texto, n, "---");
+            *barra = 0;
+            *color = C_AI_V;
+            return;
+        }
+
+        const bool corriente = JWPLC_AI.modo(entrada) != AI_0_10V;
+        if (corriente)
+        {
+            const long ua = lroundf(JWPLC_AI.miliamperios(entrada) * 100.0f);  // centésimas de mA
+            snprintf(texto, n, "%ld,%02ld mA", ua / 100, ua % 100);
+            *color = C_AI_MA;
+        }
+        else
+        {
+            const long mv = JWPLC_AI.milivoltios(entrada);
+            snprintf(texto, n, "%ld,%02ld V", mv / 1000, (mv % 1000) / 10);
+            *color = C_AI_V;
+        }
+
+        if (falla == AI_LAZO_ABIERTO)
+            snprintf(tag, nt, "<4mA");
+        else if (falla == AI_SOBRERANGO)
+            snprintf(tag, nt, "ALTO");
+
+        long s7 = JWPLC_AI.leer(entrada);
+        if (s7 < 0)
+            s7 = 0;
+        if (s7 > 27648)
+            s7 = 27648;
+        *barra = (int16_t)((s7 * (AI_BAR_W - 2)) / 27648);
+    }
+
+    static void updateAnalogBand(bool force)
+    {
+        const uint32_t now = millis();
+        if (!force && (uint32_t)(now - g_lastAiMs) < AI_PERIOD_MS)
+            return;
+        g_lastAiMs = now;
+
+        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+        {
+            char texto[12];
+            char tag[8];
+            int16_t barra = 0;
+            uint16_t color = C_AI_V;
+            formatAnalog(i, texto, sizeof(texto), tag, sizeof(tag), &barra, &color);
+            const int x = AI_X0 + i * AI_STEP_X;
+
+            if (force || strcmp(texto, g_aiText[i]) != 0)
+            {
+                tft->setFont(JWPLC_FONT_16);
+                tft->setTextDatum(DATUM_TOP_LEFT);
+                tft->setTextColor(C_TEXT, C_BG);
+                tft->setTextPadding(AI_W - 6);
+                tft->drawString(texto, x + 3, AI_Y + 12);
+                tft->setTextPadding(0);
+                tft->setFont(JWPLC_FONT_GLCD);
+                strncpy(g_aiText[i], texto, sizeof(g_aiText[i]));
+            }
+
+            if (force || strcmp(tag, g_aiTag[i]) != 0)
+            {
+                tft->fillRect(x + 44, AI_Y + 2, 30, 9, C_BG);
+                if (tag[0] != '\0')
+                {
+                    tft->setTextSize(1);
+                    tft->setTextColor(C_ERR_RED, C_BG);
+                    tft->setCursor(x + 46, AI_Y + 3);
+                    tft->print(tag);
+                }
+                strncpy(g_aiTag[i], tag, sizeof(g_aiTag[i]));
+            }
+
+            if (force || barra != g_aiBar[i] || color != g_aiBarColor[i])
+            {
+                const int bx = x + 4;
+                const int by = AI_Y + 31;
+                // Solo se repinta lo que cambió de la barra.
+                const int16_t antes = (g_aiBar[i] < 0 || color != g_aiBarColor[i]) ? 0 : g_aiBar[i];
+                if (antes == 0)
+                    tft->fillRect(bx, by, AI_BAR_W - 2, 6, C_BG);
+                if (barra > antes)
+                    tft->fillRect(bx + antes, by, barra - antes, 6, color);
+                else if (barra < antes)
+                    tft->fillRect(bx + barra, by, antes - barra, 6, C_BG);
+                g_aiBar[i] = barra;
+                g_aiBarColor[i] = color;
+            }
+        }
+    }
+
+    static void updateInfoLines(bool force)
+    {
+        tft->setTextSize(1);
+        tft->setTextColor(C_LABEL, C_BG);
+        if (force || strcmp(g_panel.info1, g_lastInfo1) != 0)
+        {
+            tft->fillRect(4, INFO1_Y, SCREEN_W - 8, 8, C_BG);
+            tft->setCursor(5, INFO1_Y);
+            tft->print(g_panel.info1);
+            strncpy(g_lastInfo1, g_panel.info1, sizeof(g_lastInfo1));
+        }
+        if (force || strcmp(g_panel.info2, g_lastInfo2) != 0)
+        {
+            tft->fillRect(4, INFO2_Y, SCREEN_W - 8, 8, C_BG);
+            tft->setCursor(5, INFO2_Y);
+            tft->print(g_panel.info2);
+            strncpy(g_lastInfo2, g_panel.info2, sizeof(g_lastInfo2));
+        }
+    }
+#endif
 
     // =====================================================
     // Fases de construcción del layout IDLE
@@ -445,6 +628,10 @@ namespace JWPLCIdleScreen
         t0 = micros();
         drawDividers();
         g_profBaseDividersUs = micros() - t0;
+
+#if JWPLC_DISPLAY_H >= 240
+        drawAnalogBandStatic();
+#endif
 
         t0 = micros();
 
@@ -887,6 +1074,10 @@ namespace JWPLCIdleScreen
                 updateStatusPanel();
                 updateIO(io);
                 updateRTC(rtc);
+#if JWPLC_DISPLAY_H >= 240
+                updateAnalogBand(true);
+                updateInfoLines(true);
+#endif
 
                 g_profPhase3TotalUs = micros() - tStart;
 
@@ -917,6 +1108,10 @@ namespace JWPLCIdleScreen
         updateStatusPanel();
         updateIO(io);
         updateRTC(rtc);
+#if JWPLC_DISPLAY_H >= 240
+        updateAnalogBand(false);
+        updateInfoLines(false);
+#endif
 
         if (g_profileNormalRuntime)
         {
