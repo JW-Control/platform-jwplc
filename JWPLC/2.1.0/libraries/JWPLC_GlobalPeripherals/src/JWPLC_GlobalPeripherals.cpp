@@ -7,6 +7,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 extern "C"
 {
@@ -384,6 +385,37 @@ extern "C" bool jwplcFRAMBeginCallback(void)
 // SD provider interno
 // =====================================================
 
+#if JWPLC_SD_USES_SDMMC
+// v3: la microSD va por SDMMC, no por el SPI compartido. Sus operaciones se serializan con un candado propio;
+// tomar el del SPI dejaba a la TFT, la FRAM y el W5500 esperando mientras la FAT escribía (huecos de hasta
+// 280 ms en el banco del JW-Bus con la v3 de maestro, 28/12).
+static SemaphoreHandle_t g_sdMutex = nullptr;
+
+static bool jwplcSDLockBus(uint32_t timeoutMs, void *userData)
+{
+    (void)userData;
+
+    if (g_sdMutex == nullptr)
+    {
+        g_sdMutex = xSemaphoreCreateRecursiveMutex();
+        if (g_sdMutex == nullptr)
+        {
+            return false;
+        }
+    }
+
+    return xSemaphoreTakeRecursive(g_sdMutex, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
+}
+
+static void jwplcSDUnlockBus(void *userData)
+{
+    (void)userData;
+    if (g_sdMutex != nullptr)
+    {
+        xSemaphoreGiveRecursive(g_sdMutex);
+    }
+}
+#else
 static bool jwplcSDLockBus(uint32_t timeoutMs, void *userData)
 {
     (void)userData;
@@ -402,6 +434,7 @@ static void jwplcSDUnlockBus(void *userData)
     (void)userData;
     jwplcSPI_release();
 }
+#endif
 
 static bool initSD()
 {

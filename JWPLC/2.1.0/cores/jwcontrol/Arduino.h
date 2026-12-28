@@ -236,6 +236,16 @@ constexpr bool jwplc_isEnablePinValue(uint16_t pin)
 #define digitalWriteBlock(pins, bitmap) \
   jwplc_digitalWriteBlock((pins), (uint8_t)(sizeof(pins) / sizeof((pins)[0])), (uint8_t)(bitmap))
 
+#if defined(JWPLC_BASIC_V3)
+// v3 (A22): AI0_0..AI0_3 son las entradas analógicas aisladas de la Bottom (ADS1115). analogRead(AI0_x) da la
+// escala S7 (27648 = 10 V) y analogReadMilliVolts(AI0_x) los mV del borne; otro pin va al ADC del ESP32-S3.
+#include "peripherals/include/jwplc_analog.h"
+#undef analogRead
+#define analogRead(pin) jwplc_analogRead((uint16_t)(pin))
+#undef analogReadMilliVolts
+#define analogReadMilliVolts(pin) jwplc_analogReadMilliVolts((uint16_t)(pin))
+#endif
+
 #endif
 
 // The default is using Real Hardware random number generator

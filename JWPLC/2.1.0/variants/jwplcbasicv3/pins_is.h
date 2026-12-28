@@ -35,6 +35,16 @@ static const uint16_t Q0_X[8] = {
     Q0_4, Q0_5, Q0_6, Q0_7
 };
 
+// Entradas analógicas aisladas (ADS1115 0x48 de la Bottom): 0–12,3 V o 4–20 mA con shunt de 500 Ω.
+// AI0_0..AI0_3 = AIN0..AIN3 = bornes AI_A1, AI_B1, AI_A2, AI_B2. analogRead(AI0_x): 27648 = 10 V.
+static const uint16_t AI0_0 = 0x4800;
+static const uint16_t AI0_1 = 0x4801;
+static const uint16_t AI0_2 = 0x4802;
+static const uint16_t AI0_3 = 0x4803;
+
+static const uint8_t AI0_COUNT = 4;
+static const uint16_t AI0_X[4] = {AI0_0, AI0_1, AI0_2, AI0_3};
+
 // Habilitación de relés (ENABLE -> S8050 -> OE del TCA6424A). Pin de arranque: queda en bajo al encender.
 static const uint16_t EN_IO = 46;
 #endif // JWPLC_BASIC

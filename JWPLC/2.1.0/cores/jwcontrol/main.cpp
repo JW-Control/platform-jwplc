@@ -7,6 +7,8 @@
 #include "peripherals_init.h"
 #include "jwplc_peripherals.h"
 #include "jwplc_h3e0b_profile.h"
+#include "jwplc_hardware_config.h"
+#include "peripherals/include/jwplc_analog.h"
 #include <string.h>
 
 #if (ARDUINO_USB_CDC_ON_BOOT | ARDUINO_USB_MSC_ON_BOOT | ARDUINO_USB_DFU_ON_BOOT) && !ARDUINO_USB_MODE
@@ -517,6 +519,11 @@ void jwplcSystemTask(void *pvParameters)
         jwplcEthernetTickCallback();
       }
     }
+
+#if defined(JWPLC_HAS_ADS1115) && JWPLC_HAS_ADS1115
+    // v3: entradas analógicas (ADS1115). Una lectura y un arranque de conversión por vuelta, sin esperas.
+    jwplcAnalogTick();
+#endif
 
 #if JWPLC_HAS_SD
     // DataLog usa buffer RAM. Este tick solo comprueba threshold/timeout
