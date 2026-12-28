@@ -9,6 +9,8 @@ lógicos; los slots van alternados entre placas, así que hay un cambio de placa
 ```text
 A21_JWB_CAPACIDAD_MODULOS=PASS_PHYSICAL   # 28/12: md1–md5, cx8, cx16b, ce, cw, cw2
 A21_JWB_WIFI_SOLO=PASS_PHYSICAL           # cw2: bus perfecto; pérdida WiFi 1,44 % (varía con la red: 0,09–6,8 %)
+A21_JWB_FIN30_A=PASS_PHYSICAL             # fin30b: 30 min, .a precompilados, 2 esclavos + WiFi + Ethernet, 0 errores
+A21_TCP_VARIOS_CLIENTES=PASS_PHYSICAL      # mc2b: 6 clientes atendidos tras el reparto por rondas (0886305e)
 ```
 
 ## 1. Cómo funciona el periodo
@@ -36,6 +38,13 @@ solo el ritmo de refresco queda fijo.
 | cw2 | igual que cw (repetición) | 1,316 / 1,432 ms | 500 | 0 | testigo 1 req/s | 1,44 %, p50 11,7 ms |
 | cx8 | 2 esclavos, 8 mód, 2 ms + WiFi + Ethernet | 1,354 / 1,475 ms | 500 | 0 | ~349 req/s, 0 err, p99 8,1 ms | 0,09 % |
 | cx16b | 2 esclavos, 16 mód, 3 ms + WiFi + Ethernet | 2,605 / 2,684 ms | 333 | 0 | ~310 req/s, 0 err, p99 9,0 ms | 2,66 % |
+| **fin30b** | cx8 durante **30 min**, `.a` precompilado | 1,357 / 1,539 ms | 500 | 0 de 900 000 | ~336 req/s, 606 052 sin error, p99 8,8 ms, máx 35 ms | 0,27 % |
+| mc1 | 2 esclavos, 8 mód, 2 ms + WiFi + 5 clientes TCP | 1,357 / 1,522 ms | 500 | 0 | 139 req/s, 0 err (ver §5) | 1,51 % |
+| mc2 | igual con 6 clientes (antes del arreglo) | 1,357 / 1,522 ms | 500 | 0 | 2 clientes sin turno (ver §5) | 0,37 % |
+| **mc2b** | igual que mc2, con el reparto por rondas | 1,356 / 1,513 ms | 500 | 0 | 209 req/s, 0 err, los 6 atendidos, máx 41 ms | 0,49 % |
+fin30b (30 min): hueco máximo de loop() 22,8 ms, FRAM 20,7 ms, SD 17,4 ms (1798 registros, 360/360 verificaciones),
+0 fallas, sin reconexiones WiFi. El primer intento (fin30) perdió el resumen del bus porque `jwb_capture.py` dejaba de
+escuchar a los 360 s cuando el maestro calla (`JWB_QUIET=1`); su lado TCP (603 311 sin error) coincide con fin30b.
 
 Runtime completo en ce/cw/cx (TCP, FRAM, SD y pantalla): hueco máximo de loop() 14–23 ms; FRAM peor caso 8–19 ms;
 SD 5–9 ms; 0 fallas. cx16 (primer intento) no vale para TCP/WiFi: la carga arrancó contra el programa anterior porque el
@@ -77,6 +86,35 @@ hueco de loop() 19 → 23 ms.
 
 ## 4. Pendiente
 
-- Que el periodo se ajuste solo según los módulos detectados (librería JW-Bus, alpha.22).
-- 30 min con el `.a` regenerado de JWPLC_ModbusTCP al cierre del alpha.
+- Que el periodo se ajuste solo según los módulos detectados (librería JW-Bus, alpha.22). El JW-Bus todavía no es
+  una librería del package: en alpha.21 queda el protocolo validado en banco (`tools/alpha21/jw_bus/`). Anunciarlo en
+  el datasheet cuando salga la librería.
 - Modbus TCP por WiFi: no aplica (JWPLC_ModbusTCP solo atiende por W5500).
+
+## 5. Modbus TCP: varios clientes y cifras para el datasheet
+
+mc1 (4 clientes tipo HMI a 100 ms + 1 SCADA a 10 ms) atendió a todos: HMI máx 23–59 ms, SCADA 99/s máx 14,5 ms.
+mc2 (4 HMI + 2 SCADA a 10 ms) dejó **dos clientes sin ninguna respuesta** en 5 min y un tercero con picos de 1,97 s.
+Causa [visto]: `EthernetServer::available()` devolvía siempre el socket de número más alto con datos; el servidor
+atiende un cliente a la vez y, al ceder el turno, los clientes que piden seguido (sockets altos) siempre ganaban.
+Arreglo (decisión del propietario, 28/12): reparto por rondas, se elige el primer socket con datos después del último
+entregado (`JWPLC_Ethernet/src/EthernetServer.cpp`, `.a` regenerado con ABI_COMPAT=PASS).
+
+mc2b (mismo montaje que mc2, con el arreglo): los 6 clientes atendidos desde el primer segundo, 0 errores, 209 req/s.
+HMI a 100 ms: 10/s cada uno, p99 31–33 ms, máx 36–41 ms. SCADA a 10 ms: 84–85/s cada uno (antes 92–99/s, a costa de
+dejar a otros sin turno), p99 28 ms, máx 37 ms. Bus, FRAM y SD sin cambios (0 saltados, 0 fallas). Cada cliente
+espera ahora a lo sumo una ronda de los demás; con muchos clientes rápidos la latencia sube de forma pareja en vez de
+dejar a uno sin servicio.
+
+Cifras propuestas para el datasheet (Ethernet, FC03 de 125 registros, con JW-Bus + WiFi + FRAM + SD + pantalla):
+
+| Dato | Valor | Base |
+|---|---|---|
+| Capacidad con 1 cliente | ~300 req/s en el peor caso medido | cx8/cx16b/fin30b, un cliente sin pausa (310–349 req/s) |
+| Latencia con 1 cliente | típica ≤3 ms; 99 % <10 ms; máx observado <40 ms (no garantizado) | fin30b: prom 2,97, p99 8,8, máx 35 ms |
+| Carga recomendada con 1 cliente | hasta 250 req/s | margen para el programa y la FRAM |
+| Carga con 6 clientes | ~200 req/s en total (se pidieron ~240, se atendieron 209) | mc2b: 4 a 100 ms + 2 a 10 ms; los de 10 ms bajan a ~85/s |
+| Latencia con 6 clientes | prom 8,5 ms; p99 29 ms; máx observado 41 ms | mc2b |
+| Carga recomendada con 6 clientes | hasta ~170 req/s en total [inferido] | mismo margen que con 1 (250/300) aplicado a 209 |
+| Límite configurado | ninguno: lo que excede se encola y sube la latencia | — |
+

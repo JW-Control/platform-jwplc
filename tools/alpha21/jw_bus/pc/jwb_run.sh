@@ -25,6 +25,8 @@ BUILD="${TMPDIR:-/tmp}/jwb_build"
 S2PORT="${JWB_SLAVE2_PORT:-}"
 NDEV="${JWB_NUM_DEVICES:-1}"; [ -n "$S2PORT" ] && NDEV="${JWB_NUM_DEVICES:-2}"
 COMMON="-DNUM_DEVICES=$NDEV $FLAGS"
+# Duracion de la corrida para jwb_capture.py (con JWB_QUIET el maestro calla hasta el FINAL).
+export JWB_DURACION_S="$(sed -n 's/.*-DTEST_DURATION_S=\([0-9]*\).*/\1/p' <<<"$COMMON" | tail -1)"
 LIBARGS=(); [ -n "${JWB_LIBRARIES:-}" ] && LIBARGS=(--libraries "$JWB_LIBRARIES")
 
 echo "### $TAG | $COMMON"

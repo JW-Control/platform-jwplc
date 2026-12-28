@@ -572,7 +572,7 @@ No lo cambies salvo que tengas una necesidad concreta.
 ### Server: varios Clients — Intermedio
 
 El Server atiende a varios Clients a la vez (un SCADA y Node-RED, por ejemplo):
-responde una petición completa de cada uno por turno. Una conexión queda abierta
+responde una petición completa de cada uno por turno, por rondas. Una conexión queda abierta
 entre peticiones y se cierra sola si pasa 60 s sin enviar nada (Client colgado,
 cable cortado del lado del SCADA); así su socket del W5500 queda libre.
 
@@ -586,6 +586,25 @@ uint32_t idle =
 
 Si el SCADA consulta con menos frecuencia que este plazo, súbelo o desactívalo.
 El W5500 tiene 8 sockets, compartidos con DHCP, DNS y otros servicios.
+
+### Server: rendimiento medido — Intermedio
+
+Medido en el JWPLC Basic v2 con el programa completo (JW-Bus, WiFi, FRAM, microSD y
+pantalla), por Ethernet, leyendo 125 Holding Registers por petición (FC03):
+
+| Dato | 1 Client | 6 Clients (4 a 100 ms + 2 a 10 ms) |
+|---|---|---|
+| Peticiones atendidas | ~300/s en el peor caso medido | ~200/s en total |
+| Carga recomendada | hasta 250/s | hasta ~170/s sumando todos (mismo margen que con 1) |
+| Latencia | típica ≤3 ms; 99 % por debajo de 10 ms | promedio 8,5 ms; 99 % por debajo de 30 ms |
+| Todos atendidos | — | sí, ninguno se queda sin respuesta |
+
+30 minutos seguidos con 1 Client: 606 052 peticiones sin error.
+
+No hay un límite configurado: si llegan más peticiones de las que caben, se
+encolan y sube la latencia. Con varios Clients el turno pasa por rondas, así
+que ninguno se queda sin respuesta. Detalle de las pruebas en
+`docs/v2.1.0-alpha.21/A21_JW_BUS_CAPACIDAD_MODULOS_20261228.md` §5.
 
 ### Server: diagnóstico — Intermedio
 

@@ -14,6 +14,10 @@ MASTER_PORT = sys.argv[2] if len(sys.argv) > 2 else "COM3"
 SLAVE_PORT = sys.argv[3] if len(sys.argv) > 3 else "COM7"
 SLAVE2_PORT = sys.argv[4] if len(sys.argv) > 4 else None
 TIMEOUT_S = 360  # minimo; despues sigue mientras el maestro imprima (PARCIAL cada 10 s)
+# Con JWB_QUIET=1 el maestro no imprime PARCIAL: jwb_run.sh pasa la duracion de la corrida en JWB_DURACION_S para
+# no cortar antes de la linea FINAL (28/12, fin30 se corto a los 360 s).
+import os
+TIMEOUT_S = max(TIMEOUT_S, int(os.environ.get("JWB_DURACION_S", "0") or 0) + 180)
 IDLE_S = 90  # sin lineas del maestro durante IDLE_S tras TIMEOUT_S -> se corta
 MAX_S = 4 * 3600
 last_master = [time.time()]
