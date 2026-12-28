@@ -1,0 +1,45 @@
+% PLANTILLA para un modelo nuevo de JWPLC (por ejemplo, con ESP32-S3).
+% 1. Copia este archivo como modelos/<modelo>.tex y reemplaza cada «POR DEFINIR» con lo medido en la placa.
+% 2. Copia manual-jwplc-basic.tex como manual-<modelo>.tex y cambia la línea \input{modelos/...}.
+% 3. Ajusta las banderas \JW...true/false: los capítulos muestran u ocultan secciones con ellas.
+% 4. Si el modelo trae algo que el Basic no tiene, agrega una bandera aquí (false en los demás modelos) y una
+%    sección con \ifJW... en el capítulo que corresponda. No escribas «en el S3…» dentro de los capítulos.
+% 5. Anota el modelo en apendices/compatibilidad.tex.
+% Ningún valor se copia del Basic sin comprobarlo: particiones, sockets y puertos cambian con el chip y la flash.
+
+\newcommand{\JWmodelo}{POR DEFINIR}
+\newcommand{\JWmodeloCorto}{POR-DEFINIR}
+\newcommand{\JWedicionManual}{POR DEFINIR}
+
+\newcommand{\JWeditor}{POR DEFINIR}
+\newcommand{\JWvppId}{POR DEFINIR}
+\newcommand{\JWvppVersion}{POR DEFINIR}
+\newcommand{\JWplacaArduino}{POR DEFINIR}
+\newcommand{\JWlibModbus}{POR DEFINIR}
+
+\newcommand{\JWmcu}{POR DEFINIR}
+\newcommand{\JWflash}{POR DEFINIR}
+\newcommand{\JWethernet}{POR DEFINIR}
+\newcommand{\JWpantalla}{POR DEFINIR}
+\newcommand{\JWmemoria}{POR DEFINIR}
+\newcommand{\JWbotonera}{POR DEFINIR}
+\newcommand{\JWpuertoUSB}{POR DEFINIR}
+\newcommand{\JWpuertoRS}{POR DEFINIR}
+\newcommand{\JWfoto}{POR DEFINIR}
+
+\newcommand{\JWesquemaRecuperacion}{POR DEFINIR}
+\newcommand{\JWesquemaMaximo}{POR DEFINIR}
+\newcommand{\JWparticionPrograma}{POR DEFINIR}
+\newcommand{\JWparticionRecuperacion}{POR DEFINIR}
+\newcommand{\JWparticionMaxima}{POR DEFINIR}
+
+\newcommand{\JWconexionesMaestroTCP}{POR DEFINIR}
+\newcommand{\JWhistorialVersiones}{POR DEFINIR}
+\newcommand{\JWpinFabrica}{POR DEFINIR}
+
+\newif\ifJWethernet       \JWethernettrue
+\newif\ifJWrecuperacion   \JWrecuperaciontrue
+\newif\ifJWhistorialSD    \JWhistorialSDtrue
+\newif\ifJWpantallaSistema \JWpantallaSistematrue
+\newif\ifJWrsCuatro       \JWrsCuatrotrue
+\newif\ifJWwifi           \JWwififalse

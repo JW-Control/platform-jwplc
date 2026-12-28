@@ -30,7 +30,7 @@
 // El autoload de JWPLC (ver final de este archivo) debe verse tambien aqui: es lo que hace
 // que arduino-cli detecte JWPLC_Display/JWPLC_GlobalPeripherals en sketches sin #include.
 #if defined(__cplusplus) && defined(JWPLC_BASIC) && !defined(ARDUINO_CORE_BUILD) && (__INCLUDE_LEVEL__ <= 1)
-#if defined(JWPLC_TFT_ESPI_DIAGNOSTIC_NO_DISPLAY_AUTOLOAD)
+#if defined(JWPLC_TFT_ESPI_DIAGNOSTIC_NO_DISPLAY_AUTOLOAD) || defined(JWPLC_RECOVERY_BUILD)
 #include <JWPLC_GlobalPeripherals_Auto.h>
 #else
 #include <JWPLC_Display_Auto.h>
@@ -369,10 +369,12 @@ void tone(uint8_t _pin, unsigned int frequency, unsigned long duration = 0);
 void noTone(uint8_t _pin);
 
 #if defined(JWPLC_BASIC) && !defined(ARDUINO_CORE_BUILD) && (__INCLUDE_LEVEL__ <= 1)
-#if defined(JWPLC_TFT_ESPI_DIAGNOSTIC_NO_DISPLAY_AUTOLOAD)
+#if defined(JWPLC_TFT_ESPI_DIAGNOSTIC_NO_DISPLAY_AUTOLOAD) || defined(JWPLC_RECOVERY_BUILD)
 // Gate diagnostico H3E.1D: conserva el autoload de perifericos globales,
 // pero evita enlazar JWPLC_Display/Adafruit para permitir un unico owner
 // fisico de la TFT durante la calificacion de TFT_eSPI.
+// JWPLC_RECOVERY_BUILD (A21, particion factory): mismo autoload reducido; la
+// recuperacion dibuja con JWPLC_TFT y no necesita el motor de UI.
 // El autoload normal permanece sin cambios cuando la macro no esta definida.
 #include <JWPLC_GlobalPeripherals_Auto.h>
 #else

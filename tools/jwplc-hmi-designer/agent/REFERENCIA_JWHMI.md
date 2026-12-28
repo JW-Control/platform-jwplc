@@ -398,10 +398,10 @@ Gráfica de tendencia temporal (JWPLC_UITrend). Declara `float`. Soporta auto-es
 |---|---|---|---|
 | `key` | texto |  | Clave única del nodo dentro del MENU (se genera si falta). |
 | `parent` | texto |  | Clave del nodo padre (SUBMENU). null = raíz. Con `children` no hace falta. |
-| `type` **(obligatoria)** | `"SUBMENU"` · `"VIEW"` · `"EDIT_NUM"` · `"EDIT_BOOL"` · `"GO_IDLE"` · `"GO_VIEW"` |  | SUBMENU: abre hijos. VIEW: muestra una variable. EDIT_NUM/EDIT_BOOL: el operador la edita. GO_IDLE: vuelve a inicio. GO_VIEW: cambia a otra subvista de la página. |
+| `type` **(obligatoria)** | `"SUBMENU"` · `"VIEW"` · `"EDIT_NUM"` · `"EDIT_BOOL"` · `"GO_IDLE"` · `"GO_VIEW"` · `"VIEW_TEXT"` · `"EDIT_ENUM"` · `"EDIT_IP"` · `"EDIT_PIN"` · `"ACTION"` |  | SUBMENU: abre hijos. VIEW: muestra una variable. EDIT_NUM/EDIT_BOOL: el operador la edita. GO_IDLE: vuelve a inicio. GO_VIEW: cambia a otra subvista de la página. VIEW_TEXT: texto de sólo lectura (char[]). EDIT_ENUM: elegir de una lista (int32 = posición). EDIT_IP: IPv4 por octetos (uint8_t[4]). EDIT_PIN: PIN oculto de 4 a 6 dígitos (char[]). ACTION: OK avisa al programa (menuChanged). |
 | `label` | texto | `""` | Texto de la fila. Vacío = botón centrado (píldora). |
 | `variable` | identificador C++ | `""` | Variable C++ (VIEW, EDIT_NUM, EDIT_BOOL). Puede ser la misma que la de un campo si el tipo coincide. |
-| `valueType` | `"float"` · `"int32"` · `"bool"` · `""` |  | VIEW: float\|int32\|bool. EDIT_NUM: float\|int32. EDIT_BOOL: bool. SUBMENU/GO_IDLE/GO_VIEW: vacío. |
+| `valueType` | `"float"` · `"int32"` · `"bool"` · `"text"` · `"ip4"` · `"pin"` · `""` |  | VIEW: float\|int32\|bool. EDIT_NUM: float\|int32. EDIT_BOOL: bool. VIEW_TEXT: text. EDIT_ENUM: int32. EDIT_IP: ip4. EDIT_PIN: pin. SUBMENU/GO_IDLE/GO_VIEW/ACTION: vacío. |
 | `initial` | número | `0` | Valor inicial de la variable. |
 | `min` | número | `0` | Mínimo (EDIT_NUM). |
 | `max` | número | `100` | Máximo (EDIT_NUM). |
@@ -420,6 +420,12 @@ Gráfica de tendencia temporal (JWPLC_UITrend). Declara `float`. Soporta auto-es
 | `pillTextColor` | color | `0xFFFF` | Color del texto de la píldora. |
 | `targetView` | entero -1..7 | `-1` | Subvista destino (0..7) al pulsar OK; -1 = sin cambio. |
 | `confirmPopupId` | entero -1..254 | `-1` | ID de ventana CONFIRM previa antes de aplicar/navegar; -1 = ejecución directa. |
+| `options` | arreglo |  | Opciones de EDIT_ENUM (textos, en orden). `initial` es la posición inicial. |
+| `capacity` | entero 1..39 | `16` | Caracteres del texto de VIEW_TEXT (la variable es char[capacity + 1]). |
+| `initialText` | texto | `""` | Texto inicial / de prueba de VIEW_TEXT. |
+| `initialIp` | texto | `"0.0.0.0"` | IP inicial / de prueba de EDIT_IP ("a.b.c.d"). |
+| `digits` | entero 4..6 | `4` | Dígitos del PIN (EDIT_PIN). |
+| `locked` | bool | `false` | Protegido con PIN: con JWPLC_Display.setMenuLocked(true), OK no actúa y el programa lo sabe por menuUnlockRequested(). |
 | `children` | arreglo |  | Atajo: hijos anidados de un SUBMENU (la normalización los aplana con `parent`). |
 
 Colores del MENU (`colors`), por defecto:

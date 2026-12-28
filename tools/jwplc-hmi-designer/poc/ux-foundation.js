@@ -272,7 +272,7 @@
     loadScript('./designer-bar.js?v=1794581600', () => {
       loadScript('./designer-zone-indicator.js?v=1793801300', () => {
         loadScript('./designer-field-inspector.js?v=1794881000', () => {
-          loadScript('./designer-menu.js?v=1794935000');
+          loadScript('./designer-menu.js?v=1795210000');
           loadScript('./designer-popups.js?v=1794932400');
           loadScript('./designer-event-log.js?v=1794585000');
           loadScript('./designer-trend.js?v=1793807000');

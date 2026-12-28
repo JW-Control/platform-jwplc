@@ -1,0 +1,30 @@
+% Manual del JWPLC Basic (ESP32) con OpenPLC Editor, JWPLC Edition.
+% Compilar desde esta carpeta:  latexmk -pdf manual-jwplc-basic.tex
+% Otro modelo: copiar este archivo y cambiar solo la línea de \input{modelos/...}.
+\documentclass[11pt,a4paper,oneside]{report}
+
+\input{comun/estilo}
+\input{modelos/jwplc-basic-esp32}
+
+\title{Manual del \JWmodelo\\[0.3em]\large con OpenPLC Editor, JWPLC Edition}
+\author{JW Control}
+\date{Edición \JWedicionManual}
+
+\begin{document}
+
+\input{comun/portada}
+\tableofcontents
+
+\input{capitulos/01-introduccion}
+\input{capitulos/02-instalacion}
+\input{capitulos/03-configuracion}
+\input{capitulos/04-carga}
+\input{capitulos/05-modbus-maestro}
+\input{capitulos/06-diagnostico}
+
+\appendix
+\input{apendices/codigos-status}
+\input{apendices/compatibilidad}
+\input{apendices/historial}
+
+\end{document}

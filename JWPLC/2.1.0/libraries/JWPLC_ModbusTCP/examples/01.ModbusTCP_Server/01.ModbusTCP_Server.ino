@@ -26,22 +26,29 @@
   - FC02 lee las entradas, FC01/FC05/FC15 leen y mueven las salidas,
     FC04 lee el estado, FC03/FC06/FC16 leen y escriben los registros libres.
 
+  El mapa se declara una sola vez en la pestaña MapaModbus.h (dirección y
+  variable); desde ahí el programa solo usa sus variables. La librería las
+  copia hacia y desde el SCADA al terminar cada loop().
+
   Importante:
   - Ethernet lo levanta y mantiene el JWPLC: no llamar Ethernet.begin().
-  - El Server se atiende solo desde el package; loop() no necesita task().
+  - El Server corre en su propia tarea: loop() no necesita task() ni lockData().
 */
 
 #include <JWPLC_ModbusTCP.h>
 
-const uint8_t UNIT_ID = 1;
-const uint16_t PUERTO = 502;
 const uint32_t SIN_COMUNICACION_MS = 5000; // 0 = las salidas nunca se apagan solas
 
-// Las 8 Coils y las 8 Discrete Inputs caben en un byte cada una (bit 0 = primera).
-uint8_t ordenesSalidas[1] = {0};
-uint8_t estadoEntradas[1] = {0};
-uint16_t estado[4] = {0};
-uint16_t libres[8] = {0};
+// Variables que ve el SCADA (el mapa está en MapaModbus.h).
+bool ordenes[8] = {false};    // Coils: órdenes para Q0_0..Q0_7
+bool entradas[8] = {false};   // Discrete Inputs: estado de I0_0..I0_7
+uint16_t segundos = 0;        // segundos desde el arranque
+uint16_t entradasByte = 0;    // I0_0..I0_7 en un número (bit 0 = I0_0)
+uint16_t salidasByte = 0;     // Q0_0..Q0_7 en un número (bit 0 = Q0_0)
+uint16_t atendidas = 0;       // peticiones atendidas (cuenta de 0 a 65535)
+uint16_t libres[8] = {0};     // Holding libres: la PC escribe y el PLC los usa
+
+#include "MapaModbus.h"
 
 uint16_t libresAntes[8] = {0};
 uint32_t peticionesAntes = 0;
@@ -65,12 +72,7 @@ void setup()
     // Salidas apagadas hasta que la PC ordene otra cosa.
     digitalWriteBlock(Q0_X, 0x00);
 
-    JWPLC_ModbusTCP.setCoils(ordenesSalidas, 8);
-    JWPLC_ModbusTCP.setDiscreteInputs(estadoEntradas, 8);
-    JWPLC_ModbusTCP.setInputRegisters(estado, 4);
-    JWPLC_ModbusTCP.setHoldingRegisters(libres, 8);
-
-    if (JWPLC_ModbusTCP.beginServer(UNIT_ID, PUERTO))
+    if (configurarModbus())
         Serial.println("Modbus TCP: esperando Ethernet / puerto 502...");
     else
         Serial.println("Modbus TCP: no se pudo configurar el Server");
@@ -98,16 +100,21 @@ void loop()
     }
 
     // 2. Salidas: siguen a las Coils solo mientras hay comunicación.
-    digitalWriteBlock(Q0_X, comunicando ? ordenesSalidas[0] : 0x00);
+    uint8_t ordenesByte = 0;
+    for (uint8_t i = 0; i < 8; i++)
+        if (ordenes[i])
+            ordenesByte |= (uint8_t)(1U << i);
+    digitalWriteBlock(Q0_X, comunicando ? ordenesByte : 0x00);
 
     // 3. Datos que lee la PC.
-    const uint8_t entradas = digitalReadBlock(I0_X);
-    const uint8_t salidas = digitalReadBlock(Q0_X);
-    estadoEntradas[0] = entradas;
-    estado[0] = (uint16_t)(ahora / 1000UL);
-    estado[1] = entradas;
-    estado[2] = salidas;
-    estado[3] = (uint16_t)peticiones;
+    const uint8_t in = digitalReadBlock(I0_X);
+    const uint8_t out = digitalReadBlock(Q0_X);
+    for (uint8_t i = 0; i < 8; i++)
+        entradas[i] = (in >> i) & 1U;
+    segundos = (uint16_t)(ahora / 1000UL);
+    entradasByte = in;
+    salidasByte = out;
+    atendidas = (uint16_t)peticiones;
 
     // 4. Avisar cuando la PC escribe un registro libre.
     for (uint8_t i = 0; i < 8; i++)
@@ -137,11 +144,11 @@ void loop()
     {
         ultimoMonitorMs = ahora;
         Serial.print("IN=");
-        imprimirHex(entradas);
+        imprimirHex(in);
         Serial.print(" OUT=");
-        imprimirHex(salidas);
+        imprimirHex(out);
         Serial.print(" Coils=");
-        imprimirHex(ordenesSalidas[0]);
+        imprimirHex(ordenesByte);
         Serial.print(" HR0=");
         Serial.print(libres[0]);
         Serial.print(" | Comunicación: ");

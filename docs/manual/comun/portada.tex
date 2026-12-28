@@ -1,0 +1,24 @@
+% Portada común: toma el modelo, la foto y las versiones de modelos/<modelo>.tex.
+\begin{titlepage}
+  \pagecolor{white}
+  \vspace*{1.5cm}
+  {\color{jwazul}\rule{\linewidth}{2pt}}\par\vspace{0.8cm}
+  {\Huge\bfseries\color{jwazul} Manual del \JWmodelo\par}
+  \vspace{0.4cm}
+  {\Large\color{jwgris} Programación con OpenPLC Editor, JWPLC Edition\par}
+  \vspace{0.8cm}
+  {\color{jwazul}\rule{\linewidth}{0.6pt}}\par
+  \vspace{1.2cm}
+  \begin{center}
+    \IfFileExists{\JWfoto}{\includegraphics[width=0.62\linewidth]{\JWfoto}}{}
+  \end{center}
+  \vfill
+  \begin{tabular}{@{}ll@{}}
+    \textbf{Edición del manual} & \JWedicionManual \\
+    \textbf{Editor} & \JWeditor \\
+    \textbf{Paquete del equipo (VPP)} & \codigo{\JWvppId} \JWvppVersion \\
+    \textbf{Microcontrolador} & \JWmcu, \JWflash{} de flash \\
+  \end{tabular}
+  \par\vspace{1cm}
+  {\large\bfseries JW Control\par}
+\end{titlepage}

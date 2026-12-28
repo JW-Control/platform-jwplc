@@ -1,0 +1,77 @@
+\chapter{Configuración del equipo}
+\label{cap:configuracion}
+
+La configuración vive en dos lugares:
+\begin{itemize}
+  \item en el \textbf{proyecto}, en la pantalla \ui{Configuración} del editor;
+  \item en la \textbf{placa}, en su memoria de configuración, que se edita desde la botonera o desde el editor.
+\end{itemize}
+
+\ifJWethernet
+\section{Red (Ethernet)}
+
+En \ui{Configuración}, pestaña \ui{Network}:
+
+\begin{center}
+\begin{tabularx}{0.92\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Campo} & \textbf{Qué es} \\
+\midrule
+\ui{Enable Network} & Activa el Ethernet del JWPLC. Hace falta para cargar por la red, para Modbus TCP y para
+  depurar por la red \\
+\ui{Use DHCP} & La IP la da el router. Desactívalo para poner una IP fija \\
+\ui{IP Address}, \ui{Gateway}, \ui{Subnet Mask}, \ui{DNS} & La IP fija y su red \\
+\ui{JWPLC Device Discovery} & Busca equipos JWPLC en la red local \\
+\ui{Debug IP Address} & La IP con la que el editor habla con el JWPLC (depurar y cargar) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{nota}
+La búsqueda llega solo a los equipos de la misma red. Si la PC está en otra red del router (por ejemplo, por Wi-Fi), la
+búsqueda no los encuentra: escribe la IP del JWPLC a mano.
+\end{nota}
+\fi
+
+\section{Puertos serie}
+
+En la pantalla \ui{Serial}:
+\begin{itemize}
+  \item \ui{Serial (USB)}: la velocidad del puerto USB, que es el de programación y depuración.
+  \ifJWrsCuatro
+  \item \ui{RS-485 (Serial2) · Backplane}: la \ui{Velocidad (baud)} y el \ui{Formato serie} (por ejemplo, 8N2) del bus
+    RS-485. Todos los equipos de ese bus, módulos del Backplane y dispositivos Modbus, usan ese mismo formato
+    (capítulo~\ref{cap:modbus}).
+  \fi
+\end{itemize}
+
+\ifJWpantallaSistema
+\section{Configuración desde la placa}
+
+La pantalla del JWPLC muestra el programa (o la pantalla HMI del proyecto). Para entrar al menú de sistema, mantén
+\tecla{ESC} y \tecla{OK} juntas unos 3 segundos.
+
+\begin{itemize}
+  \item Las pestañas \ui{Estado}, \ui{Red}, \ui{RTU} y \ui{Programas} se recorren con \teclaIzq{} y \teclaDer.
+  \item Ver es libre. Cambiar un valor o entrar a \ui{Programas} pide el \textbf{PIN}. El PIN de fábrica es
+    \codigo{\JWpinFabrica}: cámbialo con \ui{Cambiar PIN}.
+  \item Lo editado queda en borrador hasta \ui{Aplicar}. Aplicar guarda y \textbf{reinicia el PLC}.
+  \item \tecla{ESC} en la raíz, o 5 minutos sin tocar teclas, vuelve a la pantalla normal y bloquea de nuevo.
+\end{itemize}
+
+\begin{importante}
+\textbf{Manda la configuración de la placa.} Si cambias la red o el Modbus RTU desde la placa, el JWPLC la conserva
+aunque cargues un proyecto con otra configuración. Para volver a la del proyecto, elige \ui{Usar la del proyecto} en
+la placa o en el editor.
+\end{importante}
+
+\subsection*{Desde el editor}
+
+En \ui{Configuración}, con la interfaz de carga en Ethernet, aparece el recuadro \ui{Acceso por red (Ethernet)}:
+\begin{itemize}
+  \item \ui{Buscar en la red} encuentra los JWPLC y deja elegir su \ui{IP del JWPLC}.
+  \item En \ui{Configuración de la placa}, \ui{Leer de la placa} muestra la red y el Modbus RTU que la placa usa
+    (\ui{En la placa (en uso)}) junto a los del proyecto (\ui{En el proyecto}), y marca las diferencias.
+  \item Algunas acciones piden el \ui{PIN de la placa}.
+\end{itemize}
+\fi

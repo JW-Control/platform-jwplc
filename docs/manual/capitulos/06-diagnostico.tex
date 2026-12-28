@@ -1,0 +1,71 @@
+\chapter{Diagnóstico}
+
+\ifJWrsCuatro
+\section{El bus RS-485 en la pantalla}
+
+\subsection*{LED BUS}
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Indicador} & \textbf{Significa} \\
+\midrule
+Verde & Todos los equipos del RS-485 responden \\
+Rojo \codigo{TMO} & Algún equipo no responde \\
+Rojo \codigo{SER} & Un dispositivo remoto tiene otra velocidad o formato que el bus \\
+Rojo \codigo{EXC} & Un equipo responde con excepciones \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Línea «Bus»}
+
+En la pantalla de sistema, por ejemplo \codigo{7/7 OK 88\% 220ms}:
+\begin{itemize}
+  \item \codigo{7/7}: equipos que responden, sobre el total;
+  \item \codigo{OK}, o el primero que no responde:
+    \begin{itemize}
+      \item \codigo{ID3} es un dispositivo remoto;
+      \item \codigo{S7 ID2} es el slot 7 del Backplane, con Slave ID 2;
+    \end{itemize}
+  \item \codigo{88\%}: cuánto está ocupado el bus;
+  \item \codigo{220ms}: lo que tarda una vuelta completa por todos los equipos.
+\end{itemize}
+
+Los equipos Modbus TCP no entran en el LED BUS ni en esta línea: se revisan en el depurador.
+\fi
+
+\section{El depurador del editor}
+
+Con el JWPLC conectado, el panel \ui{Depurador} muestra los valores en vivo y su gráfica en el tiempo. Una variable
+BOOL se dibuja entre FALSE y TRUE. Para Modbus conviene mirar:
+\begin{itemize}
+  \item las variables con alias de los dispositivos remotos;
+  \item el \codigo{STATUS} de los bloques y los contadores conectados a \codigo{DONE} y \codigo{ERROR}.
+\end{itemize}
+
+\section{Problemas frecuentes}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.42\linewidth}X@{}}
+\toprule
+\textbf{Síntoma} & \textbf{Causa probable} \\
+\midrule
+Error al compilar: \textit{«\ldots usa 9600 8N1 en Serial2, pero el bus del Backplane en ese puerto está en 9600
+  8N2\ldots»} & El dispositivo remoto no tiene el formato del bus: iguálalo \\
+Aviso: \textit{«\ldots usa el Slave ID 2 en Serial2, el mismo que el slot 7 del Backplane\ldots»} & Dos equipos con
+  el mismo ID: cambia uno \\
+LED BUS rojo \codigo{TMO} y «Bus» \codigo{6/7 ID3} & El equipo 3 no responde: alimentación, cableado A/B, Slave ID \\
+Las lecturas son más lentas que lo configurado & El bus está cargado: cada equipo que no responde ocupa su tiempo de
+  espera en cada vuelta \\
+Unos pocos \codigo{STATUS} 5 al encender & Normal: el JWPLC empieza a preguntar antes de que todo el bus esté listo.
+  Preocúpate solo si siguen subiendo con todo encendido \\
+\codigo{JW\_MB\_WRITE} no vuelve a escribir & \codigo{REQ} necesita un flanco de subida: pásalo a FALSE y otra vez a
+  TRUE \\
+\ifJWrecuperacion
+La carga por la red no encuentra el JWPLC & Red desactivada en el proyecto, IP equivocada o la PC en otra red del
+  router (capítulo~\ref{cap:configuracion}) \\
+\fi
+\bottomrule
+\end{tabularx}
+\end{center}

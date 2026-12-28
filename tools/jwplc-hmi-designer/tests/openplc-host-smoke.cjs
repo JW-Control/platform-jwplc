@@ -92,6 +92,8 @@ function openplcMock(seed) {
       { name: 'LIMITE', scope: 'global', iecType: 'INT', address: '%MW1', hmiTypes: ['float', 'int32_t'], access: 'RW' },
       // Sin dirección (contrato 1.2): OpenPLC la enlaza por la tabla de depuración del programa.
       { name: 'CUENTA', scope: 'program', pou: 'main', iecType: 'INT', address: null, hmiTypes: ['float', 'int32_t'], access: 'RW' },
+      // STRING sin dirección: sólo para TEXT, de lectura (OpenPLC la copia al texto).
+      { name: 'MENSAJE', scope: 'program', pou: 'main', iecType: 'STRING', address: null, hmiTypes: ['char[]'], access: 'R' },
       { name: 'TIEMPO', scope: 'program', pou: 'main', iecType: 'TIME', address: null, hmiTypes: [], access: null, reason: 'TIME sin dirección todavía no se enlaza' }
   ];
   window.JWPLCHMIHost = {
@@ -170,15 +172,24 @@ async function main() {
     check((await a.page.evaluate(() => window.__openplc.calls)).includes('open-folder'), '«Abrir carpeta hmi/» llama a openSketchFolder');
 
     console.log('TEXT');
-    // El diseño de partida trae un TEXT: su pestaña Datos explica qué objeto usar.
+    // El diseño de partida trae un TEXT: se enlaza sólo a una STRING del PLC, de lectura.
     await a.page.evaluate(() => {
       const E = window.JWPLCHMIEditor;
       E.setSelectedFieldKeys([E.getAllFields().find((f) => f.type === 'TEXT').key]);
     });
     await a.page.click('#fieldInspectorV2 [data-insp-main="data"]');
     await a.page.waitForTimeout(300);
-    const textNote = await a.page.$eval('.insp-panel[data-insp-panel="data"] .jwplc-plc-note', (n) => n.textContent).catch(() => '');
-    check(/usa VALUE \(números\), BOOL \(estados\) o BAR/.test(textNote), `TEXT indica qué objeto usar («${textNote}»)`);
+    const textSelect = '.insp-panel[data-insp-panel="data"] .jwplc-plc-select';
+    const textOptions = await a.page.$$eval(`${textSelect} option`, (els) => els.map((o) => ({ value: o.value, text: o.textContent, disabled: o.disabled }))).catch(() => []);
+    const mensaje = textOptions.find((o) => o.value === 'MENSAJE');
+    const cuentaText = textOptions.find((o) => /^CUENTA/.test(o.text));
+    check(mensaje && !mensaje.disabled && cuentaText?.disabled,
+      `TEXT ofrece la STRING y no los números («${mensaje?.text}» · «${cuentaText?.text}»)`);
+    await a.page.selectOption(textSelect, 'MENSAJE');
+    await a.page.waitForTimeout(300);
+    const textField = await a.page.evaluate(() => window.JWPLCHMIEditor.getAllFields().find((f) => f.type === 'TEXT'));
+    check(textField?.plcBinding?.var === 'MENSAJE' && textField.plcBinding.access === 'R' && textField.variable === 'mensaje',
+      `TEXT queda enlazado de sólo lectura (${JSON.stringify({ variable: textField?.variable, plcBinding: textField?.plcBinding })})`);
 
     console.log('VARIABLE PLC + ACTUALIZAR HMI');
     const fieldCount = () => a.page.evaluate(() => window.JWPLCHMIEditor.getAllFields().length);

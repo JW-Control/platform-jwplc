@@ -13,6 +13,7 @@
                     "default": 2,
                     "defaultFromSlot": true,
                     "uniqueAcrossSlots": true,
+                    "busUnitId": true,
                     "min": 1,
                     "max": 247,
                     "step": 1,

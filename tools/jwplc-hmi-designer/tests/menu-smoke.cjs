@@ -274,6 +274,53 @@ async function main() {
       }
       check(diff === 0, `${name}: lienzo == framebuffer del firmware${diff ? ` (${diff} px distintos, primero en x=${first % 320} y=${Math.floor(first / 320)})` : ' (54400 px)'}`);
     }
+    // A21: texto, lista, IP, PIN, acciones y nodos protegidos (mismo menú que
+    // la sección «A21» de tests/menu-host/menu_sim.cpp).
+    const a21States = [['menu_a21_cfg', null, false, '192.168.0.87'], ['menu_a21_ip_start', 'ip', true, '10.0.0.5']];
+    for (const [name, nodeKey, editing, ipText] of a21States) {
+      const ref = path.join(simDir, `${name}.rgb565`);
+      if (!HAS_GPP) continue;
+      if (!fs.existsSync(ref)) { check(false, `${name}: falta la referencia del firmware`); continue; }
+      const menu = { ...GATE_MENU, key: 'menu-a21', id: 'MENU_RED', name: 'Red', title: 'Red', nodes: [
+        n('txt', null, 'VIEW_TEXT', 'IP', { variable: 'ipAsignada', valueType: 'text', capacity: 15, initialText: ipText }),
+        n('fmt', null, 'EDIT_ENUM', 'Formato', { variable: 'formato', valueType: 'int32', initial: 0, options: ['8N1', '8E1', '8O1', '8N2'] }),
+        n('ip', null, 'EDIT_IP', 'IP fija', { variable: 'ip', valueType: 'ip4', initialIp: '192.168.0.87' }),
+        n('pin', null, 'EDIT_PIN', 'PIN', { variable: 'pin', valueType: 'pin', digits: 4 }),
+        n('apl', null, 'ACTION', 'Aplicar'),
+        n('usar', null, 'ACTION', 'Usar la del proyecto', { locked: true }),
+        n('bau', null, 'EDIT_NUM', 'Baudios', { variable: 'baudios', valueType: 'int32', initial: 19200, min: 1200, max: 115200, step: 1200, decimals: 0, locked: true })
+      ] };
+      await page.evaluate(async (m) => {
+        const P = window.JWPLCHMIProject;
+        const s = P.serialize();
+        s.pages = [{ id: 0, name: 'Principal' }];
+        s.fields = [m];
+        await P.apply(s);
+        await new Promise((r) => setTimeout(r, 200));
+      }, menu);
+      const raw = fs.readFileSync(ref);
+      const firmware = Array.from({ length: raw.length / 2 }, (_, i) => raw.readUInt16LE(i * 2));
+      const designer = await page.evaluate(([key, ed]) => {
+        const field = window.JWPLCHMIEditor.getAllFields().find((f) => f.type === 'MENU');
+        window.JWPLCHMIMenu.selectNode(field, key, ed);
+        return Array.from(window.JWPLCHMIMenu.renderToArray(field));
+      }, [nodeKey, editing]);
+      let diff = 0;
+      let first = -1;
+      for (let i = 0; i < firmware.length; i++) {
+        if (firmware[i] !== designer[i]) { diff++; if (first < 0) first = i; }
+      }
+      check(diff === 0, `${name}: lienzo == framebuffer del firmware${diff ? ` (${diff} px distintos, primero en x=${first % 320} y=${Math.floor(first / 320)})` : ' (54400 px)'}`);
+    }
+    await page.evaluate(async (menu) => {
+      const P = window.JWPLCHMIProject;
+      const s = P.serialize();
+      s.pages = [{ id: 0, name: 'Principal' }];
+      s.fields = [menu];
+      await P.apply(s);
+      await new Promise((r) => setTimeout(r, 300));
+    }, GATE_MENU);
+
     await page.evaluate(() => {
       const field = window.JWPLCHMIEditor.getAllFields().find((f) => f.type === 'MENU');
       window.JWPLCHMIMenu.selectNode(field, null, false);

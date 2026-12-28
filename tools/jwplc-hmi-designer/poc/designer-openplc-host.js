@@ -2,12 +2,14 @@
  * Modo OpenPLC del Designer (contrato jwplc-hmi-host/1, Alpha14 F3).
  *
  * Sólo se activa cuando OpenPLC abre el Designer: existe window.JWPLCHMIHost
- * con mode "openplc". En la pestaña "Datos" (campos BOOL/VALUE, BAR, ICON,
+ * con mode "openplc". En la pestaña "Datos" (campos BOOL/VALUE/TEXT, BAR, ICON,
  * TREND y nodos del MENU) agrega el selector "Variable PLC" con las variables
  * que entrega OpenPLC (listVariables). Al elegir una:
  *   - el nombre C++ se deriva solo (ya no se escribe a mano);
  *   - se guarda plcBinding { var, access } en el objeto (se guarda en el .jwhmi);
- *   - en los nodos del MENU se ajusta el tipo (int32 / float / bool) con copy-on-write.
+ *   - en los nodos del MENU se ajusta el tipo (int32 / float / bool) con copy-on-write;
+ *   - un TEXT muestra una variable STRING del PLC, sólo lectura (OpenPLC la ofrece
+ *     con hmiTypes ['char[]'] y la copia al texto, cortada a su capacidad).
  * Si OpenPLC avisa que cambiaron las variables del proyecto
  * (onVariablesChanged), se vuelven a pedir. Dentro de la pestaña de OpenPLC
  * (embedded) se informa si el diseño tiene cambios sin guardar (setDirty),
@@ -88,7 +90,10 @@
     if (input.matches('[data-node-prop="variable"]')) {
       const node = menuApi()?.selectedNode?.(field);
       if (!node) return null;
-      const wants = node.type === 'EDIT_NUM' ? { hmi: 'number', rw: true }
+      // A21: texto, IP y PIN son variables C++ propias del HMI (char[]/uint8_t[4]):
+      // no se enlazan a variables del PLC.
+      if (node.type === 'VIEW_TEXT' || node.type === 'EDIT_IP' || node.type === 'EDIT_PIN') return null;
+      const wants = node.type === 'EDIT_NUM' || node.type === 'EDIT_ENUM' ? { hmi: 'number', rw: true }
         : node.type === 'EDIT_BOOL' ? { hmi: 'bool', rw: true }
           : { hmi: 'any', rw: false };
       return { kind: 'node', field, object: node, binding: node.plcBinding || null, wants };
@@ -139,11 +144,12 @@
       const isUint = field.iconVarType === 'uint8';
       return { kind: 'field', field, object: field, binding: field.plcBinding || null, wants: { hmi: isUint ? 'number' : 'bool', rw: false } };
     }
+    if (field.type === 'TEXT') {
+      return { kind: 'field', field, object: field, binding: field.plcBinding || null, wants: { hmi: 'text', rw: false } };
+    }
     return {
       kind: 'field', field, object: field, binding: null, wants: null,
-      note: field.type === 'TEXT'
-        ? 'TEXT todavía no se enlaza a variables PLC: para mostrar una variable usa VALUE (números), BOOL (estados) o BAR.'
-        : 'Este objeto todavía no se enlaza a variables PLC.'
+      note: 'Este objeto todavía no se enlaza a variables PLC.'
     };
   }
 
@@ -152,7 +158,9 @@
     if (wants.rw && variable.access !== 'RW') return false;
     if (wants.hmi === 'bool') return variable.hmiTypes.includes('bool');
     if (wants.hmi === 'number') return variable.hmiTypes.includes('float');
-    return variable.hmiTypes.length > 0;
+    if (wants.hmi === 'text') return variable.hmiTypes.includes('char[]');
+    // Nodos del MENU: números o estados; un texto (char[]) no se muestra en un nodo.
+    return variable.hmiTypes.some((type) => type !== 'char[]');
   }
 
   function optionLabel(variable) {
@@ -236,7 +244,9 @@
       const kind = variable.hmiTypes.includes('bool') ? 'bool' : INTEGER_TYPES.has(variable.iecType) ? 'int32' : 'float';
       const name = uniqueName(sanitize(variable.name), target.object);
       const binding = { var: variable.name, access: target.wants?.rw ? 'RW' : 'R' };
-      const allowed = target.object.type === 'EDIT_NUM'
+      const allowed = target.object.type === 'EDIT_ENUM'
+        ? ['int32']
+        : target.object.type === 'EDIT_NUM'
         ? ['float', 'int32']
         : target.object.type === 'EDIT_BOOL'
           ? ['bool']

@@ -1,0 +1,22 @@
+\chapter{Códigos de STATUS de los bloques Modbus}
+\label{ap:status}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{0.27\linewidth}X@{}}
+\toprule
+\textbf{STATUS} & \textbf{Significa} & \textbf{Qué revisar} \\
+\midrule
+0 & OK & --- \\
+5 & Sin respuesta & Cableado, Slave ID, velocidad y formato, que el equipo esté encendido. Subir
+  \codigo{TIMEOUT\_MS} \\
+6 & CRC incorrecto & Ruido o formato distinto en el bus. Terminación del RS-485 \\
+7 & Excepción del esclavo & El equipo rechazó el pedido: dirección o cantidad fuera de su mapa, o función que no
+  tiene \\
+8 & Respuesta inválida & El equipo respondió algo que no corresponde al pedido \\
+128 & Parámetros inválidos & \codigo{FC} no válida para ese bloque, o \codigo{QTY} fuera de los máximos \\
+129 & RS-485 no disponible & \codigo{Serial2} está ocupado por el servidor Modbus RTU del proyecto \\
+130 & Sin soporte en este equipo & El programa corre fuera del JWPLC, por ejemplo en el simulador del editor \\
+132 & Resultado perdido & El resultado no se recogió a tiempo (más de 10 segundos) \\
+\bottomrule
+\end{tabularx}
+\end{center}

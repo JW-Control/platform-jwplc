@@ -139,6 +139,16 @@ void initPeripherals(void)
 
     jwplcSystemInitState();
 
+#if defined(JWPLC_RECOVERY_BUILD)
+    // Modo recuperación (partición factory, A21): sin I2C. EN_IO queda en 0, así los relés no se activan aunque el
+    // TCA6424A no se configure; RTC, FRAM y expansor no se usan. Solo microSD (respaldos) y botonera. La TFT la
+    // arranca la recuperación (sin JWPLC_Display).
+    (void)jwplcSDBeginCallback();
+    (void)jwplcButtonsBeginCallback();
+    g_jwplc_peripherals_initialized = true;
+    return;
+#endif
+
     if (jwplcI2C_begin() != 0)
     {
         jwplcReportIOFault(JWPLC_IO_FAULT_I2C);

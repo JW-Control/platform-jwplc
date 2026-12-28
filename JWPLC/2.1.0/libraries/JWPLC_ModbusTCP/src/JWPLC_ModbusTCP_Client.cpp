@@ -1270,3 +1270,153 @@ bool JWPLC_ModbusTCPClientClass::serviceDeferredClose()
     }
     return released;
 }
+
+// ---------------------------------------------------------------------------
+// Motor y API unificada (alpha.21), igual que JWPLC_ModbusRTU.
+// ---------------------------------------------------------------------------
+
+bool JWPLC_ModbusTCPClientClass::motor(JWPLCModbusMotor mode)
+{
+    if (busy())
+    {
+        return false;
+    }
+    _motor = mode;
+    return true;
+}
+
+JWPLCModbusMotor JWPLC_ModbusTCPClientClass::motor() const
+{
+    return _motor;
+}
+
+bool JWPLC_ModbusTCPClientClass::finishSyncRequest(bool started)
+{
+    if (!started)
+    {
+        return false;
+    }
+
+    // El propio timeout de la petición acota la espera.
+    while (busy())
+    {
+        task();
+        yield();
+    }
+
+    // El resultado queda a la vista (result(), resultString(), exceptionCode())
+    // hasta la próxima petición, que lo reemplaza sin necesidad de clearResult().
+    return succeeded();
+}
+
+bool JWPLC_ModbusTCPClientClass::readCoilsSync(uint16_t startAddress, uint16_t quantity, uint8_t *destinationPacked, uint32_t timeoutMs)
+{
+    return finishSyncRequest(requestReadCoils(startAddress, quantity, destinationPacked, timeoutMs));
+}
+
+bool JWPLC_ModbusTCPClientClass::readCoils(uint16_t startAddress, uint16_t quantity, uint8_t *destinationPacked, uint32_t timeoutMs)
+{
+    if (_motor == SYNC)
+    {
+        return readCoilsSync(startAddress, quantity, destinationPacked, timeoutMs);
+    }
+    return requestReadCoils(startAddress, quantity, destinationPacked, timeoutMs);
+}
+
+bool JWPLC_ModbusTCPClientClass::readDiscreteInputsSync(uint16_t startAddress, uint16_t quantity, uint8_t *destinationPacked, uint32_t timeoutMs)
+{
+    return finishSyncRequest(requestReadDiscreteInputs(startAddress, quantity, destinationPacked, timeoutMs));
+}
+
+bool JWPLC_ModbusTCPClientClass::readDiscreteInputs(uint16_t startAddress, uint16_t quantity, uint8_t *destinationPacked, uint32_t timeoutMs)
+{
+    if (_motor == SYNC)
+    {
+        return readDiscreteInputsSync(startAddress, quantity, destinationPacked, timeoutMs);
+    }
+    return requestReadDiscreteInputs(startAddress, quantity, destinationPacked, timeoutMs);
+}
+
+bool JWPLC_ModbusTCPClientClass::readHoldingRegistersSync(uint16_t startAddress, uint16_t quantity, uint16_t *destination, uint32_t timeoutMs)
+{
+    return finishSyncRequest(requestReadHoldingRegisters(startAddress, quantity, destination, timeoutMs));
+}
+
+bool JWPLC_ModbusTCPClientClass::readHoldingRegisters(uint16_t startAddress, uint16_t quantity, uint16_t *destination, uint32_t timeoutMs)
+{
+    if (_motor == SYNC)
+    {
+        return readHoldingRegistersSync(startAddress, quantity, destination, timeoutMs);
+    }
+    return requestReadHoldingRegisters(startAddress, quantity, destination, timeoutMs);
+}
+
+bool JWPLC_ModbusTCPClientClass::readInputRegistersSync(uint16_t startAddress, uint16_t quantity, uint16_t *destination, uint32_t timeoutMs)
+{
+    return finishSyncRequest(requestReadInputRegisters(startAddress, quantity, destination, timeoutMs));
+}
+
+bool JWPLC_ModbusTCPClientClass::readInputRegisters(uint16_t startAddress, uint16_t quantity, uint16_t *destination, uint32_t timeoutMs)
+{
+    if (_motor == SYNC)
+    {
+        return readInputRegistersSync(startAddress, quantity, destination, timeoutMs);
+    }
+    return requestReadInputRegisters(startAddress, quantity, destination, timeoutMs);
+}
+
+bool JWPLC_ModbusTCPClientClass::writeSingleCoilSync(uint16_t address, bool value, uint32_t timeoutMs)
+{
+    return finishSyncRequest(requestWriteSingleCoil(address, value, timeoutMs));
+}
+
+bool JWPLC_ModbusTCPClientClass::writeSingleCoil(uint16_t address, bool value, uint32_t timeoutMs)
+{
+    if (_motor == SYNC)
+    {
+        return writeSingleCoilSync(address, value, timeoutMs);
+    }
+    return requestWriteSingleCoil(address, value, timeoutMs);
+}
+
+bool JWPLC_ModbusTCPClientClass::writeSingleRegisterSync(uint16_t address, uint16_t value, uint32_t timeoutMs)
+{
+    return finishSyncRequest(requestWriteSingleRegister(address, value, timeoutMs));
+}
+
+bool JWPLC_ModbusTCPClientClass::writeSingleRegister(uint16_t address, uint16_t value, uint32_t timeoutMs)
+{
+    if (_motor == SYNC)
+    {
+        return writeSingleRegisterSync(address, value, timeoutMs);
+    }
+    return requestWriteSingleRegister(address, value, timeoutMs);
+}
+
+bool JWPLC_ModbusTCPClientClass::writeMultipleCoilsSync(uint16_t startAddress, uint16_t quantity, const uint8_t *sourcePacked, uint32_t timeoutMs)
+{
+    return finishSyncRequest(requestWriteMultipleCoils(startAddress, quantity, sourcePacked, timeoutMs));
+}
+
+bool JWPLC_ModbusTCPClientClass::writeMultipleCoils(uint16_t startAddress, uint16_t quantity, const uint8_t *sourcePacked, uint32_t timeoutMs)
+{
+    if (_motor == SYNC)
+    {
+        return writeMultipleCoilsSync(startAddress, quantity, sourcePacked, timeoutMs);
+    }
+    return requestWriteMultipleCoils(startAddress, quantity, sourcePacked, timeoutMs);
+}
+
+bool JWPLC_ModbusTCPClientClass::writeMultipleRegistersSync(uint16_t startAddress, uint16_t quantity, const uint16_t *source, uint32_t timeoutMs)
+{
+    return finishSyncRequest(requestWriteMultipleRegisters(startAddress, quantity, source, timeoutMs));
+}
+
+bool JWPLC_ModbusTCPClientClass::writeMultipleRegisters(uint16_t startAddress, uint16_t quantity, const uint16_t *source, uint32_t timeoutMs)
+{
+    if (_motor == SYNC)
+    {
+        return writeMultipleRegistersSync(startAddress, quantity, source, timeoutMs);
+    }
+    return requestWriteMultipleRegisters(startAddress, quantity, source, timeoutMs);
+}

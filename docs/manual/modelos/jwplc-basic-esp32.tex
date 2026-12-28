@@ -1,0 +1,46 @@
+% Datos del modelo: JWPLC Basic (ESP32, 4 MB de flash).
+% Los capítulos comunes leen solo estos comandos y banderas: un modelo nuevo (por ejemplo, con ESP32-S3)
+% copia modelos/plantilla-modelo.tex, pone sus valores y su propio manual-<modelo>.tex.
+
+% ---------------------------------------------------------------- identidad
+\newcommand{\JWmodelo}{JWPLC Basic}
+\newcommand{\JWmodeloCorto}{jwplc-basic-esp32}
+\newcommand{\JWedicionManual}{1 (diciembre de 2026, alpha.21)}
+
+% ---------------------------------------------------------------- versiones de software con que se probó
+\newcommand{\JWeditor}{OpenPLC Editor JWPLC Edition 4.4.1-jwplc.1}
+\newcommand{\JWvppId}{com.jwcontrol.jwplc-basic}
+\newcommand{\JWvppVersion}{2.1.0-alpha.21}
+\newcommand{\JWplacaArduino}{jwplc:esp32:jwplcbasic}
+\newcommand{\JWlibModbus}{jw-modbus 1.0.0}
+
+% ---------------------------------------------------------------- hardware
+\newcommand{\JWmcu}{ESP32}
+\newcommand{\JWflash}{4\,MB}
+\newcommand{\JWethernet}{W5500 (SPI)}
+\newcommand{\JWpantalla}{TFT ST7789 de 320\,×\,170}
+\newcommand{\JWmemoria}{microSD y FRAM}
+\newcommand{\JWbotonera}{6 teclas: \teclaIzq{} \teclaArriba{} \teclaDer{} \tecla{ESC} \tecla{OK} \teclaAbajo{}}
+\newcommand{\JWpuertoUSB}{\codigo{Serial} (USB)}
+\newcommand{\JWpuertoRS}{\codigo{Serial2} (RS-485)}
+\newcommand{\JWfoto}{../../openplc-editor-installers/v4.2.7/vpp/assets/jwplcbasic.png}
+
+% ---------------------------------------------------------------- memoria del programa (particiones)
+\newcommand{\JWesquemaRecuperacion}{Programa 3,5 MB + recuperación por red (recomendado)}
+\newcommand{\JWesquemaMaximo}{Programa máximo 3,9 MB (sin recuperación)}
+\newcommand{\JWparticionPrograma}{3,5\,MB}
+\newcommand{\JWparticionRecuperacion}{448\,KB}
+\newcommand{\JWparticionMaxima}{3,9\,MB}
+
+% ---------------------------------------------------------------- límites
+\newcommand{\JWconexionesMaestroTCP}{3}
+\newcommand{\JWhistorialVersiones}{20}
+\newcommand{\JWpinFabrica}{0000}
+
+% ---------------------------------------------------------------- qué trae este modelo
+\newif\ifJWethernet       \JWethernettrue
+\newif\ifJWrecuperacion   \JWrecuperaciontrue
+\newif\ifJWhistorialSD    \JWhistorialSDtrue
+\newif\ifJWpantallaSistema \JWpantallaSistematrue
+\newif\ifJWrsCuatro       \JWrsCuatrotrue
+\newif\ifJWwifi           \JWwififalse

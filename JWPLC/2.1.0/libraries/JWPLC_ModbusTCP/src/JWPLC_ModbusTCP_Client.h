@@ -6,6 +6,18 @@
 #include <JWPLC_Ethernet.h>
 #include <jwplc_ethernet_async_tx.h>
 
+// Selector de motor comun del package (SYNC / ASYNC), el mismo de JWPLC_ModbusRTU.
+#if __has_include(<jwplc_modbus_motor.h>)
+#include <jwplc_modbus_motor.h>
+#elif !defined(JWPLC_MODBUS_MOTOR_H)
+#define JWPLC_MODBUS_MOTOR_H
+enum JWPLCModbusMotor : uint8_t
+{
+    SYNC = 0,
+    ASYNC = 1
+};
+#endif
+
 #ifndef JWPLC_MODBUS_TCP_CLIENT_DEFAULT_PORT
 #define JWPLC_MODBUS_TCP_CLIENT_DEFAULT_PORT 502
 #endif
@@ -123,6 +135,34 @@ public:
                                        const uint16_t *source,
                                        uint32_t timeoutMs = 1000);
 
+    // Selector de motor, igual que JWPLC_ModbusRTU. ASYNC (por defecto): las
+    // funciones de abajo inician la petición y retornan; el resultado se mira
+    // con done()/succeeded() y task() va en cada loop(). SYNC: retornan al
+    // terminar la petición (true = respuesta correcta). Retorna false si se
+    // cambia con una petición en curso.
+    bool motor(JWPLCModbusMotor mode);
+    JWPLCModbusMotor motor() const;
+
+    // API unificada: el nombre no cambia entre motores.
+    bool readCoils(uint16_t startAddress, uint16_t quantity, uint8_t *destinationPacked, uint32_t timeoutMs = 1000);
+    bool readDiscreteInputs(uint16_t startAddress, uint16_t quantity, uint8_t *destinationPacked, uint32_t timeoutMs = 1000);
+    bool readHoldingRegisters(uint16_t startAddress, uint16_t quantity, uint16_t *destination, uint32_t timeoutMs = 1000);
+    bool readInputRegisters(uint16_t startAddress, uint16_t quantity, uint16_t *destination, uint32_t timeoutMs = 1000);
+    bool writeSingleCoil(uint16_t address, bool value, uint32_t timeoutMs = 1000);
+    bool writeSingleRegister(uint16_t address, uint16_t value, uint32_t timeoutMs = 1000);
+    bool writeMultipleCoils(uint16_t startAddress, uint16_t quantity, const uint8_t *sourcePacked, uint32_t timeoutMs = 1000);
+    bool writeMultipleRegisters(uint16_t startAddress, uint16_t quantity, const uint16_t *source, uint32_t timeoutMs = 1000);
+
+    // API bloqueante explícita (sobre el mismo motor cooperativo).
+    bool readCoilsSync(uint16_t startAddress, uint16_t quantity, uint8_t *destinationPacked, uint32_t timeoutMs = 1000);
+    bool readDiscreteInputsSync(uint16_t startAddress, uint16_t quantity, uint8_t *destinationPacked, uint32_t timeoutMs = 1000);
+    bool readHoldingRegistersSync(uint16_t startAddress, uint16_t quantity, uint16_t *destination, uint32_t timeoutMs = 1000);
+    bool readInputRegistersSync(uint16_t startAddress, uint16_t quantity, uint16_t *destination, uint32_t timeoutMs = 1000);
+    bool writeSingleCoilSync(uint16_t address, bool value, uint32_t timeoutMs = 1000);
+    bool writeSingleRegisterSync(uint16_t address, uint16_t value, uint32_t timeoutMs = 1000);
+    bool writeMultipleCoilsSync(uint16_t startAddress, uint16_t quantity, const uint8_t *sourcePacked, uint32_t timeoutMs = 1000);
+    bool writeMultipleRegistersSync(uint16_t startAddress, uint16_t quantity, const uint16_t *source, uint32_t timeoutMs = 1000);
+
     bool configured() const;
     bool sessionConnected() const;
     bool busy() const;
@@ -143,6 +183,9 @@ public:
     void printStatus(Print &out) const;
 
 private:
+    bool finishSyncRequest(bool started);
+    JWPLCModbusMotor _motor = ASYNC;
+
     enum Operation : uint8_t
     {
         OP_NONE = 0,
