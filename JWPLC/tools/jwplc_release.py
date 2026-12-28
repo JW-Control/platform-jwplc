@@ -261,6 +261,37 @@ def build_platform_entry(
     return entry
 
 
+def chip_libs_from_txt(platform_folder: Path) -> List[str]:
+    """Herramientas <mcu>-libs que piden las placas de boards.txt (platform.txt usa {build.chip_variant}-libs)."""
+    mcus = set()
+    for line in (platform_folder / "boards.txt").read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^[A-Za-z0-9_]+\.build\.(?:mcu|chip_variant)=(\S+)$", line.strip())
+        if m:
+            mcus.add(m.group(1))
+    return sorted(f"{mcu}-libs" for mcu in mcus)
+
+
+def ensure_chip_libs(entry: Dict[str, Any], tool_names: List[str]) -> List[str]:
+    """Agrega a toolsDependencies las <mcu>-libs que falten, con la versión y el packager de esp32-libs.
+
+    Sin esto la plantilla (clonada de una entrada vieja, solo con esp32-libs) no instala esp32s3-libs y la
+    placa JWPLC Basic v3 falla al compilar con «{runtime.tools.esp32s3-libs.path} does not exist».
+    """
+    deps = entry.setdefault("toolsDependencies", [])
+    base = next((d for d in deps if d.get("name") == "esp32-libs"), None)
+    if base is None:
+        fail("La plantilla del índice no trae esp32-libs en toolsDependencies")
+    present = {d.get("name") for d in deps}
+    added = []
+    for name in tool_names:
+        if name in present:
+            continue
+        dep = {"packager": base.get("packager", PACKAGE_NAME), "name": name, "version": base["version"]}
+        deps.append(dep)
+        added.append(name)
+    return added
+
+
 def boards_from_txt(platform_folder: Path) -> List[Dict[str, str]]:
     """Placas visibles (sin hide=true) de boards.txt, para la lista «Boards included» del gestor."""
     names: Dict[str, str] = {}
@@ -384,6 +415,10 @@ def prepare_release(args: argparse.Namespace) -> int:
         size=size,
         boards=boards_from_txt(source_folder) if (source_folder / "boards.txt").is_file() else None,
     )
+    if (source_folder / "boards.txt").is_file():
+        added = ensure_chip_libs(entry, chip_libs_from_txt(source_folder))
+        if added:
+            log(f"Tools agregadas  : {', '.join(added)}")
     entries: List[Tuple[Dict[str, Any], str]] = [(entry, PACKAGE_NAME)]
 
     generic_outputs: Dict[str, str] = {}
