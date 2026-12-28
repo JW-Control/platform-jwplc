@@ -2,6 +2,7 @@
 #define JWPLC_IDLESCREEN_H
 
 #include <Arduino.h>
+#include "JWPLC_Display_Geometry.h"
 
 class JWPLC_TFTClass;
 
@@ -33,6 +34,12 @@ namespace JWPLCIdleScreen
         StatusLedState eth = STATUS_LED_DISABLED;
         char busCode[4] = {'-', '-', '-', '\0'};
         char ethCode[4] = {'-', '-', '-', '\0'};
+        // v3 (320x240): dos líneas de estado bajo las entradas analógicas. Las arma JWPLC_Display fuera del lock
+        // de la TFT (IP, microSD); la pantalla solo las dibuja si cambian.
+#if JWPLC_DISPLAY_H >= 240
+        char info1[54] = {'\0'};
+        char info2[54] = {'\0'};
+#endif
     };
 
     void begin(JWPLC_TFTClass *display);

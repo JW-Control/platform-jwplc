@@ -63,6 +63,7 @@ class JWPLC_AIClass
 public:
     // Configuración por entrada (AI0_0..AI0_3, o 0..3).
     void modo(uint16_t entrada, uint8_t modo);
+    uint8_t modo(uint16_t entrada);        // modo configurado (AI_0_10V por defecto)
     void shunt(uint16_t entrada, uint16_t ohm);
     void filtro(uint16_t entrada, uint8_t filtro);
     void escala(uint16_t entrada, float minimo, float maximo);

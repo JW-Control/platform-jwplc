@@ -1,6 +1,7 @@
 #include "JWPLC_Display.h"
 #include "JWPLC_UI_EventLog.h"
 #include "JWPLC_IdleScreen.h"
+#include "JWPLC_Display_Geometry.h"
 #include "JWPLC_UI_RuntimeHooks.h"
 #include "JWPLC_Display_H3E1_Profile.h"
 #include "JWPLC_UI_SystemHooks.h"
@@ -700,6 +701,25 @@ extern "C" void jwplcRs485ActivityCallback(void)
     }
 }
 
+#if JWPLC_DISPLAY_H >= 240
+static char g_ethIpText[16] = "sin red";
+
+// Líneas de estado de la IDLE v3 (320x240). Solo lecturas en RAM: se arman antes de tomar el bus de la TFT.
+static void buildIdleInfoLines(JWPLCIdleScreen::StatusPanel &panel)
+{
+    const uint32_t s = millis() / 1000UL;
+    snprintf(panel.info1, sizeof(panel.info1), "IP %-15s  SD %-6s  ENC %lud %02lu:%02lu",
+             g_ethIpText,
+             JWPLC_SD.isReady() ? "OK" : "NO",
+             (unsigned long)(s / 86400UL),
+             (unsigned long)((s / 3600UL) % 24UL),
+             (unsigned long)((s / 60UL) % 60UL));
+    snprintf(panel.info2, sizeof(panel.info2), "AI %-10s  RAM libre %lu KB",
+             JWPLC_AI.presente() ? "ADS1115 OK" : "sin Bottom",
+             (unsigned long)(ESP.getFreeHeap() / 1024UL));
+}
+#endif
+
 static void updateAutomaticEthLed()
 {
     if (!g_ethLedAuto)
@@ -723,6 +743,19 @@ static void updateAutomaticEthLed()
     {
         const JWPLCIdleScreen::StatusLedState oldEthState = g_ethLedState;
         g_ethLedState = newState;
+
+#if JWPLC_DISPLAY_H >= 240
+        // La IP se lee aquí, fuera del lock de la TFT, solo cuando cambia el estado del enlace.
+        if (newState == JWPLCIdleScreen::STATUS_LED_GREEN)
+        {
+            const IPAddress ip = JWPLC_Ethernet.localIP();
+            snprintf(g_ethIpText, sizeof(g_ethIpText), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+        }
+        else
+        {
+            snprintf(g_ethIpText, sizeof(g_ethIpText), "sin red");
+        }
+#endif
 
         if (oldEthState == JWPLCIdleScreen::STATUS_LED_GREEN && newState != JWPLCIdleScreen::STATUS_LED_GREEN)
         {
@@ -1307,6 +1340,9 @@ extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC
             panel.eth = g_ethLedState;
             memcpy(panel.busCode, g_busDiagnosticCode, sizeof(panel.busCode));
             memcpy(panel.ethCode, g_ethDiagnosticCode, sizeof(panel.ethCode));
+#if JWPLC_DISPLAY_H >= 240
+            buildIdleInfoLines(panel);
+#endif
 
             JWPLCIdleScreen::setStatusPanel(panel);
             JWPLCIdleScreen::draw(io, rtc);
