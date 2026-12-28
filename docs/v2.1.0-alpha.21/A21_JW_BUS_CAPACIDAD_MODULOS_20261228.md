@@ -7,8 +7,8 @@ interrupción. Banco: laptop WAR-MACHINE, maestro COM3, esclavos COM7 y COM8 (ca
 lógicos; los slots van alternados entre placas, así que hay un cambio de placa por slot, como con placas reales).
 
 ```text
-A21_JWB_CAPACIDAD_MODULOS=PASS_PHYSICAL   # 28/12: md1–md5, cx8, cx16b, ce, cw
-A21_JWB_WIFI_SOLO=PENDING                 # cw dio 6,83 % de pérdida WiFi (probable red); se repite en cw2
+A21_JWB_CAPACIDAD_MODULOS=PASS_PHYSICAL   # 28/12: md1–md5, cx8, cx16b, ce, cw, cw2
+A21_JWB_WIFI_SOLO=PASS_PHYSICAL           # cw2: bus perfecto; pérdida WiFi 1,44 % (varía con la red: 0,09–6,8 %)
 ```
 
 ## 1. Cómo funciona el periodo
@@ -32,13 +32,23 @@ solo el ritmo de refresco queda fijo.
 | md4 | 2 esclavos, 16 mód, n1, 2 ms | 2,604 / 2,652 ms | 384 | 100 % | — | — |
 | md5 | 2 esclavos, 16 mód, n1, 3 ms | 2,603 / 2,653 ms | 333 | 0 | — | — |
 | ce | 1 esclavo, 8 mód, 2 ms + Ethernet | 1,318 / 1,360 ms | 500 | 0 | 386 req/s, 0 err, p99 7,6 ms | — |
-| cw | 1 esclavo, 8 mód, 2 ms + WiFi | 1,316 / 1,424 ms | 500 | 0 | testigo 1 req/s | 6,83 % (ver §4) |
+| cw | 1 esclavo, 8 mód, 2 ms + WiFi | 1,316 / 1,424 ms | 500 | 0 | testigo 1 req/s | 6,83 % (red, ver §2.1) |
+| cw2 | igual que cw (repetición) | 1,316 / 1,432 ms | 500 | 0 | testigo 1 req/s | 1,44 %, p50 11,7 ms |
 | cx8 | 2 esclavos, 8 mód, 2 ms + WiFi + Ethernet | 1,354 / 1,475 ms | 500 | 0 | ~349 req/s, 0 err, p99 8,1 ms | 0,09 % |
 | cx16b | 2 esclavos, 16 mód, 3 ms + WiFi + Ethernet | 2,605 / 2,684 ms | 333 | 0 | ~310 req/s, 0 err, p99 9,0 ms | 2,66 % |
 
 Runtime completo en ce/cw/cx (TCP, FRAM, SD y pantalla): hueco máximo de loop() 14–23 ms; FRAM peor caso 8–19 ms;
 SD 5–9 ms; 0 fallas. cx16 (primer intento) no vale para TCP/WiFi: la carga arrancó contra el programa anterior porque el
 script leyó la IP de un log viejo (corregido en `jwb_jwc17_rb_local.sh`); su bus dio 6 saltados de 100 000 con 3 ms.
+
+### 2.1 Pérdida de paquetes WiFi
+
+La pérdida del eco UDP (200 paquetes/s de 512 B) varió entre corridas sin relación con la carga del PLC: cx8 (TCP a
+1000 + 2 esclavos) 0,09 %; cw (la de menos carga) 6,83 %; cw2 1,44 %. En cw y cw2 el propio maestro contó menos ecos que
+paquetes enviados por la PC (59 268 y 59 854 de 61 000): la mayor parte se pierde antes de llegar al ESP32, en el aire o
+en el router (canal 1, RSSI −60 a −65 dBm). Ping desde la PC durante cw2: 0 % perdido, media 10 ms, máximo 36 ms.
+El WiFi del maestro trabaja con el ahorro de energía apagado (`WiFi.setSleep(false)`). Para el datasheet: la latencia
+y la pérdida por WiFi dependen de la red; el JW-Bus y el TCP por cable no se ven afectados (0 saltados en todas).
 
 ## 3. Regla para elegir el periodo (para el JWPLC IDE, JW Modbus Tool y el datasheet)
 
@@ -67,7 +77,6 @@ hueco de loop() 19 → 23 ms.
 
 ## 4. Pendiente
 
-- cw2: repetir bus + solo WiFi; cw perdió 6,83 % con la menor carga del lote (cx8, más cargada, 0,09 %): probable red.
 - Que el periodo se ajuste solo según los módulos detectados (librería JW-Bus, alpha.22).
 - 30 min con el `.a` regenerado de JWPLC_ModbusTCP al cierre del alpha.
 - Modbus TCP por WiFi: no aplica (JWPLC_ModbusTCP solo atiende por W5500).
