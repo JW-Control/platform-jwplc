@@ -110,9 +110,11 @@ Cifras propuestas para el datasheet (Ethernet, FC03 de 125 registros, con JW-Bus
 
 | Dato | Valor | Base |
 |---|---|---|
-| Capacidad del servidor | ~300 req/s en el peor caso medido | cx8/cx16b/fin30b, un cliente sin pausa (310–349 req/s) |
-| Carga recomendada | hasta 250 req/s en total | margen para el programa y la FRAM |
-| Latencia | típica ≤3 ms; 99 % <10 ms; máx observado <40 ms (no garantizado) | fin30b: prom 2,97, p99 8,8, máx 35 ms |
-| Clientes a la vez | hasta 6 medidos (4 a 100 ms + 2 a 10 ms), todos atendidos; latencia p99 ~30 ms con 6 | W5500 de 8 sockets compartidos con DHCP, DNS, web y cliente |
+| Capacidad con 1 cliente | ~300 req/s en el peor caso medido | cx8/cx16b/fin30b, un cliente sin pausa (310–349 req/s) |
+| Latencia con 1 cliente | típica ≤3 ms; 99 % <10 ms; máx observado <40 ms (no garantizado) | fin30b: prom 2,97, p99 8,8, máx 35 ms |
+| Carga recomendada con 1 cliente | hasta 250 req/s | margen para el programa y la FRAM |
+| Carga con 6 clientes | ~200 req/s en total (se pidieron ~240, se atendieron 209) | mc2b: 4 a 100 ms + 2 a 10 ms; los de 10 ms bajan a ~85/s |
+| Latencia con 6 clientes | prom 8,5 ms; p99 29 ms; máx observado 41 ms | mc2b |
+| Carga recomendada con 6 clientes | hasta ~170 req/s en total [inferido] | mismo margen que con 1 (250/300) aplicado a 209 |
 | Límite configurado | ninguno: lo que excede se encola y sube la latencia | — |
 

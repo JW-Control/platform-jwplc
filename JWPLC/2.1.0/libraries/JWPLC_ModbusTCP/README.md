@@ -592,13 +592,14 @@ El W5500 tiene 8 sockets, compartidos con DHCP, DNS y otros servicios.
 Medido en el JWPLC Basic v2 con el programa completo (JW-Bus, WiFi, FRAM, microSD y
 pantalla), por Ethernet, leyendo 125 Holding Registers por petición (FC03):
 
-| Dato | Valor |
-|---|---|
-| Capacidad | ~300 peticiones/s en el peor caso medido |
-| Carga recomendada | hasta 250 peticiones/s sumando todos los Clients |
-| Latencia | típica ≤3 ms; 99 % por debajo de 10 ms (un Client) |
-| Clients a la vez | 6 medidos (4 HMI a 100 ms + 2 SCADA a 10 ms), todos atendidos |
-| 30 minutos seguidos | 606 052 peticiones sin error |
+| Dato | 1 Client | 6 Clients (4 a 100 ms + 2 a 10 ms) |
+|---|---|---|
+| Peticiones atendidas | ~300/s en el peor caso medido | ~200/s en total |
+| Carga recomendada | hasta 250/s | hasta ~170/s sumando todos (mismo margen que con 1) |
+| Latencia | típica ≤3 ms; 99 % por debajo de 10 ms | promedio 8,5 ms; 99 % por debajo de 30 ms |
+| Todos atendidos | — | sí, ninguno se queda sin respuesta |
+
+30 minutos seguidos con 1 Client: 606 052 peticiones sin error.
 
 No hay un límite configurado: si llegan más peticiones de las que caben, se
 encolan y sube la latencia. Con varios Clients el turno pasa por rondas, así
