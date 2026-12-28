@@ -145,6 +145,12 @@ void initPeripherals(void)
     gpio_set_level((gpio_num_t)JWPLC_TCA_RST_PIN, 0);
     vTaskDelay(pdMS_TO_TICKS(1));
     gpio_set_level((gpio_num_t)JWPLC_TCA_RST_PIN, 1);
+    // v3: RESET del W5500 una sola vez al arrancar; queda en alto para que el PHY negocie el enlace
+    // mientras se inician RTC, FRAM, microSD y TFT (como en la v2, donde el W5500 no tiene reset).
+    gpio_set_direction((gpio_num_t)JWPLC_ETH_RST_PIN, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)JWPLC_ETH_RST_PIN, 0);
+    vTaskDelay(pdMS_TO_TICKS(2));
+    gpio_set_level((gpio_num_t)JWPLC_ETH_RST_PIN, 1);
 #endif
     vTaskDelay(pdMS_TO_TICKS(2));
 

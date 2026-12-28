@@ -35,6 +35,9 @@
 #define JWPLC_SD_USES_SDMMC 1    // microSD por SDMMC 1 bit (CLK16, CMD17, D0 18)
 #define JWPLC_SD_CS         255  // sin CS: la microSD de la v3 no va por SPI
 #define JWPLC_ETH_INT_PIN   15
+#define JWPLC_ETH_RST_PIN   10   // RESET del W5500: el core da un solo pulso al arrancar (peripherals_init).
+                                 // No se pasa a JWPLC_Ethernet: este resetea en cada reintento (cada 5 s) y
+                                 // mira el enlace a los 80 ms, antes de que el PHY negocie (~2 s).
 #define JWPLC_RS485_RX_PIN  47   // UART2 -> THVD1426 (auto-dirección)
 #define JWPLC_RS485_TX_PIN  48
 #define JWPLC_I2C_SDA_PIN   8

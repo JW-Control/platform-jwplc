@@ -18,7 +18,6 @@ extern "C" {
 #define JWPLC_SPI_MISO 12
 #define JWPLC_SPI_SCK  13
 #define JWPLC_ETH_CS   14
-#define JWPLC_ETH_RESET_PIN 10   // JWPLC_Ethernet hace el pulso de reset al iniciar
 
 // Bus de la TFT y la FRAM (objeto JWPLC_SPI_PANEL, HSPI/SPI3).
 #define JWPLC_PANEL_SPI_MOSI 40
