@@ -3,7 +3,7 @@
 
   Recibe el programa por Ethernet (Modbus TCP, puerto 502, códigos 0x64-0x6D) y lo escribe en app0. Una subida por red
   entra sin confirmar; restaurar una versión de la microSD pide OK en la placa. Responde a la búsqueda JWPLC_DISCOVER_V1 (UDP 54880) con
-  run=recovery. La lógica del protocolo está en rec_protocol.cpp (probada en la PC); aquí va lo de la placa.
+  run=recovery. En el puerto 80 sirve una página para ver, restaurar y cargar programas (rec_http.h, A22-7). La lógica del protocolo está en rec_protocol.cpp (probada en la PC); aquí va lo de la placa.
 
   Se compila con la tabla jwplc_app_recovery_4mb (v2) o jwplc_v3_app_recovery_16mb (v3) y se graba en la partición factory. Nunca se actualiza a sí misma
   por red. Si el programa pidió «Programas» (configuración de la placa, JWPLC_SysConfig.rebootToPrograms()), arranca
@@ -26,6 +26,8 @@
 #include <esp_partition.h>
 
 #include "rec_history.h"
+#include "rec_http.h"
+#include "rec_page.h"
 #include "rec_protocol.h"
 
 using namespace jwrec;
@@ -33,7 +35,9 @@ using namespace jwrec;
 namespace
 {
 constexpr uint16_t MB_PORT = 502;
+constexpr uint16_t WEB_PORT = 80;
 constexpr uint16_t DISCOVERY_PORT = 54880;
+constexpr uint32_t WEB_IDLE_MS = 5000; // conexión abierta sin pedir nada (el navegador las abre por adelantado)
 constexpr uint32_t DHCP_FALLBACK_MS = 15000;
 constexpr uint32_t MB_FRAME_TIMEOUT_MS = 1000;
 constexpr uint8_t MBAP = 7;
@@ -60,6 +64,7 @@ bool netFallback = false;
 bool netUp = false;
 uint32_t netStartMs = 0;
 EthernetServer server(MB_PORT);
+EthernetServer webServer(WEB_PORT);
 EthernetUDP discovery;
 
 struct Rx
@@ -71,6 +76,17 @@ struct Rx
     uint32_t lastMs;
 };
 Rx rx[MAX_SOCK_NUM];
+
+// Conexiones de la página web. Los 8 sockets del W5500 se reparten con Modbus, la búsqueda y el DHCP.
+struct WebSlot
+{
+    EthernetClient client;
+    WebRequest req;
+    uint32_t lastMs = 0;
+    bool open = false;
+};
+constexpr uint8_t WEB_SLOTS = 3;
+WebSlot web[WEB_SLOTS];
 
 // ---------------------------------------------------------------- estado que lee la pantalla
 struct UiState
@@ -373,6 +389,7 @@ void netService()
     if (up)
     {
         server.begin();
+        webServer.begin();
         discovery.begin(DISCOVERY_PORT);
         REC_LOGF("[REC] red lista: %s\r\n", JWPLC_Ethernet.localIP().toString().c_str());
     }
@@ -453,6 +470,115 @@ void serveModbus()
     EthernetClient client = server.available();
     if (client)
         handleClient(client);
+}
+
+bool sendAll(EthernetClient &client, const uint8_t *data, size_t len)
+{
+    // write() devuelve 0 si no consiguió el bus SPI: se reintenta. El plazo cuenta desde el último avance.
+    uint32_t t0 = millis();
+    while (len > 0 && millis() - t0 < 1500)
+    {
+        const size_t w = client.write(data, len < 1024 ? len : 1024);
+        if (w == 0)
+        {
+            if (!client.connected())
+                return false;
+            delay(1);
+            continue;
+        }
+        data += w;
+        len -= w;
+        t0 = millis();
+    }
+    return len == 0;
+}
+
+void answerWeb(WebSlot &w)
+{
+    char head[256];
+    char info[160];
+    const uint8_t *body = nullptr;
+    size_t len = 0;
+    const char *type = "application/octet-stream";
+    const WebRequest::Route route = w.req.route();
+    if (route == WebRequest::ROUTE_PAGE)
+    {
+        type = "text/html; charset=utf-8";
+        body = REC_PAGE_GZ;
+        len = sizeof(REC_PAGE_GZ);
+    }
+    else if (route == WebRequest::ROUTE_INFO)
+    {
+#if defined(JWPLC_BASIC_V3)
+        static const char MODEL[] = "JWPLC Basic v3";
+#else
+        static const char MODEL[] = "JWPLC Basic v2";
+#endif
+        type = "application/json";
+        len = (size_t)snprintf(info, sizeof(info),
+                               "{\"recuperacion\":1,\"placa\":\"%s\",\"chip\":%u,\"max\":%lu,\"pin\":%s}", MODEL,
+                               (unsigned)CONFIG_IDF_FIRMWARE_CHIP_ID, (unsigned long)platform.app0Capacity(),
+                               platform.pinRequired() ? "true" : "false");
+        body = (const uint8_t *)info;
+    }
+    else if (route == WebRequest::ROUTE_API)
+    {
+        body = w.req.reply();
+        len = w.req.replyLen();
+    }
+    const size_t n = webHead(head, sizeof(head), w.req.status(), type, len, route == WebRequest::ROUTE_PAGE);
+    if (sendAll(w.client, (const uint8_t *)head, n) && len > 0)
+        (void)sendAll(w.client, body, len);
+}
+
+void closeWeb(WebSlot &w)
+{
+    w.client.setConnectionTimeout(100); // el loop no espera más por un navegador que no cierra su lado
+    w.client.stop();
+    w.open = false;
+}
+
+void serveWeb()
+{
+    if (!netUp)
+        return;
+    for (WebSlot &w : web)
+    {
+        if (!w.open)
+        {
+            EthernetClient c = webServer.accept();
+            if (!c)
+                continue;
+            w.client = c;
+            uint32_t ip = 0;
+            for (int i = 0; ip == 0 && i < 5; i++)
+                ip = ipToU32(c.remoteIP());
+            w.req.begin(ip);
+            w.lastMs = millis();
+            w.open = true;
+        }
+        uint8_t buf[512];
+        bool done = false;
+        // Hasta 4 KB por vuelta: las teclas y la pantalla siguen atendidas durante la carga.
+        for (int k = 0; k < 8 && !done; k++)
+        {
+            const int avail = w.client.available();
+            if (avail <= 0)
+                break;
+            const int got = w.client.read(buf, (size_t)avail < sizeof(buf) ? (size_t)avail : sizeof(buf));
+            if (got <= 0)
+                break;
+            w.lastMs = millis();
+            done = w.req.feed(proto, buf, (size_t)got);
+        }
+        if (done)
+        {
+            answerWeb(w);
+            closeWeb(w);
+        }
+        else if (millis() - w.lastMs >= WEB_IDLE_MS)
+            closeWeb(w);
+    }
 }
 
 void serveDiscovery()
@@ -1040,6 +1166,7 @@ void loop()
 #endif
     PROF(0, netService());
     PROF(1, serveModbus());
+    serveWeb();
     PROF(2, serveDiscovery());
     PROF(3, serviceButtons());
     // Preparar (respaldo) y restaurar bloquean el loop unos segundos: la pantalla se actualiza antes.

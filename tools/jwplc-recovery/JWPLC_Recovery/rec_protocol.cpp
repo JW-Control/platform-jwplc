@@ -26,14 +26,16 @@ size_t replyNext(uint8_t *resp, uint8_t status, uint32_t next)
 }
 } // namespace
 
-size_t Protocol::handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, size_t cap)
+size_t Protocol::handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, size_t cap, bool web)
 {
     if (len < 1 || cap < STATUS_LEN)
         return 0;
+    if (web && (req[0] == FC_BEGIN || req[0] == FC_BOOT_APP) && !authorized(ip))
+        return reply(resp, req[0], ST_AUTH);
     switch (req[0])
     {
     case FC_BEGIN:
-        return onBegin(req, len, ip, resp);
+        return onBegin(req, len, ip, resp, web);
     case FC_BLOCK:
         return onBlock(req, len, ip, resp);
     case FC_END:
@@ -61,7 +63,7 @@ size_t Protocol::handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *re
     case FC_HIST_READ:
         return onHistRead(req, len, resp, cap);
     case FC_HIST_RESTORE:
-        return onHistRestore(req, len, ip, resp);
+        return onHistRestore(req, len, ip, resp, web);
     case FC_HIST_DELETE:
         return onHistDelete(req, len, resp);
     case FC_BOOT_APP:
@@ -124,7 +126,7 @@ void Protocol::accept()
     setPhase(_pending == PEND_RESTORE ? PH_RESTORING : PH_PREPARING);
 }
 
-size_t Protocol::onBegin(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp)
+size_t Protocol::onBegin(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, bool web)
 {
     if (len != BEGIN_LEN || memcmp(req + 1, "JWR1", 4) != 0)
         return reply(resp, FC_BEGIN, ST_FORMAT);
@@ -160,7 +162,7 @@ size_t Protocol::onBegin(const uint8_t *req, size_t len, uint32_t ip, uint8_t *r
     _pending = PEND_UPLOAD;
     _lastMs = _p.millis();
 
-    if (_p.takePermit(ip, up.fwSize, up.fwSha))
+    if (web ? _p.pinRequired() : _p.takePermit(ip, up.fwSize, up.fwSha))
     {
         accept();
         return reply(resp, FC_BEGIN, ST_OK);
@@ -410,7 +412,7 @@ size_t Protocol::onHistRead(const uint8_t *req, size_t len, uint8_t *resp, size_
     return st == ST_OK ? 6 + got : 6;
 }
 
-size_t Protocol::onHistRestore(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp)
+size_t Protocol::onHistRestore(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, bool web)
 {
     if (len != 3)
         return reply(resp, FC_HIST_RESTORE, ST_FORMAT);
@@ -427,6 +429,11 @@ size_t Protocol::onHistRestore(const uint8_t *req, size_t len, uint32_t ip, uint
     _restoreId = id;
     _reason = ST_OK;
     _pending = PEND_RESTORE;
+    if (web && _p.pinRequired())
+    {
+        accept();
+        return reply(resp, FC_HIST_RESTORE, ST_OK);
+    }
     _confirmMs = _p.millis();
     setPhase(PH_WAIT_OK);
     _p.askConfirm(ip, true, id, 0);

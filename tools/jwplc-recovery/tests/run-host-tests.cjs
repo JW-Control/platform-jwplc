@@ -14,6 +14,7 @@ const out = path.join(os.tmpdir(), `jwrec-host-${process.pid}${process.platform 
 const files = [
   path.join(here, 'rec_protocol_host_test.cpp'),
   path.join(src, 'rec_protocol.cpp'),
+  path.join(src, 'rec_http.cpp'),
   path.join(src, 'rec_sha256.cpp'),
 ];
 const base = ['-std=gnu++17', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-o', out, ...files];

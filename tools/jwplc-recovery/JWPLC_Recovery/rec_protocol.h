@@ -153,7 +153,9 @@ public:
     explicit Protocol(Platform &platform) : _p(platform) {}
 
     // Atiende una PDU (sin MBAP). Devuelve el largo de la respuesta en `resp` (>= 2), o 0 si no hay respuesta.
-    size_t handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, size_t cap);
+    // web: el pedido viene de la página web (A22-7). Con PIN propio, subir, restaurar y salir piden el PIN y no hace
+    // falta OK en la placa. Con el PIN de fábrica, subir y restaurar piden OK en la placa.
+    size_t handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, size_t cap, bool web = false);
     // Tiempos y operaciones largas. Llamar en cada vuelta del loop.
     void tick();
 
@@ -179,14 +181,14 @@ private:
         PEND_RESTORE,
     };
 
-    size_t onBegin(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);
+    size_t onBegin(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, bool web);
     size_t onBlock(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);
     size_t onEnd(uint32_t ip, uint8_t *resp);
     size_t onStatus(uint8_t *resp);
     size_t onCancel(uint32_t ip, uint8_t *resp);
     size_t onHistList(const uint8_t *req, size_t len, uint8_t *resp, size_t cap);
     size_t onHistRead(const uint8_t *req, size_t len, uint8_t *resp, size_t cap);
-    size_t onHistRestore(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);
+    size_t onHistRestore(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, bool web);
     size_t onHistDelete(const uint8_t *req, size_t len, uint8_t *resp);
     size_t onBootApp(uint8_t *resp);
     size_t onAuth(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);
