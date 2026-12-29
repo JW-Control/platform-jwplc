@@ -33,6 +33,7 @@ namespace
         uint8_t parent[JWPLC_UI_MENU_MAX_DEPTH];      // SUBMENU abierto por nivel
         uint8_t selected[JWPLC_UI_MENU_MAX_DEPTH];    // posición entre los hijos
         uint8_t scroll[JWPLC_UI_MENU_MAX_DEPTH];
+        uint32_t scrollKey; // BAR: lo último dibujado en la barra de desplazamiento (0 = nada)
         bool editing;
         float editFloat;
         int32_t editInt;
@@ -1953,6 +1954,47 @@ namespace
         m.cacheValid |= (uint16_t)(1u << row);
     }
 
+    // Barra de desplazamiento en el margen derecho (3 px), sólo si hay más opciones que filas. El tramo claro es la
+    // parte visible de la lista. No pisa las filas: sólo se redibuja al cambiar el scroll o la cantidad de opciones.
+    uint32_t barScrollKey(const MenuRuntime &m)
+    {
+        const uint8_t count = childCount(m, currentParent(m));
+        const uint8_t rows = visibleRows(m);
+        if (rows == 0 || count <= rows)
+            return 0;
+        return ((uint32_t)count << 16) | ((uint32_t)rows << 8) | m.scroll[level(m)];
+    }
+
+    void barDrawScroll(JWPLC_TFTClass &tft, MenuRuntime &m)
+    {
+        const JWPLC_UIMenuBar &b = m.def.bar;
+        const BarLayout L = barLayout(m, currentParent(m));
+        const uint32_t key = barScrollKey(m);
+        const uint32_t before = m.scrollKey;
+        m.scrollKey = key;
+        if (b.margin < 5 || L.rows == 0)
+            return;
+        const int16_t bx = (int16_t)(m.def.x + m.def.width - 5);
+        const int16_t trackH = (int16_t)((L.rows - 1) * L.step + L.rowH);
+        if (key == 0)
+        {
+            if (before != 0)
+                tft.fillRect(bx, L.top, 3, trackH, m.def.colors.background);
+            return;
+        }
+        const int16_t count = (int16_t)childCount(m, currentParent(m));
+        int16_t thumb = (int16_t)((int32_t)trackH * L.rows / count);
+        if (thumb < 12)
+            thumb = 12;
+        const int16_t ty = (int16_t)(L.top + (int32_t)(trackH - thumb) * m.scroll[level(m)] / (count - L.rows));
+        const int16_t end = (int16_t)(L.top + trackH);
+        if (ty > L.top)
+            tft.fillRect(bx, L.top, 3, (int16_t)(ty - L.top), b.line);
+        tft.fillRect(bx, ty, 3, thumb, b.accent);
+        if (ty + thumb < end)
+            tft.fillRect(bx, (int16_t)(ty + thumb), 3, (int16_t)(end - ty - thumb), b.line);
+    }
+
     void barDrawFull(JWPLC_TFTClass &tft, MenuRuntime &m)
     {
         tft.fillRect(m.def.x, m.def.y, m.def.width, m.def.height, m.def.colors.background);
@@ -1960,6 +2002,8 @@ namespace
         const uint8_t rows = visibleRows(m);
         for (uint8_t r = 0; r < rows; ++r)
             barDrawRow(tft, m, r);
+        m.scrollKey = 0;
+        barDrawScroll(tft, m);
         barDrawFooter(tft, m);
         m.fullDirty = false;
         m.dirtyRows = 0;
@@ -2012,6 +2056,8 @@ namespace
                     barDrawRow(tft, m, r);
             }
             m.dirtyRows = 0;
+            if (m.scrollKey != barScrollKey(m))
+                barDrawScroll(tft, m);
             if (m.footerDirty || m.footerKey != barFooterKey(m))
                 barDrawFooter(tft, m);
             return;

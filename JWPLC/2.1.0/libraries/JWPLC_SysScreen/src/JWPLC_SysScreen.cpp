@@ -2,11 +2,13 @@
 
 #include <JWPLC_Display.h>
 #include <JWPLC_Display_Geometry.h>
+#include <JWPLC_UI_SystemHooks.h>
 #include <JWPLC_Ethernet.h>
 #include <JWPLC_GlobalPeripherals.h>
 #include <JWPLC_SysConfig.h>
 #include <esp_heap_caps.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 
@@ -1181,10 +1183,29 @@ bool JWPLC_SysScreenClass::begin()
     return started;
 }
 
+// A22: CONFIG estándar. JWPLC_Display lo llama en cada refresco (tarea del sistema, después del setup()): arranca CONFIG
+// si el programa no lo hizo y la atiende aunque el loop() del sketch esté ocupado.
+void jwplcSysScreenAutoService()
+{
+    JWPLC_SysScreen.begin();
+    JWPLC_SysScreen.service();
+}
+
 void JWPLC_SysScreenClass::service()
 {
     if (!started)
         return;
+    // El HAL de OpenPLC y los sketches anteriores la llaman también desde el loop(): el que llega mientras otro la
+    // atiende se retira.
+    static std::atomic_flag busy = ATOMIC_FLAG_INIT;
+    if (busy.test_and_set(std::memory_order_acquire))
+        return;
+    serviceOnce();
+    busy.clear(std::memory_order_release);
+}
+
+void JWPLC_SysScreenClass::serviceOnce()
+{
 
     if (pending != PENDING_NONE && (int32_t)(millis() - pendingAt) >= 0)
     {

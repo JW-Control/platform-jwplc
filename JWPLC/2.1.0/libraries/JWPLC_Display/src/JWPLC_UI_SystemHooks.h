@@ -15,6 +15,8 @@ extern "C"
 class JWPLC_TFTClass;
 
 bool jwplcSysScreenAvailable();
+// A22: una vez por refresco del display, en la tarea del sistema y sin el bus SPI tomado (JWPLC_SysScreen.cpp).
+void jwplcSysScreenAutoService();
 void jwplcSysScreenEnter();
 void jwplcSysScreenExit();
 // Teclas (sin bus SPI). true = salir a la IDLE.

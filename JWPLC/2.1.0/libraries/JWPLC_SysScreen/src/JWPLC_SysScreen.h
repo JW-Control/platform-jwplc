@@ -8,7 +8,8 @@
 // Lo editado es un borrador hasta «Guardar». Red y RTU se guardan en la NVS "jwcfg" (JWPLC_SysConfig) y reinician el
 // PLC; pantalla y reloj se aplican sin reiniciar. Lo que cambia algo pide el PIN de administrador (de fábrica 0000).
 //
-// Uso (lo hace el HAL de OpenPLC del VPP; en un sketch de Arduino, igual):
+// Es estándar en la v2 y la v3, igual que la IDLE: no hay que escribir nada en el sketch (JWPLC_Display_Auto.h).
+// Los programas que ya la llaman a mano, como el HAL de OpenPLC del VPP, siguen valiendo:
 //   JWPLC_SysScreen.begin();      // en el arranque
 //   JWPLC_SysScreen.service();    // en el loop: acciones, reinicios y textos de «Estado»
 #pragma once
@@ -37,6 +38,9 @@ public:
     // A22: duración de un ciclo del programa en µs y límite (periodo configurado; 0 = sin límite). Sin llamadas,
     // DIAGNOSTICO > TIEMPO DE CICLO muestra N/D.
     void noteCycle(uint32_t cycleUs, uint32_t limitUs = 0);
+
+private:
+    void serviceOnce();
 };
 
 extern JWPLC_SysScreenClass JWPLC_SysScreen;
