@@ -73,6 +73,8 @@ hecho desde el propio `loop()` no se parte.
 
 ## Núcleo 1 (29/12, banco)
 
-Con la tarea de pantalla en el núcleo 1, prioridad 2 (4ea4fe92), y el banco completo (JW-Bus, TCP y WiFi, 300 s): la pérdida WiFi bajó de
-12,0 % a 4,48 % (v2: 4,1 %), y el bus y el TCP quedaron igual. A cambio, el hueco máximo de `loop()` subió de 16,3 a 157,9 ms. Causa sin
-confirmar; se prueba `JWPLC_TFT_FRAME_PRIO=1` antes de cambiar el valor de fábrica.
+La tarea de pantalla va en el núcleo 1, prioridad 2 (4ea4fe92), por decisión del propietario. No es por el WiFi: con el banco completo
+(JW-Bus, TCP y WiFi, 300 s) la pérdida fue 12,0 % y 2,05 % en el núcleo 0 y 4,48 % en el núcleo 1; varía con la red. Bus y TCP, iguales.
+
+Pendiente: en el núcleo 1 el hueco máximo de `loop()` fue 157,9 ms (una corrida); en el 0, 16,3 ms. Causa sin confirmar. La segunda corrida en
+el núcleo 0 (11,6 ms) no sirve para comparar: la microSD no montó. No se cambia la prioridad hasta ver el detalle de los huecos.
