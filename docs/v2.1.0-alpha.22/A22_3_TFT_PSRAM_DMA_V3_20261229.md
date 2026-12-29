@@ -60,3 +60,13 @@ dibujar solo toma el candado del búfer. Dibujar ya no detiene la red. En la v2 
 
 Medidas para el banco: `jwplcFrameStats()` (`JWPLC_TFT_Frame.h`) da rectángulos, píxeles, errores de DMA, avisos de FIFO
 vacío, mayor tiempo de bus y mayor tiempo con el candado de dibujo.
+
+## Resultado en placa y pausa de CPU (29/12, tarde)
+
+Hilo del banco, `Prueba_V3_FrameDMA`, ~3 min en 2261b0a0: DMA activo, 0 errores, 0 vaciados del FIFO, bus ≤ 1,01 ms, FRAM 7 877
+ciclos de 256 B sin errores. Imagen confirmada por el propietario en IDLE, USER y CONFIG.
+
+Quedaba un hueco del `loop()` de ~22 ms al entrar a CONFIG y ~11 ms al cambiar de página USER: es CPU escribiendo en la PSRAM. Ahora
+`JWPLC_TFT_Frame` cede el paso cada 1,5 ms de dibujo seguido (`jwplcSystemPause()`), sin soltar el candado y leyendo las entradas en su
+período. En el simulador, forzando ~22 pausas por página, las 9 capturas de CONFIG son idénticas. Falta medir el hueco en placa. Un dibujo
+hecho desde el propio `loop()` no se parte.

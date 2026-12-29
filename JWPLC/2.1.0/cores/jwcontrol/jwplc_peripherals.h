@@ -62,6 +62,9 @@ const JWPLC_RTCState* jwplcGetRTCState(void);
 void jwplcSystemInitState(void);
 void jwplcSystemSetIOReady(bool ready);
 void jwplcSystemScanIO(void);
+// Pausa dentro de un trabajo largo de la tarea del sistema (dibujar una página entera): deja correr al loop() y sigue leyendo
+// las entradas en su período. Fuera de esa tarea no hace nada y devuelve false.
+bool jwplcSystemPause(void);
 void jwplcSystemTickRTC(void);
 void jwplcSystemDisplayHook(void);
 

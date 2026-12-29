@@ -13,6 +13,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "jwplc_peripherals.h"
 #include "jwplc_spi_bus.h"
 #include "tft_setup.h"
 
@@ -62,6 +63,28 @@ int32_t s_x = 0, s_y = 0;
 bool s_ram = false;
 bool s_half = false;
 uint8_t s_first = 0;
+
+// Dibujar una página entera en la PSRAM ocupa ~20 ms de CPU. La tarea del sistema tiene más prioridad que el loop() y comparte su
+// núcleo: cada SLICE_US de dibujo seguido le cede el paso. El candado no se suelta, así nadie dibuja en medio de la página.
+constexpr uint32_t SLICE_US = 1500;
+constexpr uint32_t SLICE_WORK = 1024; // píxeles (más un costo fijo por tramo) entre miradas al reloj
+uint32_t g_work = 0;
+uint32_t g_sliceStart = 0;
+
+inline void drawn(uint32_t pixels)
+{
+    g_work += pixels + 16;
+    if (g_work < SLICE_WORK)
+    {
+        return;
+    }
+    g_work = 0;
+    if ((uint32_t)(micros() - g_sliceStart) >= SLICE_US)
+    {
+        jwplcSystemPause();
+        g_sliceStart = micros();
+    }
+}
 
 inline uint16_t swap16(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
 
@@ -153,6 +176,7 @@ void putFill(uint16_t wire, uint32_t n)
         {
             *(uint16_t *)q = wire;
         }
+        drawn(run.visible);
     }
 }
 
@@ -569,11 +593,17 @@ void jwplcFramePixels(const void *data, uint32_t len, bool hostOrder)
             }
         }
         src += taken * 2;
+        drawn(run.visible);
     }
 }
 
 bool jwplcFrameLock(uint32_t timeoutMs)
 {
+    // Una página completa retiene el candado unos 40 ms: un dibujo del loop() espera su turno en vez de perderse.
+    if (timeoutMs != 0 && timeoutMs < 200)
+    {
+        timeoutMs = 200;
+    }
     const TickType_t ticks = timeoutMs == 0xFFFFFFFFUL ? portMAX_DELAY : pdMS_TO_TICKS(timeoutMs);
     return xSemaphoreTake(g_lock, ticks) == pdTRUE;
 }

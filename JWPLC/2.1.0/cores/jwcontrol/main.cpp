@@ -416,6 +416,26 @@ void loop1Task(void *pvParameters)
   }
 }
 
+static uint32_t g_lastIoScan = 0;
+
+bool jwplcSystemPause(void)
+{
+  if (jwplcSystemTaskHandle == NULL || xTaskGetCurrentTaskHandle() != jwplcSystemTaskHandle)
+  {
+    return false;
+  }
+  vTaskDelay(1);
+#if !defined(JWPLC_RECOVERY_BUILD)
+  const uint32_t now = millis();
+  if ((uint32_t)(now - g_lastIoScan) >= getJWPLCIoScanPeriod_ms())
+  {
+    g_lastIoScan = now;
+    jwplcSystemScanIO();
+  }
+#endif
+  return true;
+}
+
 void jwplcSystemTask(void *pvParameters)
 {
   if (initSemaphore != NULL)
@@ -442,7 +462,6 @@ void jwplcSystemTask(void *pvParameters)
     vTaskDelay(pdMS_TO_TICKS(getJWPLCSystemTaskSleep_ms()));
   }
 #else
-  uint32_t lastIoScan = 0;
   uint32_t lastRtcTick = 0;
   uint32_t lastEthernetTick = 0;
   uint32_t lastDisplayTick = 0;
@@ -457,9 +476,9 @@ void jwplcSystemTask(void *pvParameters)
 
     uint32_t now = millis();
 
-    if ((uint32_t)(now - lastIoScan) >= getJWPLCIoScanPeriod_ms())
+    if ((uint32_t)(now - g_lastIoScan) >= getJWPLCIoScanPeriod_ms())
     {
-      lastIoScan = now;
+      g_lastIoScan = now;
 
       if (g_h3e0b_enabled)
       {
