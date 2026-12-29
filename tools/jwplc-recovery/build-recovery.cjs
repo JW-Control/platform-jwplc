@@ -111,6 +111,12 @@ if (size > max) {
   process.exit(1);
 }
 
+// JWPLC_OTA busca esta marca en la recuperación grabada antes de pedirle que instale (JWPLC_OtaRecord.h).
+if (!fs.readFileSync(bin).includes('JWREC-CAP-OTA1')) {
+  console.error('Falta la marca JWREC-CAP-OTA1: JWPLC_OTA no reconocería esta recuperación.');
+  process.exit(1);
+}
+
 if (install) {
   fs.copyFileSync(bin, DEST);
   console.log(`Instalado en ${path.relative(ROOT, DEST)}`);

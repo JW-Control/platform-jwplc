@@ -26,6 +26,7 @@
 
 #include "rec_history.h"
 #include "rec_http.h"
+#include "rec_ota.h"
 #include "rec_page.h"
 #include "rec_protocol.h"
 
@@ -503,7 +504,7 @@ bool sendAll(EthernetClient &client, const uint8_t *data, size_t len)
 void answerWeb(WebSlot &w)
 {
     char head[256];
-    char info[160];
+    char info[192];
     const uint8_t *body = nullptr;
     size_t len = 0;
     const char *type = "application/octet-stream";
@@ -522,10 +523,12 @@ void answerWeb(WebSlot &w)
         static const char MODEL[] = "JWPLC Basic v2";
 #endif
         type = "application/json";
+        // La marca «ota» también tiene que quedar dentro del binario: JWPLC_OTA la busca en esta partición antes de
+        // reiniciar aquí. build-recovery.cjs comprueba que esté.
         len = (size_t)snprintf(info, sizeof(info),
-                               "{\"recuperacion\":1,\"placa\":\"%s\",\"chip\":%u,\"max\":%lu,\"pin\":%s}", MODEL,
+                               "{\"recuperacion\":1,\"placa\":\"%s\",\"chip\":%u,\"max\":%lu,\"pin\":%s,\"ota\":\"%s\"}", MODEL,
                                (unsigned)CONFIG_IDF_FIRMWARE_CHIP_ID, (unsigned long)platform.app0Capacity(),
-                               platform.pinRequired() ? "true" : "false");
+                               platform.pinRequired() ? "true" : "false", JWPLC_OTA_RECOVERY_MARK);
         body = (const uint8_t *)info;
     }
     else if (route == WebRequest::ROUTE_API)
@@ -617,7 +620,10 @@ void serveDiscovery()
 // ---------------------------------------------------------------- menú (lo arma el loop; la pantalla solo dibuja)
 void formatEntry(MenuRow &r, const HistEntry &e, bool current)
 {
-    snprintf(r.title, sizeof(r.title), "%.20s v%u", e.project, (unsigned)e.version); // 12 px por letra
+    if (e.flags & HFLAG_OTA)
+        snprintf(r.title, sizeof(r.title), "%.23s", e.project); // el nombre ya trae la versión
+    else
+        snprintf(r.title, sizeof(r.title), "%.20s v%u", e.project, (unsigned)e.version); // 12 px por letra
     char date[20] = "SIN FECHA";
     if (e.unix != 0)
     {
@@ -626,7 +632,10 @@ void formatEntry(MenuRow &r, const HistEntry &e, bool current)
         snprintf(date, sizeof(date), "%04u/%02u/%02u %02u:%02u", dt.year, dt.month, dt.day, dt.hour, dt.minute);
     }
     snprintf(r.info, sizeof(r.info), "%s  %lu KB%s", date, (unsigned long)((e.fwSize + 1023) / 1024),
-             current ? "  EN EL PLC" : (e.flags & HFLAG_USB) ? "  POR USB" : "");
+             current                    ? "  EN EL PLC"
+             : (e.flags & HFLAG_USB) ? "  POR USB"
+             : (e.flags & HFLAG_OTA) ? "  POR OTA"
+                                     : "");
     r.tone = current ? COL_GREEN : COL_TEXT;
 }
 
@@ -1117,6 +1126,71 @@ void serviceScreen(bool enter)
     JWPLC_TFT.endBatch();
 }
 
+// ---------------------------------------------------------------- instalación por OTA (rec_ota.h)
+class EspOtaHost : public OtaHost
+{
+public:
+    bool load(jwota::Record &r) override
+    {
+        Preferences nvs;
+        if (!nvs.begin(JWPLC_OTA_NVS_NAMESPACE, true))
+            return false;
+        const bool ok = nvs.isKey(JWPLC_OTA_NVS_KEY) && nvs.getBytesLength(JWPLC_OTA_NVS_KEY) == sizeof(r) &&
+                        nvs.getBytes(JWPLC_OTA_NVS_KEY, &r, sizeof(r)) == sizeof(r);
+        nvs.end();
+        r.name[sizeof(r.name) - 1] = 0;
+        r.prevName[sizeof(r.prevName) - 1] = 0;
+        if (ok)
+            strlcpy(_name, r.name, sizeof(_name));
+        return ok;
+    }
+    bool save(const jwota::Record &r) override
+    {
+        REC_LOGF("[REC] OTA: etapa %u, intento %u, motivo %u\r\n", r.stage, r.tries, r.reason);
+        Preferences nvs;
+        if (!nvs.begin(JWPLC_OTA_NVS_NAMESPACE, false))
+            return false;
+        const bool ok = nvs.putBytes(JWPLC_OTA_NVS_KEY, &r, sizeof(r)) == sizeof(r);
+        nvs.end();
+        return ok;
+    }
+    uint8_t app0State() override { return platform.app0State(); }
+    uint16_t currentId() override { return platform.history.currentId(); }
+    bool histReady() override { return platform.history.ready(); }
+    uint8_t import(const jwota::Record &r, uint16_t &newId, uint16_t &prevId) override
+    {
+        return platform.history.importOta(
+            r, esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr), newId, prevId);
+    }
+    uint8_t restore(uint16_t id) override { return platform.histRestore(id); }
+    void show(uint8_t stage) override
+    {
+        if (!tftReady || !JWPLC_TFT.beginBatch(200))
+            return;
+        const bool back = stage == jwota::STAGE_ROLLED_BACK;
+        JWPLC_TFT.fillRect(0, HEADER_H, 320, (int16_t)(screenH - HEADER_H), JWPLC_TFT_BLACK);
+        header(back ? "VOLVIENDO" : "ACTUALIZANDO", "NO APAGAR", true);
+        text(TEXT_X, LIST_Y + 8, back ? "A LA VERSION ANTERIOR" : _name, back ? COL_AMBER : COL_ACCENT, JWPLC_TFT_BLACK, 2);
+        text(TEXT_X, LIST_Y + 32,
+             back                               ? "LA VERSION NUEVA NO ARRANCO"
+             : stage == jwota::STAGE_REQUESTED ? "PASO 1 DE 2: GUARDANDO COPIA DE LA ACTUAL"
+                                               : "PASO 2 DE 2: INSTALANDO LA NUEVA",
+             COL_MUTED, JWPLC_TFT_BLACK, 1);
+        text(TEXT_X, LIST_Y + 50, "EL EQUIPO ARRANCA SOLO AL TERMINAR", COL_TEXT, JWPLC_TFT_BLACK, 1);
+        JWPLC_TFT.endBatch();
+    }
+
+private:
+    char _name[24] = "";
+};
+
+// true si hay que arrancar app0 ya, sin pasar por la lista.
+bool serviceOta()
+{
+    EspOtaHost host;
+    return runOta(host, esp_reset_reason() != ESP_RST_SW) == OTA_BOOT && platform.app0State() != APP0_EMPTY && platform.bootApp0();
+}
+
 } // namespace
 
 void setup()
@@ -1133,9 +1207,6 @@ void setup()
     platform.history.begin();
     if (JWPLC_SysConfig.takeProgramsRequest()) // consume la marca: la lista de programas es la pantalla de inicio
         REC_LOGF("[REC] pedido del programa: abrir Programas\r\n");
-    loadNetConfig();
-    startNet();
-
     JWPLC_Buttons.clearPendingInput();
     tftReady = JWPLC_TFT.begin(100);
     const int16_t h = tftReady ? JWPLC_TFT.height() : 0;
@@ -1148,6 +1219,14 @@ void setup()
     }
     REC_LOGF("[REC] TFT %s %dx%d, %u filas de historial\r\n", tftReady ? "lista" : "NO RESPONDE",
              tftReady ? JWPLC_TFT.width() : 0, h, visibleRows);
+    if (serviceOta())
+    {
+        REC_LOGF("[REC] OTA: arranca el programa\r\n");
+        delay(50);
+        esp_restart();
+    }
+    loadNetConfig();
+    startNet();
     buildMenu();
     ui.histReady = platform.history.ready();
     serviceScreen(true);

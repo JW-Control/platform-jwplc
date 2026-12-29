@@ -95,14 +95,14 @@ function sha256(d){
 const ascii=s=>s.replace(/ñ/g,'ni').replace(/Ñ/g,'NI').normalize('NFD').replace(/[^\x20-\x7e]|["\\]/g,'').slice(0,32);
 const D2=n=>String(n).padStart(2,'0');
 function date(u){if(!u)return'sin fecha';const d=new Date(u*1000);return d.getUTCFullYear()+'/'+D2(d.getUTCMonth()+1)+'/'+D2(d.getUTCDate())+' '+D2(d.getUTCHours())+':'+D2(d.getUTCMinutes())}
-const kb=n=>Math.ceil(n/1024)+' KB',name=e=>e.name+' v'+e.v;
+const kb=n=>Math.ceil(n/1024)+' KB',name=e=>e.ota?e.name:e.name+' v'+e.v;
 async function load(){
   hist=[];sd=true;app=(await status()).app;
   for(let from=0;;){
     const r=await ask([0x69,from]);
     if(r[1]===9){sd=false;return}
     if(r[1])throw new Err(r[1]);
-    let o=4;for(let i=0;i<r[3];i++){const l=r[o+17];hist.push({id:r[o]<<8|r[o+1],unix:u32(r,o+2),size:u32(r,o+6),v:r[o+14]<<8|r[o+15],usb:r[o+16]&2,cur:r[o+16]&4,name:new TextDecoder().decode(r.subarray(o+18,o+18+l))});o+=18+l}
+    let o=4;for(let i=0;i<r[3];i++){const l=r[o+17];hist.push({id:r[o]<<8|r[o+1],unix:u32(r,o+2),size:u32(r,o+6),v:r[o+14]<<8|r[o+15],usb:r[o+16]&2,ota:r[o+16]&8,cur:r[o+16]&4,name:new TextDecoder().decode(r.subarray(o+18,o+18+l))});o+=18+l}
     from+=r[3];if(!r[3]||from>=r[2])return}
 }
 const current=()=>hist.find(e=>e.cur);
@@ -140,7 +140,7 @@ function home(){
     el('label',{c:'f'},el('span',null,'Elegir archivo .bin de este dispositivo'),el('span',{c:'go'},'>'),file),
     el('h2',null,sd?'VERSIONES ANTERIORES EN LA microSD ('+others.length+')':'microSD'),
     ...(!sd?[el('p',{c:'am'},'No hay microSD o no se puede leer. Se puede cargar un archivo, pero no se guardará copia.')]:
-      others.length?others.map(e=>el('button',{onclick:()=>review({e})},el('span',null,name(e),el('div',{c:'m'},date(e.unix)+' · '+kb(e.size)+(e.usb?' · cargado por USB':''))),el('span',{c:'go'},'>'))):[el('p',{c:'m'},'Aún no hay versiones guardadas.')]),
+      others.length?others.map(e=>el('button',{onclick:()=>review({e})},el('span',null,name(e),el('div',{c:'m'},date(e.unix)+' · '+kb(e.size)+(e.usb?' · cargado por USB':e.ota?' · llegó por OTA':''))),el('span',{c:'go'},'>'))):[el('p',{c:'m'},'Aún no hay versiones guardadas.')]),
     el('p',{c:'m'},'Las salidas están apagadas mientras el equipo está en recuperación.'))}
 async function pick(f){
   const bad=t=>view(PATH()+' > ARCHIVO','NO SE PUEDE CARGAR','',true,el('p',null,f.name),el('p',{c:'am'},t),nav(el('button',{onclick:home,autofocus:''},'Volver')));

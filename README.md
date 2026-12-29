@@ -159,7 +159,7 @@ Alpha 19 conecta el JWPLC Basic a la red de la planta y a internet. Las descarga
   y rango, alarmas con reconocimiento, tendencias con CSV y la pantalla en vivo con la botonera. Sin clave de
   fábrica: el primer ingreso pide el código de 6 dígitos del equipo.
 - **Protocolos de internet:** `JWPLC_NTP` (hora exacta con zona horaria), `JWPLC_MQTT` (publicar, suscribirse,
-  último deseo y MQTTS), `JWPLC_HTTP` (GET/POST y HTTPS para webhooks y APIs) y `JWPLC_MDNS` (`equipo.local`). Todos
+  último deseo y MQTTS), `JWPLC_HTTP` (GET/POST y HTTPS para webhooks y APIs), `JWPLC_OTA` (actualizar el programa por la red) y `JWPLC_MDNS` (`equipo.local`). Todos
   trabajan en una tarea aparte: el `loop()` nunca espera a la red.
 - **JW Cloud** (`JWPLC_Cloud` sobre `JWPLC_TLS`): variables y alarmas en la app desde cualquier lugar, con conexión
   cifrada persistente y muestras guardadas mientras no hay red.
