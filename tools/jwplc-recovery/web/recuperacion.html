@@ -206,16 +206,22 @@ async function send(stream,d,cb){
     if(r[1]===0)bad=0;
     o=u32(r,2);if(cb)cb(o)}
 }
-// Tras el reinicio: si vuelve a responder la recuperación, el programa no arrancó.
+// Tras el reinicio: si responde la recuperación, «inicio» dice si es la misma sesión (aún no se reinició) o una nueva.
 async function boot(id,j,li){
-  await wait(3000);let panel=false;
+  await wait(3000);let panel=false,same=false;
+  const back=async(h,a,b)=>{onbeforeunload=null;await load().catch(()=>{});view(PATH(),h,'',true,el('p',{c:'am'},a),el('p',null,b),nav(el('button',{c:'y',onclick:start,autofocus:''},'Volver a PROGRAMAS')))};
   for(let t=Date.now();Date.now()-t<30000;await wait(1000)){
-    const c=new AbortController(),k=setTimeout(()=>c.abort(),2500);
+    const c=new AbortController(),k=setTimeout(()=>c.abort(),2500);let q=null;
     try{const r=await fetch('/info',{signal:c.signal});
-      if(r.ok&&(r.headers.get('content-type')||'').includes('json')&&(await r.json()).recuperacion)throw new Err(-1);
-      panel=true;break}
-    catch(e){if(e.code===-1){onbeforeunload=null;await load().catch(()=>{});return view(PATH(),'EL PROGRAMA NO ARRANCO','',true,el('p',{c:'am'},'El equipo volvió a recuperación por sí solo.'),el('p',null,'Elija otra versión: las copias de la microSD siguen ahí.'),nav(el('button',{c:'y',onclick:start,autofocus:''},'Volver a PROGRAMAS')))}}
-    finally{clearTimeout(k)}}
+      if(r.ok&&(r.headers.get('content-type')||'').includes('json'))q=await r.json();
+      if(!q||!q.recuperacion){panel=true;same=false;break}}
+    catch(e){same=false;continue}
+    finally{clearTimeout(k)}
+    same=q.inicio===info.inicio;
+    if(same)continue;
+    if(q.app===2)return back('EL PROGRAMA NO ARRANCO','El equipo volvió a recuperación por sí solo.','Elija otra versión: las copias de la microSD siguen ahí.');
+    return back('SIGUE EN RECUPERACION','El equipo se reinició y volvió a recuperación, pero el programa no está marcado con falla.','Puede intentar arrancarlo de nuevo. Dato para soporte: reinicio '+q.rst+'.')}
+  if(same)return back('EL EQUIPO NO SE REINICIO','Aceptó el pedido, pero sigue en la misma sesión de recuperación.','Inténtelo otra vez o apague y encienda el equipo.');
   onbeforeunload=null;if(id!==run)return;li.forEach(e=>{e.className='ok';e.firstChild.textContent='✓ '});
   view(info.placa,'LISTO','',false,el('p',{c:'ok'},j.e?name(j.e)+' restaurado.':j.boot?'El equipo salió de recuperación.':(j.n||'Programa')+' cargado.'),
     el('p',null,panel?'El programa ya está en marcha.':'El equipo ya no está en recuperación. Compruebe en su pantalla que el programa está en marcha.'),panel?nav(el('button',{c:'y',onclick:()=>location.reload(),autofocus:''},'Abrir la página del equipo')):null)}

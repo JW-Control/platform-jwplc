@@ -26,6 +26,9 @@ A22_7_PLACA=PENDING
 Corregido el 29/12: si el programa nunca había usado la red (sin `jwnet` en la NVS), la recuperación no leía `jwcfg` y trataba el
 PIN propio como de fábrica. Visto en placa (v3) y reproducido en el simulador; también afecta a la v2 (su `.bin` se regenera al cierre).
 
+Tras «Volver al programa», la página distingue tres casos con `inicio`, `app` y `rst` de `/info`: el equipo no se reinició, el programa
+no arrancó (`app` = 2) o se reinició y volvió a recuperación sin marca de falla (`rst` = `esp_reset_reason()`).
+
 Queda un hueco conocido: el puerto 502 sigue aceptando cargas sin PIN (decisión del 08/12). La regla de la web no lo cierra.
 
 La página rechaza antes de enviar: programas de otra placa, imágenes completas o de bootloader, y archivos que no caben.

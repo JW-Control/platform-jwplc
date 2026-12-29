@@ -1,6 +1,7 @@
 // Sirve la página de recuperación en la PC con el protocolo real (rec_protocol + rec_http) y una placa simulada.
 // Lo usa web-e2e.cjs; también sirve para verla a mano: rec_web_server <puerto> [pin=1234] [chip=9] [sd=0] [app=0|1|2]
-// [ok=ms] (pulsa OK en la placa) [vuelve=1] (el programa nuevo no arranca) [corta=N] (descarta la respuesta N de /api)
+// [ok=ms] (pulsa OK en la placa) [vuelve=1|2|3] (no arranca | arranca y pide
+// la recuperación | el equipo no se reinicia) [corta=N] (descarta la respuesta N de /api)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -99,7 +100,7 @@ int main(int argc, char **argv)
 {
     Placa b;
     int chip = 9, cut = 0, api = 0;
-    bool back = false;
+    int back = 0, inicio = 1;
     for (int i = 2; i < argc; i++)
     {
         const std::string a = argv[i], k = a.substr(0, a.find('=')), x = a.substr(a.find('=') + 1);
@@ -108,7 +109,7 @@ int main(int argc, char **argv)
         if (k == "sd") b.sd = x == "1";
         if (k == "app") b.app = (uint8_t)atoi(x.c_str());
         if (k == "ok") b.okMs = (uint32_t)atoi(x.c_str());
-        if (k == "vuelve") back = x == "1";
+        if (k == "vuelve") back = atoi(x.c_str());
         if (k == "corta") cut = atoi(x.c_str());
     }
     if (b.app == APP0_EMPTY) b.current = 0;
@@ -138,8 +139,10 @@ int main(int argc, char **argv)
             fflush(stdout);
             if (!back) return 0; // arrancó el programa: aquí ya no responde nadie
             b.restartAt = 0;
+            if (back == 1) b.app = APP0_ABORTED;
+            if (back == 3) continue;
+            inicio++;
             offUntil = ms() + 2500;
-            b.app = APP0_ABORTED;
             p.~Protocol();
             new (&p) Protocol(b);
         }
@@ -163,7 +166,8 @@ int main(int argc, char **argv)
                 if (r.route() == WebRequest::ROUTE_PAGE) body.assign((const char *)REC_PAGE_GZ, sizeof(REC_PAGE_GZ)), type = "text/html; charset=utf-8";
                 if (r.route() == WebRequest::ROUTE_API) body.assign((const char *)r.reply(), r.replyLen());
                 if (r.route() == WebRequest::ROUTE_INFO)
-                    type = "application/json", body = std::string("{\"recuperacion\":1,\"placa\":\"JWPLC Basic v") + (chip == 9 ? "3" : "2") +
+                    type = "application/json", body = std::string("{\"recuperacion\":1,\"rst\":3,\"inicio\":") + std::to_string(inicio) + ",\"app\":" +
+                           std::to_string(b.app) + ",\"placa\":\"JWPLC Basic v" + (chip == 9 ? "3" : "2") +
                            "\",\"chip\":" + std::to_string(chip) + ",\"max\":3670016,\"pin\":" + (b.pin.empty() ? "false}" : "true}");
                 char h[256];
                 const size_t hn = webHead(h, sizeof(h), r.status(), type.c_str(), body.size(), r.route() == WebRequest::ROUTE_PAGE);

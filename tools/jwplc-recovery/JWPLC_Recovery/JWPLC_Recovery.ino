@@ -506,7 +506,7 @@ bool sendAll(EthernetClient &client, const uint8_t *data, size_t len)
 void answerWeb(WebSlot &w)
 {
     char head[256];
-    char info[192];
+    char info[256];
     const uint8_t *body = nullptr;
     size_t len = 0;
     const char *type = "application/octet-stream";
@@ -527,8 +527,13 @@ void answerWeb(WebSlot &w)
         type = "application/json";
         // La marca «ota» también tiene que quedar dentro del binario: JWPLC_OTA la busca en esta partición antes de
         // reiniciar aquí. build-recovery.cjs comprueba que esté.
+        // «inicio» cambia en cada arranque: con él, «app» y «rst» la página sabe si el equipo no llegó a reiniciarse, si el
+        // programa no arrancó o si arrancó y se volvió a pedir la recuperación.
+        static const uint32_t bootId = esp_random();
         len = (size_t)snprintf(info, sizeof(info),
-                               "{\"recuperacion\":1,\"placa\":\"%s\",\"chip\":%u,\"max\":%lu,\"pin\":%s,\"ota\":\"%s\"}", MODEL,
+                               "{\"recuperacion\":1,\"inicio\":%lu,\"rst\":%u,\"app\":%u,\"placa\":\"%s\",\"chip\":%u,\"max\":%lu,"
+                               "\"pin\":%s,\"ota\":\"%s\"}",
+                               (unsigned long)bootId, (unsigned)esp_reset_reason(), (unsigned)platform.app0State(), MODEL,
                                (unsigned)CONFIG_IDF_FIRMWARE_CHIP_ID, (unsigned long)platform.app0Capacity(),
                                platform.pinRequired() ? "true" : "false", JWPLC_OTA_RECOVERY_MARK);
         body = (const uint8_t *)info;

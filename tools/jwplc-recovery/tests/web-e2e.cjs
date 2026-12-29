@@ -126,6 +126,15 @@ async function scene(browser, port, args, fn, viewport = { width: 760, height: 9
       check('tras el reinicio vuelve a pedir el PIN', true);
       check('sin restos', !(await text()).includes('undefined'));
     }),
+    // Volver al programa y que responda otra vez la recuperación sin que el programa haya fallado.
+    ...[[8806, 2, 'SIGUE EN RECUPERACION'], [8807, 3, 'EL EQUIPO NO SE REINICIO']].map(([port, how, want]) =>
+      scene(browser, port, ['vuelve=' + how], async ({ page, title }) => {
+        await title('PROGRAMAS');
+        await page.click('text=Volver al programa actual');
+        await title('¿ARRANCAR EL PROGRAMA?');
+        await page.click('nav >> text=Arrancar');
+        await title(want);
+      })),
     // El programa actual no arrancaba: intentarlo otra vez.
     scene(browser, 8805, ['app=2'], async ({ page, title, shot, out }) => {
       await title('PROGRAMAS');
