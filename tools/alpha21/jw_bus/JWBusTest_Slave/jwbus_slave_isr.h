@@ -57,6 +57,10 @@ static DRAM_ATTR bool respPrimera = false;
 static IRAM_ATTR uint16_t crc16(const uint8_t *p, uint8_t n)
 {
     uint16_t crc = 0xFFFF;
+#if JWB_CRC_TABLA
+    while (n--) crc = (uint16_t)((crc >> 8) ^ jwbCrcTabla.t[(crc ^ *p++) & 0xFF]);
+    return crc;
+#endif
     while (n--)
     {
         crc ^= *p++;
