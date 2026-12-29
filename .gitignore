@@ -27,6 +27,10 @@
 
 # Salidas de «Exportar binario compilado» del Arduino IDE dentro de los gates
 # (el hook savehex del package copia .bin/.elf/.map/sdkconfig a <sketch>/build/).
+/tools/alpha*/**/build/
+
+# Programas compilados para las pruebas de recuperación (arduino-cli --output-dir rec_v3_verN en la raíz del repo).
+/rec_v[0-9]*/
 
 /tools/jwplc-hmi-designer/tests/golden/*.actual.h
 
