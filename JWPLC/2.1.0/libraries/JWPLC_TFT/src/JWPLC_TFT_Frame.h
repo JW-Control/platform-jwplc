@@ -5,7 +5,7 @@
 // Cómo funciona:
 //   1. Con el búfer activo, TFT_eSPI no toca el bus: sus escrituras se decodifican (CASET, RASET y RAMWR, igual
 //      que el ST7789) y van a un búfer RGB565 de 320x240 en PSRAM (153 600 B).
-//   2. Al soltar el candado de dibujo se despierta la tarea «jwplcTFT» (núcleo 0). Compara cada fila tocada con
+//   2. Al soltar el candado de dibujo se despierta la tarea «jwplcTFT» (núcleo 1). Compara cada fila tocada con
 //      una segunda copia, que guarda lo que el panel ya muestra, y arma rectángulos solo con lo que cambió.
 //   3. Cada rectángulo se copia a un búfer de RAM interna (8 KB) y sale por GDMA a 80 MHz: 0,8 ms de bus como
 //      máximo, con la CPU libre. Entre rectángulos se suelta el bus SPI3, que también usa la FRAM.

@@ -24,6 +24,20 @@
 #include <soc/gdma_channel.h>
 #endif
 
+// Núcleo 1, junto al resto de la pantalla (regla del propietario, 29/12/2026): el 0 queda para el WiFi y su pila de red.
+// Prioridad 2: al terminar cada envío sigue sin esperar el turno del loop() (1), así suelta pronto el bus que comparte con
+// la FRAM. Mientras el GDMA envía, la tarea duerme y el loop() corre. Modbus TCP (3) y el JW-Bus (4) pasan antes.
+// Los tres valores se pueden cambiar al compilar, para el banco.
+#ifndef JWPLC_TFT_FRAME_CORE
+#define JWPLC_TFT_FRAME_CORE 1
+#endif
+#ifndef JWPLC_TFT_FRAME_PRIO
+#define JWPLC_TFT_FRAME_PRIO 2
+#endif
+#ifndef JWPLC_TFT_FRAME_DMA
+#define JWPLC_TFT_FRAME_DMA 1 // 0 = la CPU envía los píxeles
+#endif
+
 volatile bool jwplcFrameOn = false;
 
 namespace
@@ -506,7 +520,7 @@ void flushBeforeRestart()
 void frameTask(void *)
 {
 #if !defined(JWSIM)
-    g_stats.dma = dmaBegin();
+    g_stats.dma = JWPLC_TFT_FRAME_DMA && dmaBegin();
 #endif
     for (;;)
     {
@@ -651,9 +665,9 @@ bool jwplcFrameStart(uint16_t width, uint16_t height)
     g_lock = xSemaphoreCreateMutex();
     g_w = width;
     g_h = height;
-    // Núcleo 0 y prioridad baja: no le quita tiempo al programa del usuario ni a las tareas de red.
     if (g_frame == nullptr || g_shown == nullptr || g_bounce == nullptr || g_lock == nullptr ||
-        xTaskCreatePinnedToCore(frameTask, "jwplcTFT", 3072, nullptr, 2, &g_task, 0) != pdPASS)
+        xTaskCreatePinnedToCore(frameTask, "jwplcTFT", 3072, nullptr, JWPLC_TFT_FRAME_PRIO, &g_task,
+                                JWPLC_TFT_FRAME_CORE) != pdPASS)
     {
         heap_caps_free(g_frame);
         heap_caps_free(g_shown);

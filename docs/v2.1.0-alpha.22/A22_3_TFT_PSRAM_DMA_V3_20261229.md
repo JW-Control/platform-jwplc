@@ -31,7 +31,7 @@ borra y se redibuja todo, aunque parte de la pantalla sea igual. Eso lo resuelve
 ## 2. Cómo funciona (`JWPLC_TFT_Frame.h/.cpp`)
 
 1. TFT_eSPI dibuja en un búfer RGB565 de 320×240 en PSRAM. Ninguna escritura toca el bus.
-2. Una segunda copia guarda lo que el panel ya muestra. La tarea `jwplcTFT` (núcleo 0, prioridad 2) compara las filas
+2. Una segunda copia guarda lo que el panel ya muestra. La tarea `jwplcTFT` (núcleo 1, prioridad 2; hasta el 29/12 iba en el 0) compara las filas
    tocadas y arma rectángulos solo con lo distinto.
 3. Cada rectángulo pasa a un búfer de RAM interna de 8 KB y sale por GDMA a 80 MHz: 0,82 ms de bus como máximo. La
    CPU queda libre y entre rectángulos entra la FRAM, que comparte el SPI3.
