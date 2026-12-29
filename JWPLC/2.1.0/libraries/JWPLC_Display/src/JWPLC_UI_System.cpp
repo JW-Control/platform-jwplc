@@ -51,7 +51,8 @@ namespace
     {
         OVERLAY_NONE = 0,
         OVERLAY_CONFIRM,
-        OVERLAY_NOTICE
+        OVERLAY_NOTICE,
+        OVERLAY_ASK // pregunta pedida con systemAsk()
     };
 
     JWPLC_UIMenu g_pages[MAX_PAGES + 1];
@@ -85,6 +86,21 @@ namespace
     bool g_menuDirty = false;
     bool g_drawnLocked = true;
     int16_t g_drawnSecond = -1;
+
+    // Pregunta pedida con systemAsk() y tomada por la tarea de la pantalla.
+    volatile bool g_askRequested = false;
+    volatile uint8_t g_askAnswer = JWPLC_DisplayClass::SYSTEM_ASK_NONE;
+    volatile uint8_t g_askId = 0;
+    volatile uint16_t g_askSeconds = 60;
+    uint32_t g_askUntil = 0;
+    int16_t g_askLeft = -1;      // segundos ya dibujados
+    bool g_askOpened = false;    // la pantalla de sistema se abrió solo para preguntar
+
+    int16_t askLeft()
+    {
+        const int32_t ms = (int32_t)(g_askUntil - millis());
+        return ms > 0 ? (int16_t)((ms + 999) / 1000) : 0;
+    }
 
     // Aviso pedido por el proveedor (loop) y tomado por la tarea de la pantalla.
     volatile bool g_noticeRequested = false;
@@ -239,7 +255,7 @@ namespace
     void drawBox(JWPLC_TFTClass &t)
     {
         const int16_t x = 30, y = 36, w = 260, h = 96;
-        const bool confirm = g_overlay == OVERLAY_CONFIRM;
+        const bool confirm = g_overlay != OVERLAY_NOTICE;
         const uint16_t border = confirm ? C_CYAN : C_ORANGE;
         t.fillRoundRect(x, y, w, h, 6, C_CARD);
         t.drawRoundRect(x, y, w, h, 6, border);
@@ -326,6 +342,15 @@ namespace
         t.fillRect((int16_t)(x + 7), (int16_t)(y + 11), 2, 2, JWPLC_TFT_BLACK);
     }
 
+    // Barra del cuadro. Al abrirlo limpia la franja de la ruta: en la raíz no se dibuja ruta y ahí
+    // quedarían restos de lo que había debajo (la lista, USER o IDLE).
+    void bBoxHeader(JWPLC_TFTClass &t, const char *tag, uint16_t bg, uint16_t pathColor)
+    {
+        if (g_boxDirty)
+            t.fillRect(0, 31, SCREEN_W, 12, JWPLC_TFT_BLACK);
+        JWPLCUISysMenu::drawHeaderAs(g_page, t, tag, B_AMBER, bg, pathColor);
+    }
+
     void bDrawConfirm(JWPLC_TFTClass &t)
     {
         JWPLC_SysConfirmText ct;
@@ -337,7 +362,16 @@ namespace
         if (ct.verb == nullptr)
             ct.verb = "ACEPTAR";
 
-        JWPLCUISysMenu::drawHeaderAs(g_page, t, "CONFIRMAR", B_AMBER, B_BROWN, B_PATH_CONFIRM);
+        const bool ask = g_overlay == OVERLAY_ASK;
+        char tag[12] = "CONFIRMAR";
+        if (ask)
+        {
+            g_askLeft = askLeft();
+            snprintf(tag, sizeof(tag), "%2d S", g_askLeft);
+        }
+        bBoxHeader(t, tag, B_BROWN, B_PATH_CONFIRM);
+        if (ask && !g_boxDirty)
+            return; // solo cambió la cuenta
         const int16_t fy = JWPLC_DISPLAY_H - 30;
         t.fillRect(0, 43, SCREEN_W, fy - 43, JWPLC_TFT_BLACK);
 
@@ -374,13 +408,13 @@ namespace
         }
         char ok[24];
         snprintf(ok, sizeof(ok), "OK %s", ct.verb);
-        bFooter(t, "ESC VOLVER", ok, B_AMBER);
+        bFooter(t, ask ? "ESC RECHAZAR" : "ESC VOLVER", ok, B_AMBER);
         g_boxDirty = false;
     }
 
     void bDrawNotice(JWPLC_TFTClass &t)
     {
-        JWPLCUISysMenu::drawHeaderAs(g_page, t, "AVISO", B_AMBER, B_HEADER, B_SECONDARY);
+        bBoxHeader(t, "AVISO", B_HEADER, B_SECONDARY);
         const int16_t fy = JWPLC_DISPLAY_H - 30;
         t.fillRect(0, 43, SCREEN_W, fy - 43, JWPLC_TFT_BLACK);
         bText(t, B_X, 56, g_noticeTitle, B_TEXT, 2);
@@ -443,8 +477,14 @@ bool jwplcSysScreenAvailable()
     return g_available;
 }
 
+bool jwplcSysScreenAsking()
+{
+    return g_askRequested || g_overlay == OVERLAY_ASK;
+}
+
 void jwplcSysScreenEnter()
 {
+    g_askOpened = g_askRequested;
     JWPLCUISysMenu::setLocked(true);
     for (uint8_t i = 0; i <= g_count; ++i)
         JWPLCUISysMenu::reset(i);
@@ -464,6 +504,8 @@ void jwplcSysScreenExit()
         JWPLCUISysMenu::resolveConfirm(false);
     JWPLCUISysMenu::setLocked(true);
     memset(g_pinBuf, 0, sizeof(g_pinBuf));
+    if (g_overlay == OVERLAY_ASK)
+        g_askAnswer = JWPLC_DisplayClass::SYSTEM_ASK_REJECTED;
     g_overlay = OVERLAY_NONE;
 }
 
@@ -500,7 +542,22 @@ bool jwplcSysScreenInput()
 {
     const uint32_t now = millis();
 
-    if (g_noticeRequested)
+    if (g_askRequested)
+    {
+        g_askRequested = false;
+        g_confirmId = g_askId;
+        g_askUntil = now + (uint32_t)g_askSeconds * 1000u;
+        g_waitRelease = true; // una tecla que ya estaba apretada no contesta
+        openBox(OVERLAY_ASK);
+    }
+    if (g_overlay == OVERLAY_ASK && askLeft() == 0)
+    {
+        closeBox();
+        g_askAnswer = JWPLC_DisplayClass::SYSTEM_ASK_TIMEOUT;
+        return g_askOpened;
+    }
+
+    if (g_noticeRequested && g_overlay != OVERLAY_ASK)
     {
         g_noticeRequested = false;
         g_noticeUntil = now + g_noticeMs;
@@ -520,6 +577,16 @@ bool jwplcSysScreenInput()
     else if (now - g_activityMs >= IDLE_EXIT_MS)
         return true;
 
+    if (g_overlay == OVERLAY_ASK)
+    {
+        const bool ok = JWPLC_Buttons.pressed(BTN_OK);
+        if (!ok && !JWPLC_Buttons.pressed(BTN_ESC))
+            return false;
+        JWPLC_Buttons.clearPendingInput();
+        closeBox();
+        g_askAnswer = ok ? JWPLC_DisplayClass::SYSTEM_ASK_OK : JWPLC_DisplayClass::SYSTEM_ASK_REJECTED;
+        return !ok && g_askOpened;
+    }
     if (g_overlay == OVERLAY_CONFIRM)
     {
         if (JWPLC_Buttons.pressed(BTN_OK))
@@ -637,7 +704,8 @@ bool jwplcSysScreenInput()
 bool jwplcSysScreenNeedsDraw(const JWPLC_RTCState *rtc)
 {
     const int16_t second = g_bar ? g_drawnSecond : ((rtc != nullptr && rtc->valid) ? (int16_t)rtc->second : -2);
-    return g_fullDirty || g_titleDirty || g_navDirty || g_boxDirty || g_menuDirty || second != g_drawnSecond;
+    return g_fullDirty || g_titleDirty || g_navDirty || g_boxDirty || g_menuDirty || second != g_drawnSecond ||
+           (g_overlay == OVERLAY_ASK && askLeft() != g_askLeft);
 }
 
 static void barDraw(JWPLC_TFTClass &t, bool full)
@@ -650,9 +718,9 @@ static void barDraw(JWPLC_TFTClass &t, bool full)
         g_menuDirty = false;
         g_boxDirty = g_overlay != OVERLAY_NONE;
     }
-    if (g_overlay == OVERLAY_CONFIRM)
+    if (g_overlay == OVERLAY_CONFIRM || g_overlay == OVERLAY_ASK)
     {
-        if (g_boxDirty)
+        if (g_boxDirty || g_overlay == OVERLAY_ASK)
             bDrawConfirm(t);
     }
     else if (g_overlay == OVERLAY_NOTICE)
@@ -775,4 +843,18 @@ void JWPLC_DisplayClass::systemNotice(const char *title, const char *text, uint1
     g_noticeMs = ms > 0 ? ms : 1500;
     g_noticeRequested = true;
     jwplcSystemForceDisplayRefresh();
+}
+
+void JWPLC_DisplayClass::systemAsk(uint8_t confirmId, uint16_t seconds)
+{
+    g_askId = confirmId;
+    g_askSeconds = seconds > 0 ? seconds : 60;
+    g_askAnswer = SYSTEM_ASK_WAITING;
+    g_askRequested = true;
+    jwplcSystemForceDisplayRefresh();
+}
+
+JWPLC_DisplayClass::SystemAnswer JWPLC_DisplayClass::systemAskResult() const
+{
+    return (SystemAnswer)g_askAnswer;
 }

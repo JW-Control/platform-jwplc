@@ -39,6 +39,23 @@ public:
     // DIAGNOSTICO > TIEMPO DE CICLO muestra N/D.
     void noteCycle(uint32_t cycleUs, uint32_t limitUs = 0);
 
+    // Uso interno (JWPLC_Web): detener el PLC y pasar a la recuperación para cambiar el programa. Con todas las salidas
+    // apagadas durante 3 s se hace de inmediato; con el proceso en marcha se pide OK en la pantalla del equipo (60 s).
+    // Antes de reiniciar se quita la habilitación de las salidas (EN_IO).
+    enum StopState : uint8_t
+    {
+        STOP_NONE = 0,
+        STOP_REQUESTED,
+        STOP_WAITING,  // esperando OK en el equipo
+        STOP_STOPPING, // salidas apagadas, reiniciando
+        STOP_REJECTED,
+        STOP_TIMEOUT,
+        STOP_FAILED
+    };
+    bool requestStop(const char *who); // false = ya hay un pedido en curso
+    StopState stopState() const;
+    bool outputsIdle() const;
+
 private:
     void serviceOnce();
 };

@@ -427,6 +427,7 @@ static void serviceUserIdleReturn(bool inputConsumed)
 bool __attribute__((weak)) jwplcSysScreenAvailable() { return false; }
 // A22: CONFIG estándar. JWPLC_SysScreen aporta la versión fuerte: la arranca y la atiende sin código en el sketch.
 void __attribute__((weak)) jwplcSysScreenAutoService() {}
+bool __attribute__((weak)) jwplcSysScreenAsking() { return false; }
 void __attribute__((weak)) jwplcSysScreenEnter() {}
 void __attribute__((weak)) jwplcSysScreenExit() {}
 bool __attribute__((weak)) jwplcSysScreenInput() { return true; }
@@ -1320,6 +1321,15 @@ extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC
 
     // Antes de tomar el bus de la TFT: puede escribir la NVS o reiniciar (cambios guardados en CONFIG).
     jwplcSysScreenAutoService();
+
+    // Una pregunta pedida desde fuera (systemAsk) enciende la luz y se abre desde cualquier vista.
+    if (jwplcSysScreenAsking() && jwplcSysScreenAvailable())
+    {
+        g_blLastKeyMs = millis();
+        if (g_blLevel != BL_FULL)
+            blApply(BL_FULL, false);
+        JWPLCDisplay::enterSystem();
+    }
 
     if (serviceBacklight(readButtonDownMask()))
     {

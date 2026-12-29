@@ -6,6 +6,7 @@
 #include <JWPLC_Ethernet.h>
 #include <JWPLC_GlobalPeripherals.h>
 #include <JWPLC_SysConfig.h>
+#include <driver/gpio.h>
 #include <esp_heap_caps.h>
 
 #include <atomic>
@@ -52,6 +53,7 @@ namespace
         CONFIRM_CAL_SAVE,
         CONFIRM_CAL_FACTORY,
         CONFIRM_DISCARD,
+        CONFIRM_STOP,
         CONFIRM_COUNT
     };
 
@@ -715,13 +717,18 @@ namespace
             snprintf(sCalState, sizeof(sCalState), "ERA %u ohm", (unsigned)t.shunt);
             tCalState = JWPLC_UI_MENU_TONE_WARN;
         }
+        else if (n < JWPLC_AI_CAL_MIN_POINTS)
+        {
+            strcpy(sCalState, "FALTA 1 PUNTO");
+            tCalState = JWPLC_UI_MENU_TONE_WARN;
+        }
         else
         {
             if (jwplcAnalogCalIsFactory((uint8_t)dCalCh, (uint8_t)dCalKind) &&
                 !calTableDirty((uint8_t)dCalCh, (uint8_t)dCalKind))
                 strcpy(sCalState, "DE FABRICA");
             else
-                snprintf(sCalState, sizeof(sCalState), n == 1 ? "%u PUNTO" : "%u PUNTOS", (unsigned)n);
+                snprintf(sCalState, sizeof(sCalState), "%u PUNTOS", (unsigned)n);
             tCalState = JWPLC_UI_MENU_TONE_OK;
         }
 
@@ -1072,6 +1079,12 @@ namespace
     char cLine1[24];
     char cLine2[24];
 
+    // Pedido de detener el PLC (requestStop). Lo escribe la tarea web y lo atiende la de la pantalla.
+    volatile uint8_t stopNow = JWPLC_SysScreenClass::STOP_NONE;
+    char stopWho[16] = "";
+    constexpr uint32_t OUTPUTS_IDLE_MS = 3000;
+    volatile bool outputsOffLong = false;
+
     void confirmText(uint8_t id, JWPLC_SysConfirmText *t)
     {
         cLine1[0] = '\0';
@@ -1171,6 +1184,13 @@ namespace
             t->note = "SIN REINICIAR EL PLC";
             break;
 #endif
+        case CONFIRM_STOP:
+            t->question = "DETENER EL PLC?";
+            snprintf(cLine1, sizeof(cLine1), "PIDE: %s", stopWho);
+            strcpy(cLine2, "DESDE LA PAGINA WEB");
+            t->verb = "DETENER";
+            t->stops = true;
+            break;
         case CONFIRM_DISCARD:
         default:
             t->question = "DESCARTAR CAMBIOS?";
@@ -1197,6 +1217,48 @@ namespace
     {
         pending = what;
         pendingAt = millis() + RESTART_DELAY_MS;
+    }
+
+    // EN_IO en 0: los relés quedan sin habilitar aunque el programa siga escribiendo salidas hasta el reinicio.
+    void enableOutputs(bool on)
+    {
+        gpio_set_level((gpio_num_t)EN_IO, on ? 1 : 0);
+    }
+
+    void serviceStop()
+    {
+        static uint32_t lastOnMs = 0;
+        const JWPLC_IOState *io = jwplcGetIOState();
+        if (io == nullptr || io->do_bank1 != 0 || io->do_bank2 != 0)
+            lastOnMs = millis();
+        outputsOffLong = millis() - lastOnMs >= OUTPUTS_IDLE_MS;
+
+        bool go = false;
+        if (stopNow == JWPLC_SysScreenClass::STOP_REQUESTED)
+        {
+            go = outputsOffLong;
+            if (!go)
+            {
+                JWPLC_Display.systemAsk(CONFIRM_STOP, 60);
+                stopNow = JWPLC_SysScreenClass::STOP_WAITING;
+            }
+        }
+        else if (stopNow == JWPLC_SysScreenClass::STOP_WAITING)
+        {
+            const JWPLC_DisplayClass::SystemAnswer a = JWPLC_Display.systemAskResult();
+            go = a == JWPLC_DisplayClass::SYSTEM_ASK_OK;
+            if (a == JWPLC_DisplayClass::SYSTEM_ASK_REJECTED)
+                stopNow = JWPLC_SysScreenClass::STOP_REJECTED;
+            else if (a == JWPLC_DisplayClass::SYSTEM_ASK_TIMEOUT)
+                stopNow = JWPLC_SysScreenClass::STOP_TIMEOUT;
+        }
+        if (!go)
+            return;
+        enableOutputs(false);
+        JWPLC_Display.enterSystem(); // si ya está abierta no hace nada
+        JWPLC_Display.systemNotice("PLC DETENIDO", "SALIDAS APAGADAS. REINICIANDO EN RECUPERACION...", 5000);
+        schedule(PENDING_PROGRAMS);
+        stopNow = JWPLC_SysScreenClass::STOP_STOPPING;
     }
 
     // Guardar con reinicio: si falla la validación o la NVS no reinicia, conserva el borrador y muestra el motivo.
@@ -1354,6 +1416,15 @@ namespace
             }
             else if (node == SY_CAL_SAVE)
             {
+                for (uint8_t c = 0; c < 4; ++c)
+                    for (uint8_t k = 0; k < 2; ++k)
+                        if (calTableDirty(c, k) && jwplcAnalogCalCount(&calDraft[c][k]) == 1)
+                        {
+                            char why[64];
+                            snprintf(why, sizeof(why), "%s %s: REGISTRE AL MENOS 2 PUNTOS", CAL_INPUTS[c], CAL_KINDS[k]);
+                            JWPLC_Display.systemNotice("NO SE GUARDO", why, 4000);
+                            return;
+                        }
                 bool ok = true;
                 for (uint8_t c = 0; c < 4; ++c)
                     for (uint8_t k = 0; k < 2; ++k)
@@ -1376,7 +1447,8 @@ namespace
 #endif
             else if (node == SY_FIRMWARE)
             {
-                JWPLC_Display.systemNotice("FIRMWARE", "REINICIANDO EN RECUPERACION...", 3000);
+                enableOutputs(false);
+                JWPLC_Display.systemNotice("PLC DETENIDO", "SALIDAS APAGADAS. REINICIANDO EN RECUPERACION...", 5000);
                 schedule(PENDING_PROGRAMS);
             }
             else if (node == SY_PIN)
@@ -1450,7 +1522,12 @@ void JWPLC_SysScreenClass::serviceOnce()
         if (what == PENDING_PROGRAMS)
         {
             if (!JWPLC_SysConfig.rebootToPrograms())
+            {
+                enableOutputs(true); // sigue el programa
+                if (stopNow == STOP_STOPPING)
+                    stopNow = STOP_FAILED;
                 JWPLC_Display.systemNotice("FIRMWARE", JWPLC_SysConfig.lastError(), 3000);
+            }
         }
         else
         {
@@ -1458,6 +1535,8 @@ void JWPLC_SysScreenClass::serviceOnce()
         }
         return;
     }
+
+    serviceStop();
 
     // Sin registro de eventos del proyecto, CONFIG arranca uno en RAM (sin FRAM ni microSD: no toca memoria del
     // usuario). Se hace en el loop, después del setup(), para no adelantarse a la configuración del proyecto.
@@ -1504,6 +1583,19 @@ void JWPLC_SysScreenClass::serviceOnce()
             loadRtcDraft();
     }
 }
+
+bool JWPLC_SysScreenClass::requestStop(const char *who)
+{
+    if (stopNow == STOP_REQUESTED || stopNow == STOP_WAITING || stopNow == STOP_STOPPING)
+        return false;
+    snprintf(stopWho, sizeof(stopWho), "%s", who != nullptr ? who : "");
+    stopNow = STOP_REQUESTED;
+    return true;
+}
+
+JWPLC_SysScreenClass::StopState JWPLC_SysScreenClass::stopState() const { return (StopState)stopNow; }
+
+bool JWPLC_SysScreenClass::outputsIdle() const { return outputsOffLong; }
 
 void JWPLC_SysScreenClass::noteRtu(uint32_t baud, uint8_t format, uint8_t slaveId, bool fromBoard)
 {

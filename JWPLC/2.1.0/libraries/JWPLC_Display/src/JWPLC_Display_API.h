@@ -154,6 +154,18 @@ public:
     bool systemLocked() const;
     bool systemChanged(uint8_t *page, uint8_t *node);
     void systemNotice(const char *title, const char *text, uint16_t ms = 1500);
+    // A22: pregunta que no nace del menú (p. ej. la web pide detener el PLC). Se muestra desde cualquier vista, con los
+    // textos de fill(id, &t); al rechazarla o vencer vuelve a la vista de origen. Tras OK sigue en la pantalla de sistema.
+    enum SystemAnswer : uint8_t
+    {
+        SYSTEM_ASK_NONE = 0,
+        SYSTEM_ASK_WAITING,
+        SYSTEM_ASK_OK,
+        SYSTEM_ASK_REJECTED,
+        SYSTEM_ASK_TIMEOUT
+    };
+    void systemAsk(uint8_t confirmId, uint16_t seconds);
+    SystemAnswer systemAskResult() const;
 
     // PixelMaps estáticos agrupados por página.
     //

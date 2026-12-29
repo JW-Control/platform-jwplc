@@ -14,7 +14,9 @@
 // - 5 intentos fallidos seguidos bloquean el ingreso 5 minutos.
 #include <JWPLC_Red.h>
 #include <JWPLC_GlobalPeripherals.h>
+#include <JWPLC_SysScreen.h>
 #include <JWPLC_TFT_Mirror.h>
+#include <esp_partition.h>
 #include <esp_system.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -913,6 +915,44 @@ void apiDevice(Session *s)
     flushOut();
 }
 
+// Cambiar el programa: el PLC se detiene y reinicia en la recuperación, que tiene su propia página en el puerto 80 (solo
+// por cable). Con el proceso en marcha, JWPLC_SysScreen pide OK en la pantalla del equipo.
+bool hasRecovery()
+{
+    return esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr) != nullptr;
+}
+
+void apiPrograms()
+{
+    const JWPLC_IOState *io = jwplcGetIOState();
+    beginJson();
+    putf("{\"recuperacion\":%s,\"cable\":%s,\"salidas\":%u,\"quietas\":%s,\"paro\":%u}", hasRecovery() ? "true" : "false",
+         g_net == RED_WIFI ? "false" : "true", io != nullptr ? (unsigned)io->do_bank1 : 0u,
+         JWPLC_SysScreen.outputsIdle() ? "true" : "false", (unsigned)JWPLC_SysScreen.stopState());
+    flushOut();
+}
+
+void apiStop(Session *s)
+{
+    if (!hasRecovery())
+    {
+        sendError("409 Conflict", "este equipo no tiene recuperación: el programa se carga por USB");
+        return;
+    }
+    if (g_net == RED_WIFI)
+    {
+        sendError("409 Conflict", "la recuperación solo atiende por cable de red");
+        return;
+    }
+    if (!JWPLC_SysScreen.requestStop(s->user))
+    {
+        sendError("409 Conflict", "ya hay un pedido en curso");
+        return;
+    }
+    addAudit(s->user, "pidió detener el PLC para cambiar el programa");
+    sendOk();
+}
+
 void apiUsers()
 {
     beginJson();
@@ -1190,6 +1230,14 @@ void sendKey(Session *s)
         sendError("403 Forbidden", "teclas no permitidas");
         return;
     }
+    // «DETENER EL PLC?» prueba que hay alguien frente al equipo: su OK no se acepta desde el navegador (ESC sí).
+    const uint8_t stop = (uint8_t)JWPLC_SysScreen.stopState();
+    if (down && b == BTN_OK &&
+        (stop == JWPLC_SysScreenClass::STOP_REQUESTED || stop == JWPLC_SysScreenClass::STOP_WAITING))
+    {
+        sendError("409 Conflict", "confirme con OK en el equipo");
+        return;
+    }
     applyKey(b, down);
     beginResponse("204 No Content", "text/plain", 0, "Cache-Control: no-store\r\n");
     flushOut();
@@ -1396,10 +1444,14 @@ void handle(JWPLC_RedClient &c)
             apiDevice(s);
         else if (strcmp(p, "/api/usuarios") == 0 && s->role >= WEB_ADMIN)
             apiUsers();
+        else if (strcmp(p, "/api/programas") == 0 && s->role >= WEB_TECNICO)
+            apiPrograms();
         else if (strcmp(p, "/f") == 0)
             sendFrame(s, c);
         else if (strcmp(p, "/k") == 0)
             sendKey(s);
+        else if (strcmp(p, "/api/programas") == 0)
+            sendError("403 Forbidden", "tu rol no puede hacer esto");
         else if (strcmp(p, "/api/usuarios") == 0)
             sendError("403 Forbidden", "solo el administrador");
         else
@@ -1416,6 +1468,8 @@ void handle(JWPLC_RedClient &c)
         apiUserCreate(s);
     else if (strcmp(p, "/api/usuarios/borrar") == 0 && s->role >= WEB_ADMIN)
         apiUserDelete(s);
+    else if (strcmp(p, "/api/detener") == 0 && s->role >= WEB_TECNICO)
+        apiStop(s);
     else if (strncmp(p, "/api/", 5) == 0)
         sendError("403 Forbidden", "tu rol no puede hacer esto");
     else
