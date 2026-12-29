@@ -70,3 +70,9 @@ Quedaba un hueco del `loop()` de ~22 ms al entrar a CONFIG y ~11 ms al cambiar d
 `JWPLC_TFT_Frame` cede el paso cada 1,5 ms de dibujo seguido (`jwplcSystemPause()`), sin soltar el candado y leyendo las entradas en su
 período. En el simulador, forzando ~22 pausas por página, las 9 capturas de CONFIG son idénticas. Falta medir el hueco en placa. Un dibujo
 hecho desde el propio `loop()` no se parte.
+
+## Núcleo 1 (29/12, banco)
+
+Con la tarea de pantalla en el núcleo 1, prioridad 2 (4ea4fe92), y el banco completo (JW-Bus, TCP y WiFi, 300 s): la pérdida WiFi bajó de
+12,0 % a 4,48 % (v2: 4,1 %), y el bus y el TCP quedaron igual. A cambio, el hueco máximo de `loop()` subió de 16,3 a 157,9 ms. Causa sin
+confirmar; se prueba `JWPLC_TFT_FRAME_PRIO=1` antes de cambiar el valor de fábrica.
