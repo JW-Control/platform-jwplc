@@ -38,6 +38,16 @@ namespace JWPLCUISysMenu
 
     // Reinicia la página y empieza a editar su primera fila (pantalla del PIN).
     bool startEditFirst(uint8_t page);
+
+    // A22 (estilo BAR): la confirmación pendiente es «salir con borrador» (descartar).
+    bool confirmIsLeave();
+    // Cabecera de la página con otro estado y fondo (confirmación marrón con la ruta intacta).
+    void drawHeaderAs(uint8_t page, JWPLC_TFTClass &tft, const char *tag, uint16_t tagColor, uint16_t bg,
+                      uint16_t pathColor);
+    uint8_t selected(uint8_t page);
+    uint8_t depth(uint8_t page);
+    uint8_t currentSection(uint8_t page); // SUBMENU abierto (JWPLC_UI_MENU_ROOT en la raíz)
+    void setFocused(uint8_t page, bool focused);
 }
 
 #endif

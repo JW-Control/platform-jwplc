@@ -30,7 +30,7 @@
 
 namespace
 {
-    constexpr uint8_t MAX_PAGES = 4; // + la página del PIN
+    constexpr uint8_t MAX_PAGES = 5; // + la página del PIN (A22: raíz + 4 categorías)
     constexpr uint8_t MAX_CONFIRMS = 8;
     constexpr int16_t SCREEN_W = JWPLC_DISPLAY_W;
     constexpr int16_t TITLE_H = 19;
@@ -63,6 +63,10 @@ namespace
     const char *const *g_confirmTexts = nullptr;
     uint8_t g_confirmCount = 0;
     bool (*g_pinCheck)(const char *pin) = nullptr;
+
+    // A22 (R3.4.1): páginas en estilo BAR. La página 0 es la raíz con las categorías; las demás, una por categoría.
+    bool g_bar = false;
+    void (*g_confirmFill)(uint8_t id, JWPLC_SysConfirmText *out) = nullptr;
 
     char g_pinBuf[7] = "";
     JWPLC_UIMenuNode g_pinNodes[1];
@@ -242,12 +246,177 @@ namespace
         g_boxDirty = false;
     }
 
+
+    // ------------------------------------------------------------------ A22: estilo BAR (R3.4.1)
+    constexpr uint16_t B_TEXT = 0xF7BE;
+    constexpr uint16_t B_SECONDARY = 0xA597;
+    constexpr uint16_t B_AMBER = 0xFDE8;
+    constexpr uint16_t B_ACCENT = 0x66DF;
+    constexpr uint16_t B_LINE = 0x31E8;
+    constexpr uint16_t B_BROWN = 0x5182;
+    constexpr uint16_t B_PATH_CONFIRM = 0xFF15; // #FFE0AD
+    constexpr uint16_t B_HEADER = 0x1187;
+    constexpr uint16_t B_RED = 0xFB0C;
+    constexpr int16_t B_X = 19;
+    constexpr int16_t B_END = SCREEN_W - 17;
+
+    void bText(JWPLC_TFTClass &t, int16_t x, int16_t y, const char *s, uint16_t fg, uint8_t size)
+    {
+        glcd(t, x, y, s, fg, JWPLC_TFT_BLACK, size);
+        t.setTextSize(1);
+    }
+
+    void bRight(JWPLC_TFTClass &t, int16_t y, const char *s, uint16_t fg, uint8_t size)
+    {
+        bText(t, (int16_t)(B_END - (int16_t)strlen(s) * 6 * size), y, s, fg, size);
+    }
+
+    void bFooter(JWPLC_TFTClass &t, const char *back, const char *ok, uint16_t okColor)
+    {
+        const int16_t fy = JWPLC_DISPLAY_H - 30;
+        t.fillRect(0, fy, SCREEN_W, 30, JWPLC_TFT_BLACK);
+        t.fillRect(7, fy, SCREEN_W - 14, 1, B_LINE);
+        bText(t, B_X, (int16_t)(fy + 8), back, B_SECONDARY, 2);
+        if (ok != nullptr && ok[0] != '\0')
+            bRight(t, (int16_t)(fy + 8), ok, okColor, 2);
+    }
+
+    // Pregunta en una o dos líneas de GLCD ×size (corta en el espacio que deja las dos más parejas).
+    uint8_t splitQuestion(const char *q, char *a, char *b, size_t size, uint8_t maxChars)
+    {
+        const size_t n = strlen(q);
+        if (n <= maxChars)
+        {
+            snprintf(a, size, "%s", q);
+            b[0] = '\0';
+            return 1;
+        }
+        int best = -1;
+        for (size_t i = 1; i < n; ++i)
+        {
+            if (q[i] != ' ' || i > maxChars || n - i - 1 > maxChars)
+                continue;
+            if (best < 0 || abs((int)(n / 2) - (int)i) < abs((int)(n / 2) - best))
+                best = (int)i;
+        }
+        if (best < 0)
+            best = maxChars;
+        snprintf(a, size, "%.*s", best, q);
+        snprintf(b, size, "%s", q + best + (q[best] == ' ' ? 1 : 0));
+        return 2;
+    }
+
+    void bWarnTriangle(JWPLC_TFTClass &t, int16_t x, int16_t y)
+    {
+        t.fillTriangle(x, (int16_t)(y + 15), (int16_t)(x + 8), y, (int16_t)(x + 16), (int16_t)(y + 15), B_AMBER);
+        t.fillRect((int16_t)(x + 7), (int16_t)(y + 5), 2, 5, JWPLC_TFT_BLACK);
+        t.fillRect((int16_t)(x + 7), (int16_t)(y + 11), 2, 2, JWPLC_TFT_BLACK);
+    }
+
+    void bDrawConfirm(JWPLC_TFTClass &t)
+    {
+        JWPLC_SysConfirmText ct;
+        if (g_confirmFill != nullptr)
+            g_confirmFill(g_confirmId, &ct);
+        if (ct.question == nullptr)
+            ct.question = (g_confirmTitles != nullptr && g_confirmId < g_confirmCount) ? g_confirmTitles[g_confirmId]
+                                                                                       : "CONTINUAR?";
+        if (ct.verb == nullptr)
+            ct.verb = "ACEPTAR";
+
+        JWPLCUISysMenu::drawHeaderAs(g_page, t, "CONFIRMAR", B_AMBER, B_BROWN, B_PATH_CONFIRM);
+        const int16_t fy = JWPLC_DISPLAY_H - 30;
+        t.fillRect(0, 43, SCREEN_W, fy - 43, JWPLC_TFT_BLACK);
+
+        const bool big = JWPLC_DISPLAY_H >= 240;
+        const uint8_t qs = big ? 3 : 2;
+        char qa[24];
+        char qb[24];
+        const uint8_t lines = splitQuestion(ct.question, qa, qb, sizeof(qa), (uint8_t)((B_END - B_X) / (6 * qs)));
+        const int16_t q0 = big ? (lines == 2 ? 54 : 58) : 50;
+        const int16_t qStep = big ? 26 : 17;
+        bText(t, B_X, q0, qa, B_TEXT, qs);
+        if (lines == 2)
+            bText(t, B_X, (int16_t)(q0 + qStep), qb, B_TEXT, qs);
+
+        const int16_t warnY = (int16_t)(fy - 28);
+        int16_t ly = (int16_t)(q0 + lines * qStep + (big ? 10 : 4));
+        const int16_t lStep = big ? 22 : 16;
+        if (ct.line1 != nullptr && ct.line1[0] != '\0' && ly + 14 < warnY)
+        {
+            bText(t, B_X, ly, ct.line1, B_SECONDARY, 2);
+            ly = (int16_t)(ly + lStep);
+        }
+        if (ct.line2 != nullptr && ct.line2[0] != '\0' && ly + 14 < warnY)
+            bText(t, B_X, ly, ct.line2, B_SECONDARY, 2);
+
+        if (ct.stops)
+        {
+            bWarnTriangle(t, 18, (int16_t)(warnY - 1));
+            bText(t, 40, warnY, "SE DETIENE EL PROGRAMA", B_AMBER, 2);
+        }
+        else if (ct.note != nullptr)
+        {
+            bText(t, B_X, warnY, ct.note, B_SECONDARY, 2);
+        }
+        char ok[24];
+        snprintf(ok, sizeof(ok), "OK %s", ct.verb);
+        bFooter(t, "ESC VOLVER", ok, B_AMBER);
+        g_boxDirty = false;
+    }
+
+    void bDrawNotice(JWPLC_TFTClass &t)
+    {
+        JWPLCUISysMenu::drawHeaderAs(g_page, t, "AVISO", B_AMBER, B_HEADER, B_SECONDARY);
+        const int16_t fy = JWPLC_DISPLAY_H - 30;
+        t.fillRect(0, 43, SCREEN_W, fy - 43, JWPLC_TFT_BLACK);
+        bText(t, B_X, 56, g_noticeTitle, B_TEXT, 2);
+        // Texto en hasta 4 líneas de 23 caracteres (GLCD ×2), cortando en espacios.
+        constexpr uint8_t COLS = 23;
+        char line[COLS + 1];
+        const char *p = g_noticeText;
+        for (uint8_t row = 0; row < 4 && *p != '\0'; ++row)
+        {
+            size_t n = strlen(p);
+            if (n > COLS)
+            {
+                n = COLS;
+                while (n > 0 && p[n] != ' ')
+                    n--;
+                if (n == 0)
+                    n = COLS;
+            }
+            memcpy(line, p, n);
+            line[n] = '\0';
+            for (size_t k = 0; k < n; ++k) // la pantalla del sistema va en mayúsculas
+                if (line[k] >= 'a' && line[k] <= 'z')
+                    line[k] = (char)(line[k] - 'a' + 'A');
+            const int16_t y = (int16_t)(84 + row * 20);
+            if (y + 14 >= fy)
+                break;
+            bText(t, B_X, y, line, B_SECONDARY, 2);
+            p += n;
+            while (*p == ' ')
+                p++;
+        }
+        bFooter(t, "", "OK CERRAR", B_ACCENT);
+        g_boxDirty = false;
+    }
+
+    void bOpenCategory(uint8_t page)
+    {
+        if (page >= g_count)
+            return;
+        JWPLCUISysMenu::reset(page);
+        setPage(page);
+    }
+
     void buildPinPage()
     {
         g_pinNodes[0] = JWPLC_UIMenuEditPin(JWPLC_UI_MENU_ROOT, "PIN", g_pinBuf, 4);
-        JWPLC_UIMenu pin = g_pages[0];
+        JWPLC_UIMenu pin = g_pages[g_bar && g_count > 1 ? 1 : 0];
         pin.id = 0xF0;
-        pin.title = "Ingrese el PIN (OK confirma)";
+        pin.title = g_bar ? "INGRESE EL PIN" : "Ingrese el PIN (OK confirma)";
         pin.nodes = g_pinNodes;
         pin.nodeCount = 1;
         g_pages[g_count] = pin;
@@ -283,6 +452,35 @@ void jwplcSysScreenExit()
     JWPLCUISysMenu::setLocked(true);
     memset(g_pinBuf, 0, sizeof(g_pinBuf));
     g_overlay = OVERLAY_NONE;
+}
+
+static bool barNavInput()
+{
+    // Raíz: OK / → en una categoría la abre; ESC sale de la pantalla de sistema.
+    if (g_page == 0)
+    {
+        if (JWPLC_Buttons.pressed(BTN_ESC))
+        {
+            JWPLC_Buttons.clearPendingInput();
+            return true;
+        }
+        JWPLCUISysMenu::handleInput(0);
+        uint8_t node;
+        if (JWPLCUISysMenu::changed(0, &node))
+            bOpenCategory((uint8_t)(node + 1));
+        return false;
+    }
+
+    // Categoría en su primer nivel: ESC o ← vuelven a la raíz con el cursor donde estaba.
+    if (JWPLCUISysMenu::atRoot(g_page) && (JWPLC_Buttons.pressed(BTN_ESC) || JWPLC_Buttons.pressed(BTN_LEFT)))
+    {
+        JWPLC_Buttons.clearPendingInput();
+        JWPLCUISysMenu::reset(g_page);
+        setPage(0);
+        return false;
+    }
+    JWPLCUISysMenu::handleInput(g_page);
+    return false;
 }
 
 bool jwplcSysScreenInput()
@@ -352,7 +550,7 @@ bool jwplcSysScreenInput()
             }
             else
             {
-                showNotice("PIN", "PIN incorrecto", 1800);
+                showNotice("PIN", "PIN INCORRECTO", 1800);
             }
         }
         else if (!JWPLCUISysMenu::editing(g_page))
@@ -363,7 +561,12 @@ bool jwplcSysScreenInput()
         return false;
     }
 
-    if (JWPLCUISysMenu::atRoot(g_page))
+    if (g_bar)
+    {
+        if (barNavInput())
+            return true;
+    }
+    else if (JWPLCUISysMenu::atRoot(g_page))
     {
         if (JWPLC_Buttons.pressed(BTN_ESC))
         {
@@ -384,7 +587,8 @@ bool jwplcSysScreenInput()
         }
     }
 
-    JWPLCUISysMenu::handleInput(g_page);
+    if (!g_bar)
+        JWPLCUISysMenu::handleInput(g_page);
 
     if (JWPLCUISysMenu::unlockRequested())
     {
@@ -419,12 +623,48 @@ bool jwplcSysScreenInput()
 
 bool jwplcSysScreenNeedsDraw(const JWPLC_RTCState *rtc)
 {
-    const int16_t second = (rtc != nullptr && rtc->valid) ? (int16_t)rtc->second : -2;
+    const int16_t second = g_bar ? g_drawnSecond : ((rtc != nullptr && rtc->valid) ? (int16_t)rtc->second : -2);
     return g_fullDirty || g_titleDirty || g_navDirty || g_boxDirty || g_menuDirty || second != g_drawnSecond;
+}
+
+static void barDraw(JWPLC_TFTClass &t, bool full)
+{
+    if (full || g_fullDirty)
+    {
+        if (g_overlay == OVERLAY_NONE)
+            JWPLCUISysMenu::drawFull(g_page, t);
+        g_fullDirty = false;
+        g_menuDirty = false;
+        g_boxDirty = g_overlay != OVERLAY_NONE;
+    }
+    if (g_overlay == OVERLAY_CONFIRM)
+    {
+        if (g_boxDirty)
+            bDrawConfirm(t);
+    }
+    else if (g_overlay == OVERLAY_NOTICE)
+    {
+        if (g_boxDirty)
+            bDrawNotice(t);
+    }
+    else if (g_menuDirty)
+    {
+        JWPLCUISysMenu::drawDirty(g_page, t);
+    }
+    g_menuDirty = false;
+    g_titleDirty = false;
+    g_navDirty = false;
+    t.setFont(JWPLC_FONT_GLCD);
+    t.setTextSize(1);
 }
 
 void jwplcSysScreenDraw(JWPLC_TFTClass &t, const JWPLC_RTCState *rtc, bool full)
 {
+    if (g_bar)
+    {
+        barDraw(t, full);
+        return;
+    }
     if (full || g_fullDirty)
     {
         t.fillScreen(JWPLC_TFT_BLACK);
@@ -472,6 +712,7 @@ bool JWPLC_DisplayClass::setSystemPages(const JWPLC_UIMenu *pages, const char *c
         g_names[i] = (names != nullptr) ? names[i] : nullptr;
     }
     g_count = count;
+    g_bar = pages[0].rowStyle == JWPLC_UI_MENU_ROW_BAR;
     buildPinPage();
     g_available = JWPLCUISysMenu::setPages(g_pages, (uint8_t)(count + 1));
     return g_available;
@@ -489,6 +730,11 @@ void JWPLC_DisplayClass::setSystemPinCheck(bool (*check)(const char *pin))
     g_pinCheck = check;
 }
 
+void JWPLC_DisplayClass::setSystemConfirmProvider(void (*fill)(uint8_t id, JWPLC_SysConfirmText *out))
+{
+    g_confirmFill = fill;
+}
+
 bool JWPLC_DisplayClass::systemLocked() const
 {
     return JWPLCUISysMenu::locked();
@@ -496,7 +742,7 @@ bool JWPLC_DisplayClass::systemLocked() const
 
 bool JWPLC_DisplayClass::systemChanged(uint8_t *page, uint8_t *node)
 {
-    for (uint8_t i = 0; i < g_count; ++i)
+    for (uint8_t i = g_bar ? 1 : 0; i < g_count; ++i)
     {
         if (JWPLCUISysMenu::changed(i, node))
         {

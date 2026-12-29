@@ -22,6 +22,17 @@
 #define JWPLC_SYSCONFIG_REC_OPEN_KEY "abrir"
 #define JWPLC_SYSCONFIG_REC_OPEN_PROGRAMS 1
 
+// A22 (R3.4.1): pantalla. Brillo en % (10..100); tiempos en s desde la última tecla, 0 = nunca. La atenuación baja
+// al 50 % del brillo elegido y debe ocurrir antes del apagado. idleSec: retorno de USER a IDLE (0 = el del proyecto).
+// Claves "lcd_b", "lcd_d", "lcd_o", "lcd_i" del mismo espacio "jwcfg"; no reinicia el PLC.
+struct JWPLC_DisplayConfig
+{
+    uint8_t brightness = 100;
+    uint16_t dimSec = 0;
+    uint16_t offSec = 0;
+    uint16_t idleSec = 0;
+};
+
 class JWPLC_SysConfigClass
 {
 public:
@@ -42,6 +53,10 @@ public:
     bool useProjectNet();
     bool useProjectRtu();
     const char *lastError() const;
+
+    // A22: pantalla (brillo, atenuación, apagado y retorno a IDLE). saveDisplay() valida el orden de los tiempos.
+    const JWPLC_DisplayConfig &display() const;
+    bool saveDisplay(const JWPLC_DisplayConfig &cfg);
 
     // PIN de administrador.
     bool checkPin(const char *pin) const;
@@ -66,6 +81,7 @@ public:
 
 private:
     jwcfg::State _state = jwcfg::defaultState();
+    JWPLC_DisplayConfig _display;
     bool _loaded = false;
     const char *_error = nullptr;
 };

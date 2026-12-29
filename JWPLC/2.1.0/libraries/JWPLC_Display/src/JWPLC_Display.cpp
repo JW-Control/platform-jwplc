@@ -33,6 +33,7 @@ static JWPLCDisplay::IdleReturnMode g_idleReturnMode = JWPLCDisplay::IDLE_RETURN
 static uint8_t g_idleReturnButton = BTN_ESC;
 
 static uint32_t g_idleTimeoutMs = 15000;
+static uint16_t g_boardIdleSec = 0; // A22: retorno a IDLE fijado en CONFIG (0 = el del proyecto)
 static uint32_t g_idleRefreshPeriodMs = 10;
 static uint32_t g_userRefreshPeriodMs = 40;
 
@@ -391,14 +392,16 @@ static void serviceUserIdleReturn(bool inputConsumed)
 
     // La vuelta por inactividad sigue funcionando en submenús, pero un aviso
     // crítico activo la bloquea (I4 / B.2).
-    if ((g_idleReturnMode == JWPLCDisplay::IDLE_RETURN_TIMEOUT) &&
-        (g_idleTimeoutMs > 0) &&
+    // A22: el retorno a IDLE ajustado en CONFIG (AJUSTES DEL PLC > PANTALLA) manda sobre el del proyecto.
+    const uint32_t idleTimeoutMs = (g_boardIdleSec > 0) ? (uint32_t)g_boardIdleSec * 1000u : g_idleTimeoutMs;
+    if ((g_boardIdleSec > 0 || g_idleReturnMode == JWPLCDisplay::IDLE_RETURN_TIMEOUT) &&
+        (idleTimeoutMs > 0) &&
         !jwplcUIOverlayBlocksIdle() &&
         jwplcCanReturnToIdle())
     {
         const uint32_t now = millis();
 
-        if ((uint32_t)(now - g_lastActivityMs) >= g_idleTimeoutMs)
+        if ((uint32_t)(now - g_lastActivityMs) >= idleTimeoutMs)
         {
             JWPLCDisplay::goIdle();
         }
@@ -1180,9 +1183,122 @@ extern "C" void jwplcDisplaySetInputForceOverlay(uint8_t forcedMask, uint8_t for
     }
 }
 
+// ---------------------------------------------------------------------------
+// A22 (R3.4.1): luz de la TFT. Atenuación al 50 % del brillo elegido y apagado opcional, contados desde la última
+// tecla, con una transición gradual de 2 s. La primera tecla con la luz atenuada o apagada sólo despierta: se consume
+// hasta soltarla. Sólo la v3 tiene la luz por PWM (IO45); en la v2 la luz queda fija.
+// ---------------------------------------------------------------------------
+namespace
+{
+    constexpr uint32_t BL_FADE_MS = 2000;
+    constexpr uint32_t BL_PWM_HZ = 5000;
+    constexpr uint8_t BL_PWM_BITS = 10;
+
+    uint8_t g_blPercent = 100;
+    uint16_t g_blDimSec = 0;
+    uint16_t g_blOffSec = 0;
+    bool g_blAttached = false;
+    uint32_t g_blDuty = 0;
+    uint32_t g_blLastKeyMs = 0;
+    uint8_t g_blPrevMask = 0;
+
+    enum BacklightLevel : uint8_t
+    {
+        BL_FULL = 0,
+        BL_DIM,
+        BL_OFF
+    };
+    BacklightLevel g_blLevel = BL_FULL;
+
+    uint32_t blDutyFor(BacklightLevel level)
+    {
+        const uint32_t full = ((uint32_t)g_blPercent * ((1u << BL_PWM_BITS) - 1u) + 50u) / 100u;
+        if (level == BL_OFF)
+            return 0;
+        return level == BL_DIM ? full / 2u : full;
+    }
+
+    void blApply(BacklightLevel level, bool fade)
+    {
+#if defined(JWPLC_BASIC_V3) && defined(JWPLC_TFT_BL)
+        if (!g_blAttached)
+        {
+            g_blAttached = ledcAttach(JWPLC_TFT_BL, BL_PWM_HZ, BL_PWM_BITS);
+            g_blDuty = (1u << BL_PWM_BITS) - 1u; // JWPLC_TFT la dejó encendida al 100 %
+            if (g_blAttached)
+                ledcWrite(JWPLC_TFT_BL, g_blDuty);
+        }
+        if (!g_blAttached)
+            return;
+        const uint32_t target = blDutyFor(level);
+        if (target != g_blDuty)
+        {
+            if (fade)
+                ledcFade(JWPLC_TFT_BL, g_blDuty, target, (int)BL_FADE_MS);
+            else
+                ledcWrite(JWPLC_TFT_BL, target);
+            g_blDuty = target;
+        }
+#else
+        (void)fade;
+#endif
+        g_blLevel = level;
+    }
+
+    // true = la tecla sólo despertó la pantalla (no debe llegar a la IDLE, al HMI ni a CONFIG).
+    bool serviceBacklight(uint8_t downMask)
+    {
+        const uint32_t now = millis();
+        const uint8_t edges = (uint8_t)(downMask & (uint8_t)~g_blPrevMask);
+        g_blPrevMask = downMask;
+        if (downMask != 0)
+        {
+            g_blLastKeyMs = now;
+            if (edges != 0 && g_blLevel != BL_FULL)
+            {
+                blApply(BL_FULL, false);
+                JWPLC_Buttons.clearPendingInputUntilRelease();
+                return true;
+            }
+            return false;
+        }
+        const uint32_t idle = now - g_blLastKeyMs;
+        if (g_blOffSec > 0 && idle >= (uint32_t)g_blOffSec * 1000u)
+        {
+            if (g_blLevel != BL_OFF)
+                blApply(BL_OFF, true);
+        }
+        else if (g_blDimSec > 0 && idle >= (uint32_t)g_blDimSec * 1000u)
+        {
+            if (g_blLevel == BL_FULL)
+                blApply(BL_DIM, true);
+        }
+        return false;
+    }
+}
+
+void JWPLC_DisplayClass::setBacklightConfig(uint8_t percent, uint16_t dimSec, uint16_t offSec)
+{
+    g_blPercent = percent < 10 ? 10 : (percent > 100 ? 100 : percent);
+    g_blDimSec = dimSec;
+    g_blOffSec = offSec;
+    g_blLastKeyMs = millis();
+    blApply(BL_FULL, false);
+}
+
+void JWPLC_DisplayClass::setSystemIdleReturn(uint16_t seconds)
+{
+    g_boardIdleSec = seconds;
+}
+
 extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC_RTCState *rtc)
 {
     if (!g_tftReady)
+    {
+        return;
+    }
+
+    if (serviceBacklight(readButtonDownMask()))
     {
         return;
     }
@@ -1565,6 +1681,16 @@ size_t JWPLC_DisplayClass::eventCount() const
 void JWPLC_DisplayClass::clearEvents()
 {
     JWPLCUIEventLog::clear();
+}
+
+bool JWPLC_DisplayClass::eventRecord(size_t index, JWPLC_UIEventRecord &out) const
+{
+    return JWPLCUIEventLog::getRecord(index, out);
+}
+
+const char *JWPLC_DisplayClass::eventLabel(uint16_t code) const
+{
+    return JWPLCUIEventLog::label(code);
 }
 
 namespace JWPLCDisplay

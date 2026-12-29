@@ -3,116 +3,291 @@
 #include <JWPLC_Display.h>
 #include <JWPLC_Display_Geometry.h>
 #include <JWPLC_Ethernet.h>
+#include <JWPLC_GlobalPeripherals.h>
 #include <JWPLC_SysConfig.h>
+#include <esp_heap_caps.h>
 
 #include <cstdio>
 #include <cstring>
 
 JWPLC_SysScreenClass JWPLC_SysScreen;
 
+// A22 (R3.4.1): CONFIG del JWPLC Basic. Raíz con cuatro categorías (página 0) y una página por categoría, todas en el
+// estilo BAR del motor de JWPLC_Display (el mismo de los MENU del proyecto). Los rótulos siguen Menu-CONFIG-R3.4.json.
+//
+//   CONFIG ─ DIAGNOSTICO       PLC, ciclo, eventos, memoria, microSD (lectura)
+//          ─ RED ETHERNET      red activa, IP y DHCP (borrador → guardar y reiniciar), MAC, usar la del proyecto
+//          ─ BUS Y EXPANSIONES estado del bus, equipos, ajustes Modbus RTU (sólo con Modbus RTU), usar el del proyecto
+//          ─ AJUSTES DEL PLC   pantalla y brillo, fecha y hora, calibración AI (lectura), restaurar firmware, PIN
+//
+// Las ediciones cambian un borrador por sección; «Guardar» pide confirmación. Red y RTU se guardan en la NVS "jwcfg" y
+// reinician el PLC; pantalla y reloj se aplican sin reiniciar. Salir de una sección con borrador pregunta si se
+// descartan los cambios. Lo que cambia algo pide el PIN de administrador.
+
 namespace
 {
     // ------------------------------------------------------------------ páginas
     enum Page : uint8_t
     {
-        PAGE_ESTADO = 0,
+        PAGE_ROOT = 0,
+        PAGE_DIAG,
         PAGE_RED,
-        PAGE_RTU,
-        PAGE_PROG,
+        PAGE_BUS,
+        PAGE_SYS,
         PAGE_COUNT
     };
 
-    // Confirmaciones (confirmPopupId de los nodos de sistema).
     enum Confirm : uint8_t
     {
-        CONFIRM_RED_APLICAR = 0,
-        CONFIRM_RED_PROYECTO,
-        CONFIRM_RTU_APLICAR,
-        CONFIRM_RTU_PROYECTO,
-        CONFIRM_PROGRAMAS,
+        CONFIRM_RED_SAVE = 0,
+        CONFIRM_RED_PROJECT,
+        CONFIRM_RTU_SAVE,
+        CONFIRM_RTU_PROJECT,
+        CONFIRM_FIRMWARE,
         CONFIRM_PIN,
+        CONFIRM_LCD_SAVE,
+        CONFIRM_RTC_SAVE,
+        CONFIRM_DISCARD,
         CONFIRM_COUNT
     };
 
-    const char *const CONFIRM_TITLES[CONFIRM_COUNT] = {"APLICAR RED", "RED DEL PROYECTO", "APLICAR MODBUS RTU",
-                                                       "RTU DEL PROYECTO", "PROGRAMAS", "CAMBIAR PIN"};
-    const char *const CONFIRM_TEXTS[CONFIRM_COUNT] = {
-        "Guardar la red en la placa y reiniciar el PLC?",
-        "Volver a la red del proyecto de OpenPLC y reiniciar el PLC?",
-        "Guardar Modbus RTU en la placa y reiniciar el PLC?",
-        "Volver al Modbus RTU del proyecto de OpenPLC y reiniciar el PLC?",
-        "Detener el PLC e ir al historial de la microSD?",
-        "Guardar el PIN nuevo?",
-    };
-
-    const char *const PAGE_NAMES[PAGE_COUNT] = {"Estado", "Red", "RTU", "Programas"};
+    const char *const PAGE_NAMES[PAGE_COUNT] = {"CONFIG", "DIAGNOSTICO", "RED ETHERNET", "BUS Y EXPANSIONES",
+                                                "AJUSTES DEL PLC"};
 
     const char *const BAUD_TEXTS[] = {"1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200"};
     const char *const FORMAT_TEXTS[] = {"8N1", "8E1", "8O1", "8N2", "8E2", "8O2"};
+    const char *const BRIGHT_TEXTS[] = {"10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
+    const char *const TIME_TEXTS[] = {"NUNCA", "15 s", "30 s", "60 s", "120 s", "300 s", "600 s"};
+    const uint16_t TIME_VALUES[] = {0, 15, 30, 60, 120, 300, 600};
+    constexpr uint8_t TIME_COUNT = sizeof(TIME_VALUES) / sizeof(TIME_VALUES[0]);
 
-    // ------------------------------------------------------------------ variables de la pantalla
-    // Estado (textos que arma service()).
-    char sPlc[8] = "RUN";
-    char sProg[24] = "OpenPLC";
-    char sIp[18] = "sin red";
-    char sNet[22] = "";
-    char sRtu[28] = "no usado";
-    char sBus[32] = "sin equipos";
-    char macRouter[18] = "";
-    char macChip[18] = "";
-    // IP actual (la que dio el DHCP): se muestra, sin editar, cuando DHCP está en SÍ.
-    char lIp[16] = "-";
+    uint8_t timeIndex(uint16_t sec)
+    {
+        for (uint8_t i = 0; i < TIME_COUNT; ++i)
+            if (TIME_VALUES[i] == sec)
+                return i;
+        for (uint8_t i = 1; i < TIME_COUNT; ++i)
+            if (TIME_VALUES[i] >= sec)
+                return i;
+        return TIME_COUNT - 1;
+    }
 
-    // Borrador de la red y del RTU (se recarga al abrir la pantalla).
+    // ------------------------------------------------------------------ textos de lectura
+    char sMode[8] = "RUN";
+    uint8_t tMode = JWPLC_UI_MENU_TONE_OK;
+    char sProg[24] = "ARDUINO";
+    char sUptime[16] = "";
+    char sAnalog[16] = "N/D";
+    uint8_t tAnalog = JWPLC_UI_MENU_TONE_MUTED;
+    char sFirmware[20] = "";
+
+    char sCycNow[12] = "N/D";
+    char sCycAvg[12] = "N/D";
+    char sCycMin[12] = "N/D";
+    char sCycMax[12] = "N/D";
+    char sCycWin[12] = "60 s";
+    char sCycOver[12] = "N/D";
+
+    constexpr uint8_t EVENT_ROWS = 12;
+    char sEvtTime[EVENT_ROWS][8];
+    char sEvtText[EVENT_ROWS][24];
+    bool sEvtShow[EVENT_ROWS]; // filas sin evento se ocultan (el contador n/m cuenta sólo las que hay)
+
+    char sHeapPct[8] = "";
+    char sHeapUse[20] = "";
+    char sHeapFree[12] = "";
+    char sPsram[20] = "";
+    char sFram[16] = "";
+
+    char sSdState[16] = "";
+    uint8_t tSdState = JWPLC_UI_MENU_TONE_NORMAL;
+    char sSdSize[16] = "";
+    char sSdError[24] = "";
+
+    char sNetOrigin[10] = "PROYECTO";
+    char sNetDhcp[4] = "SI";
+    char sNetIp[16] = "-";
+    char sNetMask[16] = "-";
+    char sNetGw[16] = "-";
+    char sNetDns[16] = "-";
+    char sMacEth[18] = "";
+    char sMacBase[18] = "";
+
+    char sBusProto[12] = "MODBUS RTU";
+    char sBusOnline[12] = "-";
+    char sBusFail[16] = "NINGUNO";
+    uint8_t tBusFail = JWPLC_UI_MENU_TONE_NORMAL;
+    char sBusLoad[8] = "-";
+    char sBusRound[12] = "-";
+    char sRtuOrigin[10] = "PROYECTO";
+    char sRtuActive[24] = "NO USADO";
+    char sBusExpected[12] = "-";
+
+    char sAi[4][16];
+    uint8_t tAi[4];
+    char sCalMode[16] = "VISTA PREVIA";
+    char sCalWrite[12] = "BLOQUEADA";
+    uint8_t tCalWrite = JWPLC_UI_MENU_TONE_WARN;
+
+    // ------------------------------------------------------------------ borradores
     bool dDhcp = true;
     uint8_t dIp[4];
     uint8_t dMask[4];
     uint8_t dGw[4];
     uint8_t dDns[4];
-    char netOrigin[10] = "proyecto";
+    char lIp[16] = "-"; // IP activa (con DHCP en SÍ se muestra sin editar)
+    bool netDirty = false;
+
     int32_t dBaud = 4;
     int32_t dFormat = 0;
     int32_t dId = 1;
-    char rtuOrigin[10] = "proyecto";
-    char newPin[7] = "";
+    bool rtuDirty = false;
 
-    // Nodos (índices fijos: systemChanged() devuelve la posición en la tabla).
+    int32_t dBright = 9;
+    int32_t dDim = 0;
+    int32_t dOff = 0;
+    int32_t dIdle = 0;
+    bool lcdDirty = false;
+
+    int32_t dYear = 2026;
+    int32_t dMonth = 1;
+    int32_t dDay = 1;
+    int32_t dHour = 0;
+    int32_t dMinute = 0;
+    int32_t dSecond = 0;
+    bool rtcDirty = false;
+    bool rtcLoaded = false;
+
+    char newPin[7] = "";
+    bool jwBus = false;  // el puerto RS-485 está en JW-Bus: se ocultan los ajustes RTU
+    bool notJwBus = true;
+#if defined(JWPLC_BASIC_V3)
+    const bool hasBacklight = true; // sólo la v3 tiene la luz de la TFT por PWM
+#else
+    const bool hasBacklight = false;
+#endif
+
+    // ------------------------------------------------------------------ nodos
+    // Índices fijos: systemChanged() devuelve la posición en la tabla de cada página.
+    enum RootNode : uint8_t
+    {
+        ROOT_DIAG = 0,
+        ROOT_RED,
+        ROOT_BUS,
+        ROOT_SYS,
+        ROOT_COUNT
+    };
+    JWPLC_UIMenuNode rootNodes[ROOT_COUNT];
+
+    enum DiagNode : uint8_t
+    {
+        DG_PLC = 0,
+        DG_PLC_MODE,
+        DG_PLC_PROG,
+        DG_PLC_UP,
+        DG_PLC_AI,
+        DG_PLC_FW,
+        DG_CYC,
+        DG_CYC_NOW,
+        DG_CYC_AVG,
+        DG_CYC_MIN,
+        DG_CYC_MAX,
+        DG_CYC_WIN,
+        DG_CYC_OVER,
+        DG_EVT,
+        DG_EVT_FIRST,
+        DG_MEM = DG_EVT_FIRST + EVENT_ROWS,
+        DG_MEM_PCT,
+        DG_MEM_USE,
+        DG_MEM_FREE,
+        DG_MEM_PSRAM,
+        DG_MEM_FRAM,
+        DG_SD,
+        DG_SD_STATE,
+        DG_SD_SIZE,
+        DG_SD_ERR,
+        DG_COUNT
+    };
+    JWPLC_UIMenuNode diagNodes[DG_COUNT];
+
     enum RedNode : uint8_t
     {
-        RED_DHCP = 0,
-        RED_IP,
-        RED_IP_DHCP,
-        RED_MASK,
-        RED_GW,
-        RED_DNS,
-        RED_MAC_ROUTER,
-        RED_MAC_CHIP,
-        RED_ORIGEN,
-        RED_PROYECTO,
-        RED_APLICAR,
-        RED_COUNT
+        RD_ACT = 0,
+        RD_ACT_ORIGIN,
+        RD_ACT_DHCP,
+        RD_ACT_IP,
+        RD_ACT_MASK,
+        RD_ACT_GW,
+        RD_ACT_DNS,
+        RD_IP,
+        RD_IP_DHCP,
+        RD_IP_LIVE,
+        RD_IP_IP,
+        RD_IP_MASK,
+        RD_IP_GW,
+        RD_IP_DNS,
+        RD_IP_SAVE,
+        RD_MAC,
+        RD_MAC_ETH,
+        RD_MAC_BASE,
+        RD_PROJECT,
+        RD_COUNT
     };
-    enum RtuNode : uint8_t
-    {
-        RTU_BAUD = 0,
-        RTU_FORMAT,
-        RTU_ID,
-        RTU_ORIGEN,
-        RTU_PROYECTO,
-        RTU_APLICAR,
-        RTU_COUNT
-    };
-    enum ProgNode : uint8_t
-    {
-        PROG_HIST = 0,
-        PROG_PIN,
-        PROG_COUNT
-    };
+    JWPLC_UIMenuNode redNodes[RD_COUNT];
 
-    JWPLC_UIMenuNode estadoNodes[7];
-    JWPLC_UIMenuNode redNodes[RED_COUNT];
-    JWPLC_UIMenuNode rtuNodes[RTU_COUNT];
-    JWPLC_UIMenuNode progNodes[PROG_COUNT];
+    enum BusNode : uint8_t
+    {
+        BS_PORT = 0,
+        BS_PORT_PROTO,
+        BS_PORT_ONLINE,
+        BS_PORT_FAIL,
+        BS_PORT_LOAD,
+        BS_PORT_ROUND,
+        BS_PORT_ORIGIN,
+        BS_DEV,
+        BS_DEV_ONLINE,
+        BS_DEV_EXPECTED,
+        BS_DEV_FAIL,
+        BS_DEV_RTU,
+        BS_RTU,
+        BS_RTU_BAUD,
+        BS_RTU_FORMAT,
+        BS_RTU_ID,
+        BS_RTU_SAVE,
+        BS_PROJECT,
+        BS_COUNT
+    };
+    JWPLC_UIMenuNode busNodes[BS_COUNT];
+
+    enum SysNode : uint8_t
+    {
+        SY_LCD = 0,
+        SY_LCD_BRIGHT,
+        SY_LCD_DIM,
+        SY_LCD_OFF,
+        SY_LCD_IDLE,
+        SY_LCD_SAVE,
+        SY_RTC,
+        SY_RTC_YEAR,
+        SY_RTC_MONTH,
+        SY_RTC_DAY,
+        SY_RTC_HOUR,
+        SY_RTC_MIN,
+        SY_RTC_SEC,
+        SY_RTC_SAVE,
+        SY_CAL,
+        SY_CAL_AI0,
+        SY_CAL_AI1,
+        SY_CAL_AI2,
+        SY_CAL_AI3,
+        SY_CAL_MODE,
+        SY_CAL_WRITE,
+        SY_FIRMWARE,
+        SY_PIN,
+        SY_COUNT
+    };
+    JWPLC_UIMenuNode sysNodes[SY_COUNT];
+
     JWPLC_UIMenu pages[PAGE_COUNT];
 
     JWPLC_UIMenuNode prot(JWPLC_UIMenuNode node, uint8_t confirm = 0xFFU)
@@ -123,62 +298,164 @@ namespace
         return node;
     }
 
-    JWPLC_UIMenuNode staticOnly(JWPLC_UIMenuNode node)
+    JWPLC_UIMenuNode section(uint8_t parent, const char *label, const char *title, const bool *draft = nullptr)
     {
-        return JWPLC_UIMenuNodeShowIf(node, &dDhcp, false); // sólo con DHCP en NO
+        JWPLC_UIMenuNode n = JWPLC_UIMenuNodeScreenTitle(JWPLC_UIMenuSubmenu(parent, label), title);
+        if (draft != nullptr)
+            n = JWPLC_UIMenuNodeDraft(n, draft, CONFIRM_DISCARD);
+        return n;
     }
 
-    JWPLC_UIMenuNode dhcpOnly(JWPLC_UIMenuNode node)
+    JWPLC_UIMenuNode text(uint8_t parent, const char *label, const char *value, const uint8_t *tone = nullptr)
     {
-        return JWPLC_UIMenuNodeShowIf(node, &dDhcp, true); // sólo con DHCP en SÍ
+        JWPLC_UIMenuNode n = JWPLC_UIMenuViewText(parent, label, value);
+        if (tone != nullptr)
+            n = JWPLC_UIMenuNodeTone(n, tone);
+        return n;
+    }
+
+    JWPLC_UIMenuNode saveRow(uint8_t parent, const char *label, const bool *draft, uint8_t confirm)
+    {
+        return JWPLC_UIMenuNodeDraft(prot(JWPLC_UIMenuAction(parent, label), confirm), draft);
+    }
+
+    JWPLC_UIMenuNode num2(uint8_t parent, const char *label, int32_t *value, int32_t min, int32_t max)
+    {
+        return JWPLC_UIMenuNodeFormat(prot(JWPLC_UIMenuEditNum(parent, label, value, min, max, 1)), nullptr, 2);
     }
 
     JWPLC_UIMenu page(uint8_t id, const char *title, const JWPLC_UIMenuNode *nodes, uint8_t count)
     {
-        // Seleccionada = sólo borde turquesa sobre la tarjeta oscura: texto en blanco (en negro no se lee).
-        JWPLC_UIMenuColors colors(0xFFFF, 0x0000, 0x07FF, 0xFFFF, 0x07FF, 0x0000, 0xFD20, 0xFFFF, 0x0000, 0x39E7);
-        JWPLC_UIMenu m = JWPLC_UIMenuField(id, 4, 22, 312, JWPLC_DISPLAY_H - 44, title, nodes, count, 0, 1, false, colors);
-        return JWPLC_UIMenuCardStyle(m, 3, 4, 4, 8, true, true);
+        JWPLC_UIMenu m = JWPLC_UIMenuField(id, 0, 0, JWPLC_DISPLAY_W, JWPLC_DISPLAY_H, title, nodes, count, 0, 2, false);
+        return JWPLC_UIMenuBarStyle(m, "CONFIG");
     }
 
     void buildPages()
     {
         const uint8_t R = JWPLC_UI_MENU_ROOT;
-        estadoNodes[0] = JWPLC_UIMenuViewText(R, "PLC", sPlc);
-        estadoNodes[1] = JWPLC_UIMenuViewText(R, "Programa", sProg);
-        estadoNodes[2] = JWPLC_UIMenuViewText(R, "IP", sIp);
-        estadoNodes[3] = JWPLC_UIMenuViewText(R, "Red", sNet);
-        estadoNodes[4] = JWPLC_UIMenuViewText(R, "RTU", sRtu);
-        estadoNodes[5] = JWPLC_UIMenuViewText(R, "Bus", sBus);
-        estadoNodes[6] = JWPLC_UIMenuViewText(R, "MAC router", macRouter);
 
-        redNodes[RED_DHCP] = prot(JWPLC_UIMenuEditBool(R, "DHCP", &dDhcp, "NO", "SI"));
-        // DHCP en NO: IP, Máscara, Puerta y DNS editables. DHCP en SÍ: sólo la IP que dio el router, sin editar.
-        redNodes[RED_IP] = staticOnly(prot(JWPLC_UIMenuEditIp(R, "IP", dIp)));
-        redNodes[RED_IP_DHCP] = dhcpOnly(JWPLC_UIMenuViewText(R, "IP", lIp));
-        redNodes[RED_MASK] = staticOnly(prot(JWPLC_UIMenuEditIp(R, "Mascara", dMask)));
-        redNodes[RED_GW] = staticOnly(prot(JWPLC_UIMenuEditIp(R, "Puerta", dGw)));
-        redNodes[RED_DNS] = staticOnly(prot(JWPLC_UIMenuEditIp(R, "DNS", dDns)));
-        redNodes[RED_MAC_ROUTER] = JWPLC_UIMenuViewText(R, "MAC router", macRouter);
-        redNodes[RED_MAC_CHIP] = JWPLC_UIMenuViewText(R, "MAC chip", macChip);
-        redNodes[RED_ORIGEN] = JWPLC_UIMenuViewText(R, "Origen", netOrigin);
-        redNodes[RED_PROYECTO] = prot(JWPLC_UIMenuAction(R, "Usar la del proyecto"), CONFIRM_RED_PROYECTO);
-        redNodes[RED_APLICAR] = prot(JWPLC_UIMenuAction(R, "Aplicar"), CONFIRM_RED_APLICAR);
+        // Raíz: cuatro categorías con descripción.
+        const char *const descs[ROOT_COUNT] = {"ESTADO, CICLO, EVENTOS, MEMORIA, MICROSD",
+                                               "DIRECCION IP, DHCP, MASCARA Y MAC",
+                                               "RS-485, EQUIPOS, FALLOS Y PROTOCOLO",
+                                               "BRILLO, FECHA, HORA, CALIBRACION Y FIRMWARE"};
+        for (uint8_t i = 0; i < ROOT_COUNT; ++i)
+            rootNodes[i] = JWPLC_UIMenuNodeOkText(
+                JWPLC_UIMenuNodeDescription(JWPLC_UIMenuAction(R, PAGE_NAMES[i + 1]), descs[i]), "ENTRAR");
+        {
+            JWPLC_UIMenu m = JWPLC_UIMenuField(0xE0, 0, 0, JWPLC_DISPLAY_W, JWPLC_DISPLAY_H, "CONFIG", rootNodes,
+                                               ROOT_COUNT, 0, 2, false);
+            pages[PAGE_ROOT] = JWPLC_UIMenuBarStyle(m, nullptr, "MENU PRINCIPAL");
+        }
 
-        rtuNodes[RTU_BAUD] = prot(JWPLC_UIMenuEditEnum(R, "Baudios", &dBaud, BAUD_TEXTS, 8));
-        rtuNodes[RTU_FORMAT] = prot(JWPLC_UIMenuEditEnum(R, "Formato", &dFormat, FORMAT_TEXTS, 6));
-        rtuNodes[RTU_ID] = prot(JWPLC_UIMenuEditNum(R, "ID", &dId, 1, 247, 1));
-        rtuNodes[RTU_ORIGEN] = JWPLC_UIMenuViewText(R, "Origen", rtuOrigin);
-        rtuNodes[RTU_PROYECTO] = prot(JWPLC_UIMenuAction(R, "Usar la del proyecto"), CONFIRM_RTU_PROYECTO);
-        rtuNodes[RTU_APLICAR] = prot(JWPLC_UIMenuAction(R, "Aplicar"), CONFIRM_RTU_APLICAR);
+        // DIAGNOSTICO
+        diagNodes[DG_PLC] = section(R, "ESTADO DEL PLC", "PLC");
+        diagNodes[DG_PLC_MODE] = text(DG_PLC, "MODO", sMode, &tMode);
+        diagNodes[DG_PLC_PROG] = text(DG_PLC, "PROGRAMA", sProg);
+        diagNodes[DG_PLC_UP] = text(DG_PLC, "ENCENDIDO", sUptime);
+        diagNodes[DG_PLC_AI] = text(DG_PLC, "ANALOGICAS", sAnalog, &tAnalog);
+        diagNodes[DG_PLC_FW] = text(DG_PLC, "FIRMWARE", sFirmware);
+        diagNodes[DG_CYC] = section(R, "TIEMPO DE CICLO", "CICLO");
+        diagNodes[DG_CYC_NOW] = text(DG_CYC, "ACTUAL", sCycNow);
+        diagNodes[DG_CYC_AVG] = text(DG_CYC, "PROMEDIO", sCycAvg);
+        diagNodes[DG_CYC_MIN] = text(DG_CYC, "MINIMO", sCycMin);
+        diagNodes[DG_CYC_MAX] = text(DG_CYC, "MAXIMO", sCycMax);
+        diagNodes[DG_CYC_WIN] = text(DG_CYC, "VENTANA", sCycWin);
+        diagNodes[DG_CYC_OVER] = text(DG_CYC, "EXCESOS", sCycOver);
+        diagNodes[DG_EVT] = section(R, "EVENTOS", "EVENTOS");
+        for (uint8_t i = 0; i < EVENT_ROWS; ++i)
+        {
+            sEvtTime[i][0] = '\0';
+            sEvtText[i][0] = '\0';
+            sEvtShow[i] = (i == 0);
+            diagNodes[DG_EVT_FIRST + i] = JWPLC_UIMenuNodeShowIf(text(DG_EVT, sEvtTime[i], sEvtText[i]), &sEvtShow[i], true);
+        }
+        diagNodes[DG_MEM] = section(R, "MEMORIA", "MEMORIA");
+        diagNodes[DG_MEM_PCT] = text(DG_MEM, "HEAP USADO", sHeapPct);
+        diagNodes[DG_MEM_USE] = text(DG_MEM, "USO/TOTAL", sHeapUse);
+        diagNodes[DG_MEM_FREE] = text(DG_MEM, "LIBRE", sHeapFree);
+        diagNodes[DG_MEM_PSRAM] = text(DG_MEM, "PSRAM", sPsram);
+        diagNodes[DG_MEM_FRAM] = text(DG_MEM, "FRAM", sFram);
+        diagNodes[DG_SD] = section(R, "TARJETA MICROSD", "MICROSD");
+        diagNodes[DG_SD_STATE] = text(DG_SD, "ESTADO", sSdState, &tSdState);
+        diagNodes[DG_SD_SIZE] = text(DG_SD, "CAPACIDAD", sSdSize);
+        diagNodes[DG_SD_ERR] = text(DG_SD, "ERROR", sSdError);
+        pages[PAGE_DIAG] = page(0xE1, PAGE_NAMES[PAGE_DIAG], diagNodes, DG_COUNT);
 
-        progNodes[PROG_HIST] = prot(JWPLC_UIMenuAction(R, "Historial de la microSD"), CONFIRM_PROGRAMAS);
-        progNodes[PROG_PIN] = prot(JWPLC_UIMenuEditPin(R, "Cambiar PIN", newPin, 4), CONFIRM_PIN);
+        // RED ETHERNET
+        redNodes[RD_ACT] = section(R, "VER IP Y RED ACTIVA", "RED ACTIVA");
+        redNodes[RD_ACT_ORIGIN] = text(RD_ACT, "ORIGEN", sNetOrigin);
+        redNodes[RD_ACT_DHCP] = text(RD_ACT, "DHCP", sNetDhcp);
+        redNodes[RD_ACT_IP] = text(RD_ACT, "IP", sNetIp);
+        redNodes[RD_ACT_MASK] = text(RD_ACT, "MASCARA", sNetMask);
+        redNodes[RD_ACT_GW] = text(RD_ACT, "PUERTA", sNetGw);
+        redNodes[RD_ACT_DNS] = text(RD_ACT, "DNS", sNetDns);
+        redNodes[RD_IP] = section(R, "AJUSTAR IP Y DHCP", "IP Y DHCP", &netDirty);
+        // DHCP alterna con OK (tras el PIN). Con DHCP en SÍ sólo se ve la IP vigente; en NO, los cuatro campos.
+        redNodes[RD_IP_DHCP] =
+            JWPLC_UIMenuNodeDirectToggle(prot(JWPLC_UIMenuEditBool(RD_IP, "DHCP", &dDhcp, "NO", "SI")));
+        redNodes[RD_IP_LIVE] = JWPLC_UIMenuNodeShowIf(text(RD_IP, "IP ACTIVA", lIp), &dDhcp, true);
+        redNodes[RD_IP_IP] = JWPLC_UIMenuNodeShowIf(prot(JWPLC_UIMenuEditIp(RD_IP, "IP", dIp)), &dDhcp, false);
+        redNodes[RD_IP_MASK] = JWPLC_UIMenuNodeShowIf(prot(JWPLC_UIMenuEditIp(RD_IP, "MASCARA", dMask)), &dDhcp, false);
+        redNodes[RD_IP_GW] = JWPLC_UIMenuNodeShowIf(prot(JWPLC_UIMenuEditIp(RD_IP, "PUERTA", dGw)), &dDhcp, false);
+        redNodes[RD_IP_DNS] = JWPLC_UIMenuNodeShowIf(prot(JWPLC_UIMenuEditIp(RD_IP, "DNS", dDns)), &dDhcp, false);
+        redNodes[RD_IP_SAVE] = saveRow(RD_IP, "GUARDAR Y REINICIAR", &netDirty, CONFIRM_RED_SAVE);
+        redNodes[RD_MAC] = section(R, "DIRECCIONES MAC", "MAC");
+        redNodes[RD_MAC_ETH] = text(RD_MAC, "ETH HW", sMacEth);
+        redNodes[RD_MAC_BASE] = text(RD_MAC, "BASE", sMacBase);
+        redNodes[RD_PROJECT] = prot(JWPLC_UIMenuAction(R, "USAR RED DEL PROYECTO"), CONFIRM_RED_PROJECT);
+        pages[PAGE_RED] = page(0xE2, PAGE_NAMES[PAGE_RED], redNodes, RD_COUNT);
 
-        pages[PAGE_ESTADO] = page(0xE0, "Estado", estadoNodes, 7);
-        pages[PAGE_RED] = page(0xE1, "Red TCP", redNodes, RED_COUNT);
-        pages[PAGE_RTU] = page(0xE2, "Modbus RTU", rtuNodes, RTU_COUNT);
-        pages[PAGE_PROG] = page(0xE3, "Programas (microSD)", progNodes, PROG_COUNT);
+        // BUS Y EXPANSIONES
+        busNodes[BS_PORT] = section(R, "ESTADO DEL BUS", "ESTADO DEL BUS");
+        busNodes[BS_PORT_PROTO] = text(BS_PORT, "PROTOCOLO", sBusProto);
+        busNodes[BS_PORT_ONLINE] = text(BS_PORT, "EN LINEA", sBusOnline);
+        busNodes[BS_PORT_FAIL] = text(BS_PORT, "FALLO", sBusFail, &tBusFail);
+        busNodes[BS_PORT_LOAD] = text(BS_PORT, "CARGA", sBusLoad);
+        busNodes[BS_PORT_ROUND] = text(BS_PORT, "RONDA", sBusRound);
+        busNodes[BS_PORT_ORIGIN] = JWPLC_UIMenuNodeShowIf(text(BS_PORT, "ORIGEN", sRtuOrigin), &notJwBus, true);
+        busNodes[BS_DEV] = section(R, "EQUIPOS CONECTADOS", "EQUIPOS");
+        busNodes[BS_DEV_ONLINE] = text(BS_DEV, "EN LINEA", sBusOnline);
+        busNodes[BS_DEV_EXPECTED] = text(BS_DEV, "ESPERADOS", sBusExpected);
+        busNodes[BS_DEV_FAIL] = text(BS_DEV, "PRIMER FALLO", sBusFail, &tBusFail);
+        busNodes[BS_DEV_RTU] = JWPLC_UIMenuNodeShowIf(text(BS_DEV, "RTU", sRtuActive), &notJwBus, true);
+        busNodes[BS_RTU] = JWPLC_UIMenuNodeShowIf(section(R, "AJUSTES MODBUS RTU", "RTU", &rtuDirty), &notJwBus, true);
+        busNodes[BS_RTU_BAUD] = prot(JWPLC_UIMenuEditEnum(BS_RTU, "BAUDIOS", &dBaud, BAUD_TEXTS, 8));
+        busNodes[BS_RTU_FORMAT] = prot(JWPLC_UIMenuEditEnum(BS_RTU, "FORMATO", &dFormat, FORMAT_TEXTS, 6));
+        busNodes[BS_RTU_ID] = JWPLC_UIMenuNodeLRStep(prot(JWPLC_UIMenuEditNum(BS_RTU, "ID", &dId, 1, 247, 1)), 10);
+        busNodes[BS_RTU_SAVE] = saveRow(BS_RTU, "GUARDAR Y REINICIAR", &rtuDirty, CONFIRM_RTU_SAVE);
+        busNodes[BS_PROJECT] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuAction(R, "USAR RTU DEL PROYECTO"), CONFIRM_RTU_PROJECT), &notJwBus, true);
+        pages[PAGE_BUS] = page(0xE3, PAGE_NAMES[PAGE_BUS], busNodes, BS_COUNT);
+
+        // AJUSTES DEL PLC
+        sysNodes[SY_LCD] = section(R, "PANTALLA Y BRILLO", "PANTALLA", &lcdDirty);
+        sysNodes[SY_LCD_BRIGHT] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuEditEnum(SY_LCD, "BRILLO", &dBright, BRIGHT_TEXTS, 10)), &hasBacklight, true);
+        sysNodes[SY_LCD_DIM] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuEditEnum(SY_LCD, "ATENUAR AL 50%", &dDim, TIME_TEXTS, TIME_COUNT)), &hasBacklight, true);
+        sysNodes[SY_LCD_OFF] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuEditEnum(SY_LCD, "APAGAR", &dOff, TIME_TEXTS, TIME_COUNT)), &hasBacklight, true);
+        sysNodes[SY_LCD_IDLE] = prot(JWPLC_UIMenuEditEnum(SY_LCD, "RETORNO IDLE", &dIdle, TIME_TEXTS, TIME_COUNT));
+        sysNodes[SY_LCD_SAVE] = saveRow(SY_LCD, "GUARDAR", &lcdDirty, CONFIRM_LCD_SAVE);
+        sysNodes[SY_RTC] = section(R, "FECHA Y HORA", nullptr, &rtcDirty);
+        sysNodes[SY_RTC_YEAR] = JWPLC_UIMenuNodeLRStep(prot(JWPLC_UIMenuEditNum(SY_RTC, "AÑO", &dYear, 2000, 2099, 1)), 10);
+        sysNodes[SY_RTC_MONTH] = num2(SY_RTC, "MES", &dMonth, 1, 12);
+        sysNodes[SY_RTC_DAY] = num2(SY_RTC, "DIA", &dDay, 1, 31);
+        sysNodes[SY_RTC_HOUR] = num2(SY_RTC, "HORA", &dHour, 0, 23);
+        sysNodes[SY_RTC_MIN] = num2(SY_RTC, "MINUTO", &dMinute, 0, 59);
+        sysNodes[SY_RTC_SEC] = num2(SY_RTC, "SEGUNDO", &dSecond, 0, 59);
+        sysNodes[SY_RTC_SAVE] = saveRow(SY_RTC, "GUARDAR", &rtcDirty, CONFIRM_RTC_SAVE);
+        sysNodes[SY_CAL] = section(R, "CALIBRACION AI", "CALIBRAR AI");
+        sysNodes[SY_CAL_AI0] = text(SY_CAL, "AI0.0", sAi[0], &tAi[0]);
+        sysNodes[SY_CAL_AI1] = text(SY_CAL, "AI0.1", sAi[1], &tAi[1]);
+        sysNodes[SY_CAL_AI2] = text(SY_CAL, "AI0.2", sAi[2], &tAi[2]);
+        sysNodes[SY_CAL_AI3] = text(SY_CAL, "AI0.3", sAi[3], &tAi[3]);
+        sysNodes[SY_CAL_MODE] = text(SY_CAL, "MODO", sCalMode);
+        sysNodes[SY_CAL_WRITE] = text(SY_CAL, "ESCRITURA", sCalWrite, &tCalWrite);
+        sysNodes[SY_FIRMWARE] = prot(JWPLC_UIMenuAction(R, "RESTAURAR FIRMWARE"), CONFIRM_FIRMWARE);
+        sysNodes[SY_PIN] = prot(JWPLC_UIMenuEditPin(R, "CAMBIAR PIN", newPin, 4), CONFIRM_PIN);
+        pages[PAGE_SYS] = page(0xE4, PAGE_NAMES[PAGE_SYS], sysNodes, SY_COUNT);
     }
 
     bool checkPin(const char *pin)
@@ -204,7 +481,11 @@ namespace
             snprintf(out, n, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
     }
 
-    // Red con la que está trabajando el W5500 ahora (DHCP o fija).
+    void ip4Text(char *out, size_t n, const uint8_t a[4])
+    {
+        snprintf(out, n, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+    }
+
     bool liveNet(uint8_t ip[4], uint8_t mask[4], uint8_t gw[4], uint8_t dns[4])
     {
         if (!JWPLC_Ethernet.isReady())
@@ -223,10 +504,9 @@ namespace
         return !isZero(ip);
     }
 
-    // ------------------------------------------------------------------ borrador
-    void loadDraft()
+    // ------------------------------------------------------------------ borradores
+    void loadNetDraft()
     {
-        JWPLC_SysConfig.reload();
         const jwcfg::NetConfig &n = JWPLC_SysConfig.net();
         dDhcp = n.dhcp;
         memcpy(dIp, n.ip, 4);
@@ -242,19 +522,78 @@ namespace
             memcpy(dGw, gw, 4);
             memcpy(dDns, dns, 4);
         }
-        strcpy(netOrigin, JWPLC_SysConfig.netFromBoard() ? "placa" : "proyecto");
+    }
 
+    void loadRtuDraft()
+    {
         const jwcfg::RtuConfig &r = JWPLC_SysConfig.rtu();
         const int16_t bi = jwcfg::baudIndex(r.baud);
         dBaud = bi >= 0 ? bi : 4;
         dFormat = r.format;
         dId = r.slaveId;
-        strcpy(rtuOrigin, JWPLC_SysConfig.rtuFromBoard() ? "placa" : "proyecto");
+    }
+
+    void loadLcdDraft()
+    {
+        const JWPLC_DisplayConfig &c = JWPLC_SysConfig.display();
+        dBright = (int32_t)((c.brightness + 5) / 10) - 1;
+        if (dBright < 0)
+            dBright = 0;
+        if (dBright > 9)
+            dBright = 9;
+        dDim = timeIndex(c.dimSec);
+        dOff = timeIndex(c.offSec);
+        dIdle = timeIndex(c.idleSec);
+    }
+
+    void loadRtcDraft()
+    {
+        const JWPLC_RTCState *rtc = jwplcGetRTCState();
+        if (rtc != nullptr && rtc->valid)
+        {
+            dYear = rtc->year;
+            dMonth = rtc->month;
+            dDay = rtc->day;
+            dHour = rtc->hour;
+            dMinute = rtc->minute;
+            dSecond = rtc->second;
+        }
+        rtcLoaded = true;
+    }
+
+    void loadDrafts()
+    {
+        JWPLC_SysConfig.reload();
+        loadNetDraft();
+        loadRtuDraft();
+        loadLcdDraft();
+        loadRtcDraft();
         memset(newPin, 0, sizeof(newPin));
+    }
+
+    // Borradores con cambios respecto a lo guardado (se recalcula en cada service()).
+    void updateDirty()
+    {
+        const jwcfg::NetConfig &n = JWPLC_SysConfig.net();
+        if (dDhcp != n.dhcp)
+            netDirty = true;
+        else if (dDhcp)
+            netDirty = false;
+        else
+            netDirty = memcmp(dIp, n.ip, 4) != 0 || memcmp(dMask, n.mask, 4) != 0 || memcmp(dGw, n.gw, 4) != 0 ||
+                       memcmp(dDns, n.dns, 4) != 0 || !JWPLC_SysConfig.netFromBoard();
+
+        const jwcfg::RtuConfig &r = JWPLC_SysConfig.rtu();
+        rtuDirty = jwcfg::baudAt((uint8_t)dBaud) != r.baud || (uint8_t)dFormat != r.format || (uint8_t)dId != r.slaveId;
+
+        const JWPLC_DisplayConfig &c = JWPLC_SysConfig.display();
+        lcdDirty = (uint8_t)((dBright + 1) * 10) != c.brightness || TIME_VALUES[dDim] != c.dimSec ||
+                   TIME_VALUES[dOff] != c.offSec || TIME_VALUES[dIdle] != c.idleSec;
     }
 
     // ------------------------------------------------------------------ estado
     bool plcRunning = true;
+    bool plcNoted = false;
     bool rtuNoted = false;
     uint32_t rtuBaud = 0;
     uint8_t rtuFormat = 0;
@@ -264,58 +603,388 @@ namespace
     uint8_t busOnline = 0;
     uint8_t busTotal = 0;
     uint8_t busOfflineSlot = 0;
-    // Slave ID del primer caído; BUS_UNIT_UNKNOWN si el HAL usa el noteBus sin ID (se muestra como antes).
     static constexpr uint16_t BUS_UNIT_UNKNOWN = 0x100;
     uint16_t busOfflineUnit = BUS_UNIT_UNKNOWN;
     uint8_t busLoad = 0;
     uint16_t busRoundMs = 0;
     uint32_t statusAt = 0;
 
+    // Ciclo (lo informa el HAL con noteCycle). Ventana de 60 s.
+    bool cycNoted = false;
+    uint32_t cycLast = 0;
+    uint32_t cycMin = 0xFFFFFFFFu;
+    uint32_t cycMax = 0;
+    uint64_t cycSum = 0;
+    uint32_t cycCount = 0;
+    uint32_t cycOver = 0;
+    uint32_t cycLimit = 0;
+    uint32_t cycWindowAt = 0;
+    // Último cierre de ventana (lo que se muestra).
+    uint32_t cycShowMin = 0, cycShowMax = 0, cycShowAvg = 0, cycShowOver = 0;
+    bool cycHasWindow = false;
+    bool cycWindowDone = false;
+
+    void usText(char *out, size_t n, uint32_t us)
+    {
+        if (us < 10000)
+            snprintf(out, n, "%lu,%01lu ms", (unsigned long)(us / 1000), (unsigned long)((us % 1000) / 100));
+        else
+            snprintf(out, n, "%lu ms", (unsigned long)(us / 1000));
+    }
+
+    void kibText(char *out, size_t n, size_t bytes)
+    {
+        snprintf(out, n, "%lu KiB", (unsigned long)(bytes / 1024));
+    }
+
+    // Nombre de los eventos del sistema (el registro guarda sólo el código, no el texto).
+    const char *systemEventName(uint16_t code)
+    {
+        switch (code)
+        {
+        case JWPLC_EVT_SYS_BOOT:
+            return "ARRANQUE";
+        case JWPLC_EVT_SYS_ETH_UP:
+            return "ETHERNET CONECTADA";
+        case JWPLC_EVT_SYS_ETH_DOWN:
+            return "ETHERNET CAIDA";
+        case JWPLC_EVT_SYS_MODBUS_ERR:
+            return "FALLA DEL BUS";
+        case JWPLC_EVT_SYS_MODBUS_OK:
+            return "BUS NORMAL";
+        case JWPLC_EVT_SYS_SD_MOUNT:
+            return "MICROSD MONTADA";
+        case JWPLC_EVT_SYS_SD_EJECT:
+            return "MICROSD RETIRADA";
+        case JWPLC_EVT_SYS_RTC_SYNC:
+            return "HORA SINCRONIZADA";
+        default:
+            return nullptr;
+        }
+    }
+
+    void updateEvents()
+    {
+        const size_t count = JWPLC_Display.eventCount();
+        for (uint8_t i = 0; i < EVENT_ROWS; ++i)
+        {
+            JWPLC_UIEventRecord rec;
+            if (i < count && JWPLC_Display.eventRecord(i, rec))
+            {
+                const uint32_t t = rec.timestamp;
+                if ((t & 0x80000000u) != 0)
+                {
+                    const uint32_t up = t & 0x7FFFFFFFu;
+                    snprintf(sEvtTime[i], sizeof(sEvtTime[i]), "+%luh", (unsigned long)(up / 3600));
+                }
+                else
+                {
+                    const uint32_t daySec = t % 86400u;
+                    snprintf(sEvtTime[i], sizeof(sEvtTime[i]), "%02lu:%02lu", (unsigned long)(daySec / 3600),
+                             (unsigned long)((daySec / 60) % 60));
+                }
+                const char *label = JWPLC_Display.eventLabel(rec.code);
+                if (label == nullptr)
+                    label = systemEventName(rec.code);
+                if (label != nullptr)
+                    snprintf(sEvtText[i], sizeof(sEvtText[i]), "%s", label);
+                else
+                    snprintf(sEvtText[i], sizeof(sEvtText[i]), "EVENTO %u", (unsigned)rec.code);
+                sEvtShow[i] = true;
+                for (char *c = sEvtText[i]; *c != '\0'; ++c)
+                    if (*c >= 'a' && *c <= 'z')
+                        *c = (char)(*c - 32);
+            }
+            else if (i == 0)
+            {
+                strcpy(sEvtTime[i], "-");
+                strcpy(sEvtText[i], "SIN EVENTOS");
+                sEvtShow[i] = true;
+            }
+            else
+            {
+                sEvtTime[i][0] = '\0';
+                sEvtText[i][0] = '\0';
+                sEvtShow[i] = false;
+            }
+        }
+    }
+
     void updateStatus()
     {
-        strcpy(sPlc, plcRunning ? "RUN" : "STOP");
-
-        const bool ready = JWPLC_Ethernet.isReady();
-        IPAddress ip = ready ? JWPLC_Ethernet.localIP() : IPAddress(0, 0, 0, 0);
-        ipText(lIp, sizeof(lIp), ip);
-        if (ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] == 0)
+        // PLC
+        strcpy(sMode, plcRunning ? "RUN" : "STOP");
+        tMode = plcRunning ? JWPLC_UI_MENU_TONE_OK : JWPLC_UI_MENU_TONE_WARN;
+        const uint32_t up = millis() / 1000;
+        if (up >= 86400)
+            snprintf(sUptime, sizeof(sUptime), "%lud %02lu:%02lu", (unsigned long)(up / 86400),
+                     (unsigned long)((up / 3600) % 24), (unsigned long)((up / 60) % 60));
+        else
+            snprintf(sUptime, sizeof(sUptime), "%02lu:%02lu:%02lu", (unsigned long)(up / 3600),
+                     (unsigned long)((up / 60) % 60), (unsigned long)(up % 60));
+#if defined(JWPLC_BASIC_V3)
+        if (!JWPLC_AI.present())
         {
-            strcpy(sIp, "sin red");
-            snprintf(sNet, sizeof(sNet), "- / %s", JWPLC_SysConfig.netFromBoard() ? "placa" : "proyecto");
+            strcpy(sAnalog, "SIN MODULO");
+            tAnalog = JWPLC_UI_MENU_TONE_ERROR;
         }
         else
         {
-            snprintf(sIp, sizeof(sIp), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-            snprintf(sNet, sizeof(sNet), "%s / %s", JWPLC_Ethernet.mode() == JWPLC_ETH_MODE_DHCP ? "DHCP" : "fija",
-                     JWPLC_SysConfig.netFromBoard() ? "placa" : "proyecto");
+            bool fault = false;
+            for (uint8_t i = 0; i < 4; ++i)
+                fault = fault || JWPLC_AI.fault(i) != AI_OK;
+            strcpy(sAnalog, fault ? "FALLA" : "OK");
+            tAnalog = fault ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_OK;
+        }
+#else
+        strcpy(sAnalog, "OK");
+        tAnalog = JWPLC_UI_MENU_TONE_OK;
+#endif
+
+        // Ciclo
+        if (!cycNoted)
+        {
+            strcpy(sCycNow, "N/D");
+            strcpy(sCycAvg, "N/D");
+            strcpy(sCycMin, "N/D");
+            strcpy(sCycMax, "N/D");
+            strcpy(sCycOver, "N/D");
+        }
+        else
+        {
+            usText(sCycNow, sizeof(sCycNow), cycLast);
+            if (cycHasWindow)
+            {
+                usText(sCycAvg, sizeof(sCycAvg), cycShowAvg);
+                usText(sCycMin, sizeof(sCycMin), cycShowMin);
+                usText(sCycMax, sizeof(sCycMax), cycShowMax);
+                if (cycLimit > 0)
+                    snprintf(sCycOver, sizeof(sCycOver), "%lu", (unsigned long)cycShowOver);
+                else
+                    strcpy(sCycOver, "N/D");
+            }
         }
 
+        // Memoria: heap interno, en bytes del mismo conjunto (MALLOC_CAP_INTERNAL).
+        const size_t heapTotal = heap_caps_get_total_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const size_t heapFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const size_t heapUsed = heapTotal > heapFree ? heapTotal - heapFree : 0;
+        snprintf(sHeapPct, sizeof(sHeapPct), "%u%%", heapTotal > 0 ? (unsigned)((heapUsed * 100 + heapTotal / 2) / heapTotal) : 0u);
+        snprintf(sHeapUse, sizeof(sHeapUse), "%lu/%lu KiB", (unsigned long)(heapUsed / 1024), (unsigned long)(heapTotal / 1024));
+        kibText(sHeapFree, sizeof(sHeapFree), heapFree);
+        const size_t psTotal = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+        if (psTotal == 0)
+            strcpy(sPsram, "NO TIENE");
+        else
+            snprintf(sPsram, sizeof(sPsram), "%lu/%lu KiB",
+                     (unsigned long)((psTotal - heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) / 1024),
+                     (unsigned long)(psTotal / 1024));
+#if defined(JWPLC_FRAM_SIZE_BYTES) && JWPLC_FRAM_SIZE_BYTES > 0
+        snprintf(sFram, sizeof(sFram), "%u KiB", (unsigned)(JWPLC_FRAM_SIZE_BYTES / 1024));
+#else
+        strcpy(sFram, "NO TIENE");
+#endif
+
+        // microSD: sólo lo que el driver ya sabe (no lee la tarjeta desde aquí).
+        if (JWPLC_SD.isReady())
+        {
+            strcpy(sSdState, "LISTA");
+            tSdState = JWPLC_UI_MENU_TONE_OK;
+            const uint64_t size = JWPLC_SD.cardSize();
+            if (size >= (uint64_t)1024 * 1024 * 1024)
+                snprintf(sSdSize, sizeof(sSdSize), "%lu GiB", (unsigned long)(size / ((uint64_t)1024 * 1024 * 1024)));
+            else
+                snprintf(sSdSize, sizeof(sSdSize), "%lu MiB", (unsigned long)(size / (1024 * 1024)));
+            strcpy(sSdError, "NINGUNO");
+        }
+        else
+        {
+            const bool present = JWPLC_SD.isCardPresent();
+            strcpy(sSdState, present ? "ERROR" : "SIN TARJETA");
+            tSdState = present ? JWPLC_UI_MENU_TONE_ERROR : JWPLC_UI_MENU_TONE_WARN;
+            strcpy(sSdSize, "-");
+            snprintf(sSdError, sizeof(sSdError), "%s", present ? JWPLC_SD.lastErrorString() : "-");
+            for (char *c = sSdError; *c != '\0'; ++c)
+                if (*c >= 'a' && *c <= 'z')
+                    *c = (char)(*c - 32);
+        }
+
+        // Red activa
+        const bool board = JWPLC_SysConfig.netFromBoard();
+        strcpy(sNetOrigin, board ? "PLACA" : "PROYECTO");
+        uint8_t ip[4], mask[4], gw[4], dns[4];
+        if (liveNet(ip, mask, gw, dns))
+        {
+            strcpy(sNetDhcp, JWPLC_Ethernet.mode() == JWPLC_ETH_MODE_DHCP ? "SI" : "NO");
+            ip4Text(sNetIp, sizeof(sNetIp), ip);
+            ip4Text(sNetMask, sizeof(sNetMask), mask);
+            ip4Text(sNetGw, sizeof(sNetGw), gw);
+            ip4Text(sNetDns, sizeof(sNetDns), dns);
+            ip4Text(lIp, sizeof(lIp), ip);
+        }
+        else
+        {
+            strcpy(sNetDhcp, JWPLC_Ethernet.mode() == JWPLC_ETH_MODE_DHCP ? "SI" : "NO");
+            strcpy(sNetIp, "SIN RED");
+            strcpy(sNetMask, "-");
+            strcpy(sNetGw, "-");
+            strcpy(sNetDns, "-");
+            strcpy(lIp, "SIN RED");
+        }
+
+        // Bus
+        strcpy(sBusProto, jwBus ? "JW-BUS" : "MODBUS RTU");
+        strcpy(sRtuOrigin, rtuFromBoard ? "PLACA" : "PROYECTO");
         if (rtuNoted)
-            snprintf(sRtu, sizeof(sRtu), "%lu %s ID%u %s", (unsigned long)rtuBaud, jwcfg::formatName(rtuFormat),
-                     (unsigned)rtuId, rtuFromBoard ? "placa" : "proy.");
+            snprintf(sRtuActive, sizeof(sRtuActive), "%lu %s ID%u", (unsigned long)rtuBaud,
+                     jwcfg::formatName(rtuFormat), (unsigned)rtuId);
         else
-            strcpy(sRtu, "no usado");
-
-        // «5/5 OK 30% 120ms» con todos en línea. Con alguno caído, el primero: «4/5 S4 ID1 …» (slot del Backplane),
-        // «4/5 ID3 …» (Remote Device) o «4/5 SER …» (Remote Device con otro formato que el bus).
-        char who[12];
-        if (busOfflineUnit == BUS_UNIT_UNKNOWN)
-            snprintf(who, sizeof(who), "S%u", (unsigned)busOfflineSlot);
-        else if (busOfflineSlot != 0)
-            snprintf(who, sizeof(who), "S%u ID%u", (unsigned)busOfflineSlot, (unsigned)busOfflineUnit);
-        else if (busOfflineUnit != 0)
-            snprintf(who, sizeof(who), "ID%u", (unsigned)busOfflineUnit);
-        else
-            strcpy(who, "SER");
-
+            strcpy(sRtuActive, "NO USADO");
         if (!busNoted || busTotal == 0)
-            strcpy(sBus, "sin equipos");
-        else if (busOnline < busTotal)
-            snprintf(sBus, sizeof(sBus), "%u/%u %s %u%% %ums", (unsigned)busOnline, (unsigned)busTotal, who,
-                     (unsigned)busLoad, (unsigned)busRoundMs);
+        {
+            strcpy(sBusOnline, "-");
+            strcpy(sBusExpected, "0");
+            strcpy(sBusFail, "NINGUNO");
+            tBusFail = JWPLC_UI_MENU_TONE_NORMAL;
+            strcpy(sBusLoad, "-");
+            strcpy(sBusRound, "-");
+        }
         else
-            snprintf(sBus, sizeof(sBus), "%u/%u OK %u%% %ums", (unsigned)busOnline, (unsigned)busTotal,
-                     (unsigned)busLoad, (unsigned)busRoundMs);
+        {
+            snprintf(sBusOnline, sizeof(sBusOnline), "%u/%u", (unsigned)busOnline, (unsigned)busTotal);
+            snprintf(sBusExpected, sizeof(sBusExpected), "%u", (unsigned)busTotal);
+            snprintf(sBusLoad, sizeof(sBusLoad), "%u%%", (unsigned)busLoad);
+            snprintf(sBusRound, sizeof(sBusRound), "%u ms", (unsigned)busRoundMs);
+            if (busOnline >= busTotal)
+            {
+                strcpy(sBusFail, "NINGUNO");
+                tBusFail = JWPLC_UI_MENU_TONE_OK;
+            }
+            else
+            {
+                if (busOfflineUnit == BUS_UNIT_UNKNOWN)
+                    snprintf(sBusFail, sizeof(sBusFail), "S%u", (unsigned)busOfflineSlot);
+                else if (busOfflineSlot != 0)
+                    snprintf(sBusFail, sizeof(sBusFail), "S%u ID%u", (unsigned)busOfflineSlot, (unsigned)busOfflineUnit);
+                else if (busOfflineUnit != 0)
+                    snprintf(sBusFail, sizeof(sBusFail), "ID%u", (unsigned)busOfflineUnit);
+                else
+                    strcpy(sBusFail, "SER");
+                tBusFail = JWPLC_UI_MENU_TONE_ERROR;
+            }
+        }
+
+        // Calibración AI (lectura): valor en la unidad de cada canal.
+#if defined(JWPLC_BASIC_V3)
+        for (uint8_t i = 0; i < 4; ++i)
+        {
+            const uint8_t f = JWPLC_AI.fault(i);
+            if (f == AI_NO_MODULE)
+            {
+                strcpy(sAi[i], "SIN MODULO");
+                tAi[i] = JWPLC_UI_MENU_TONE_MUTED;
+                continue;
+            }
+            const bool ma = JWPLC_AI.mode(i) != AI_0_10V;
+            const float v = ma ? JWPLC_AI.milliamps(i) : JWPLC_AI.volts(i);
+            const long c = lroundf(v * 100.0f);
+            snprintf(sAi[i], sizeof(sAi[i]), "%ld,%02ld %s", c / 100, (c < 0 ? -c : c) % 100, ma ? "mA" : "V");
+            tAi[i] = (f == AI_OK) ? JWPLC_UI_MENU_TONE_NORMAL : JWPLC_UI_MENU_TONE_ERROR;
+        }
+        strcpy(sCalMode, "VISTA PREVIA");
+#else
+        for (uint8_t i = 0; i < 4; ++i)
+        {
+            strcpy(sAi[i], "N/D");
+            tAi[i] = JWPLC_UI_MENU_TONE_MUTED;
+        }
+        strcpy(sCalMode, "SOLO V3");
+#endif
+    }
+
+    // ------------------------------------------------------------------ confirmaciones
+    char cLine1[24];
+    char cLine2[24];
+
+    void confirmText(uint8_t id, JWPLC_SysConfirmText *t)
+    {
+        cLine1[0] = '\0';
+        cLine2[0] = '\0';
+        t->line1 = cLine1;
+        t->line2 = cLine2;
+        switch (id)
+        {
+        case CONFIRM_RED_SAVE:
+            t->question = "GUARDAR Y REINICIAR?";
+            strcpy(cLine1, "RED DE LA PLACA");
+            if (dDhcp)
+                strcpy(cLine2, "IP POR DHCP");
+            else
+                snprintf(cLine2, sizeof(cLine2), "IP FIJA %u.%u.%u.%u", dIp[0], dIp[1], dIp[2], dIp[3]);
+            t->verb = "REINICIAR";
+            t->stops = true;
+            break;
+        case CONFIRM_RED_PROJECT:
+            t->question = "REINICIAR EL PLC?";
+            strcpy(cLine1, "USAR LA RED");
+            strcpy(cLine2, "DEL PROYECTO");
+            t->verb = "REINICIAR";
+            t->stops = true;
+            break;
+        case CONFIRM_RTU_SAVE:
+            t->question = "GUARDAR Y REINICIAR?";
+            strcpy(cLine1, "MODBUS RTU DE LA PLACA");
+            snprintf(cLine2, sizeof(cLine2), "%s %s ID %ld", BAUD_TEXTS[dBaud], FORMAT_TEXTS[dFormat], (long)dId);
+            t->verb = "REINICIAR";
+            t->stops = true;
+            break;
+        case CONFIRM_RTU_PROJECT:
+            t->question = "REINICIAR EL PLC?";
+            strcpy(cLine1, "USAR MODBUS RTU");
+            strcpy(cLine2, "DEL PROYECTO");
+            t->verb = "REINICIAR";
+            t->stops = true;
+            break;
+        case CONFIRM_FIRMWARE:
+            t->question = "REINICIAR EL PLC?";
+            strcpy(cLine1, "ABRIR LOS RESPALDOS");
+            strcpy(cLine2, "DE FIRMWARE EN MICROSD");
+            t->verb = "REINICIAR";
+            t->stops = true;
+            break;
+        case CONFIRM_PIN:
+            t->question = "CAMBIAR PIN?";
+            strcpy(cLine1, "ACCESO DE");
+            strcpy(cLine2, "ADMINISTRADOR");
+            t->verb = "GUARDAR";
+            t->note = "SIN REINICIAR EL PLC";
+            break;
+        case CONFIRM_LCD_SAVE:
+        {
+            t->question = "GUARDAR CAMBIOS?";
+            const JWPLC_DisplayConfig &c = JWPLC_SysConfig.display();
+            snprintf(cLine1, sizeof(cLine1), "BRILLO %u%% > %u%%", (unsigned)c.brightness, (unsigned)((dBright + 1) * 10));
+            snprintf(cLine2, sizeof(cLine2), "APAGAR %s", TIME_TEXTS[dOff]);
+            t->verb = "GUARDAR";
+            t->note = "SIN REINICIAR EL PLC";
+            break;
+        }
+        case CONFIRM_RTC_SAVE:
+            t->question = "AJUSTAR EL RELOJ?";
+            snprintf(cLine1, sizeof(cLine1), "%04ld/%02ld/%02ld", (long)dYear, (long)dMonth, (long)dDay);
+            snprintf(cLine2, sizeof(cLine2), "%02ld:%02ld:%02ld", (long)dHour, (long)dMinute, (long)dSecond);
+            t->verb = "GUARDAR";
+            t->note = "SIN REINICIAR EL PLC";
+            break;
+        case CONFIRM_DISCARD:
+        default:
+            t->question = "DESCARTAR CAMBIOS?";
+            strcpy(cLine1, "SE PERDERAN LOS CAMBIOS");
+            strcpy(cLine2, "SIN GUARDAR");
+            t->verb = "DESCARTAR";
+            t->note = "ESC VUELVE AL BORRADOR";
+            break;
+        }
     }
 
     // ------------------------------------------------------------------ acciones
@@ -335,59 +1004,151 @@ namespace
         pendingAt = millis() + RESTART_DELAY_MS;
     }
 
-    void saved(const char *title, bool ok)
+    // Guardar con reinicio: si falla la validación o la NVS no reinicia, conserva el borrador y muestra el motivo.
+    void savedRestart(const char *title, bool ok)
     {
         if (ok)
         {
-            JWPLC_Display.systemNotice(title, "Guardado. Reiniciando el PLC...", 3000);
+            JWPLC_Display.systemNotice(title, "GUARDADO. REINICIANDO EL PLC...", 3000);
             schedule(PENDING_RESTART);
         }
         else
         {
-            JWPLC_Display.systemNotice(title, JWPLC_SysConfig.lastError() ? JWPLC_SysConfig.lastError() : "Error", 2500);
+            JWPLC_Display.systemNotice(title, JWPLC_SysConfig.lastError() ? JWPLC_SysConfig.lastError() : "ERROR", 3000);
         }
+    }
+
+    bool leapYear(int32_t y)
+    {
+        return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    }
+
+    uint8_t daysInMonth(int32_t y, int32_t m)
+    {
+        static const uint8_t days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        if (m < 1 || m > 12)
+            return 31;
+        return (m == 2 && leapYear(y)) ? 29 : days[m - 1];
+    }
+
+    // Día de la semana (1 = domingo … 7 = sábado), Zeller.
+    uint8_t dayOfWeek(int32_t y, int32_t m, int32_t d)
+    {
+        if (m < 3)
+        {
+            m += 12;
+            y -= 1;
+        }
+        const int32_t k = y % 100;
+        const int32_t j = y / 100;
+        const int32_t h = (d + 13 * (m + 1) / 5 + k + k / 4 + j / 4 + 5 * j) % 7; // 0 = sábado
+        return (uint8_t)(((h + 6) % 7) + 1);
     }
 
     void handle(uint8_t pg, uint8_t node)
     {
-        if (pg == PAGE_RED && node == RED_APLICAR)
+        if (pg == PAGE_RED)
         {
-            jwcfg::NetConfig n;
-            n.dhcp = dDhcp;
-            memcpy(n.ip, dIp, 4);
-            memcpy(n.mask, dMask, 4);
-            memcpy(n.gw, dGw, 4);
-            memcpy(n.dns, dDns, 4);
-            saved("Red TCP", JWPLC_SysConfig.saveNet(n));
+            if (node == RD_IP_SAVE)
+            {
+                jwcfg::NetConfig n;
+                n.dhcp = dDhcp;
+                memcpy(n.ip, dIp, 4);
+                memcpy(n.mask, dMask, 4);
+                memcpy(n.gw, dGw, 4);
+                memcpy(n.dns, dDns, 4);
+                savedRestart("RED ETHERNET", JWPLC_SysConfig.saveNet(n));
+            }
+            else if (node == RD_PROJECT)
+                savedRestart("RED ETHERNET", JWPLC_SysConfig.useProjectNet());
+            else if (node == RD_IP) // salió descartando
+                loadNetDraft();
         }
-        else if (pg == PAGE_RED && node == RED_PROYECTO)
+        else if (pg == PAGE_BUS)
         {
-            saved("Red TCP", JWPLC_SysConfig.useProjectNet());
+            if (node == BS_RTU_SAVE)
+            {
+                jwcfg::RtuConfig r;
+                r.baud = jwcfg::baudAt((uint8_t)dBaud);
+                r.format = (uint8_t)dFormat;
+                r.slaveId = (uint8_t)dId;
+                savedRestart("MODBUS RTU", JWPLC_SysConfig.saveRtu(r));
+            }
+            else if (node == BS_PROJECT)
+                savedRestart("MODBUS RTU", JWPLC_SysConfig.useProjectRtu());
+            else if (node == BS_RTU)
+                loadRtuDraft();
         }
-        else if (pg == PAGE_RTU && node == RTU_APLICAR)
+        else if (pg == PAGE_SYS)
         {
-            jwcfg::RtuConfig r;
-            r.baud = jwcfg::baudAt((uint8_t)dBaud);
-            r.format = (uint8_t)dFormat;
-            r.slaveId = (uint8_t)dId;
-            saved("Modbus RTU", JWPLC_SysConfig.saveRtu(r));
+            if (node == SY_LCD_SAVE)
+            {
+                JWPLC_DisplayConfig c;
+                c.brightness = (uint8_t)((dBright + 1) * 10);
+                c.dimSec = TIME_VALUES[dDim];
+                c.offSec = TIME_VALUES[dOff];
+                c.idleSec = TIME_VALUES[dIdle];
+                if (JWPLC_SysConfig.saveDisplay(c))
+                {
+                    JWPLC_Display.setBacklightConfig(c.brightness, c.dimSec, c.offSec);
+                    JWPLC_Display.setSystemIdleReturn(c.idleSec);
+                    JWPLC_Display.systemNotice("PANTALLA", "AJUSTES GUARDADOS", 1500);
+                }
+                else
+                {
+                    JWPLC_Display.systemNotice("PANTALLA", JWPLC_SysConfig.lastError(), 3000);
+                }
+            }
+            else if (node == SY_LCD)
+                loadLcdDraft();
+            else if (node == SY_RTC_SAVE)
+            {
+                if (dDay > daysInMonth(dYear, dMonth))
+                {
+                    JWPLC_Display.systemNotice("FECHA Y HORA", "DIA NO VALIDO PARA ESE MES Y AÑO", 3000);
+                    return;
+                }
+                JW_RTC::DateTime dt;
+                dt.year = (uint16_t)dYear;
+                dt.month = (uint8_t)dMonth;
+                dt.day = (uint8_t)dDay;
+                dt.hour = (uint8_t)dHour;
+                dt.minute = (uint8_t)dMinute;
+                dt.second = (uint8_t)dSecond;
+                dt.dayOfWeek = dayOfWeek(dYear, dMonth, dDay);
+                dt.valid = true;
+                if (JWPLC_RTC.write(dt))
+                {
+                    rtcDirty = false;
+                    JWPLC_Display.systemNotice("FECHA Y HORA", "RELOJ AJUSTADO", 1500);
+                }
+                else
+                {
+                    JWPLC_Display.systemNotice("FECHA Y HORA", "NO RESPONDE EL RTC", 3000);
+                }
+            }
+            else if (node == SY_RTC)
+            {
+                rtcDirty = false;
+                loadRtcDraft();
+            }
+            else if (node >= SY_RTC_YEAR && node <= SY_RTC_SEC)
+            {
+                rtcDirty = true;
+            }
+            else if (node == SY_FIRMWARE)
+            {
+                JWPLC_Display.systemNotice("FIRMWARE", "REINICIANDO EN RECUPERACION...", 3000);
+                schedule(PENDING_PROGRAMS);
+            }
+            else if (node == SY_PIN)
+            {
+                const bool ok = JWPLC_SysConfig.setPin(newPin);
+                memset(newPin, 0, sizeof(newPin));
+                JWPLC_Display.systemNotice("PIN", ok ? "PIN CAMBIADO" : JWPLC_SysConfig.lastError(), 2000);
+            }
         }
-        else if (pg == PAGE_RTU && node == RTU_PROYECTO)
-        {
-            saved("Modbus RTU", JWPLC_SysConfig.useProjectRtu());
-        }
-        else if (pg == PAGE_PROG && node == PROG_HIST)
-        {
-            JWPLC_Display.systemNotice("Programas", "Reiniciando en recuperacion...", 3000);
-            schedule(PENDING_PROGRAMS);
-        }
-        else if (pg == PAGE_PROG && node == PROG_PIN)
-        {
-            const bool ok = JWPLC_SysConfig.setPin(newPin);
-            memset(newPin, 0, sizeof(newPin));
-            JWPLC_Display.systemNotice("PIN", ok ? "PIN cambiado" : JWPLC_SysConfig.lastError(), 2000);
-        }
-        // Las ediciones (DHCP, IP, baudios…) sólo cambian el borrador: se guardan con «Aplicar».
+        // Las ediciones (DHCP, IP, baudios…) sólo cambian el borrador: se guardan con «Guardar».
     }
 
     bool started = false;
@@ -396,17 +1157,27 @@ namespace
 
 bool JWPLC_SysScreenClass::begin()
 {
+    if (started)
+        return true;
     JWPLC_SysConfig.begin();
     uint8_t m[6];
     JWPLC_SysConfig.ethernetMac(m);
-    formatMac(macRouter, sizeof(macRouter), m);
+    formatMac(sMacEth, sizeof(sMacEth), m);
     JWPLC_SysConfig.baseMac(m);
-    formatMac(macChip, sizeof(macChip), m);
-    loadDraft();
+    formatMac(sMacBase, sizeof(sMacBase), m);
+#if defined(JWPLC_BASIC_V3)
+    snprintf(sFirmware, sizeof(sFirmware), "V3 2.1.0");
+#else
+    snprintf(sFirmware, sizeof(sFirmware), "V2 2.1.0");
+#endif
+    loadDrafts();
     buildPages();
-    JWPLC_Display.setSystemConfirmTexts(CONFIRM_TITLES, CONFIRM_TEXTS, CONFIRM_COUNT);
+    JWPLC_Display.setSystemConfirmProvider(confirmText);
     JWPLC_Display.setSystemPinCheck(checkPin);
     started = JWPLC_Display.setSystemPages(pages, PAGE_NAMES, PAGE_COUNT);
+    const JWPLC_DisplayConfig &c = JWPLC_SysConfig.display();
+    JWPLC_Display.setBacklightConfig(c.brightness, c.dimSec, c.offSec);
+    JWPLC_Display.setSystemIdleReturn(c.idleSec);
     return started;
 }
 
@@ -422,7 +1193,7 @@ void JWPLC_SysScreenClass::service()
         if (what == PENDING_PROGRAMS)
         {
             if (!JWPLC_SysConfig.rebootToPrograms())
-                JWPLC_Display.systemNotice("Programas", JWPLC_SysConfig.lastError(), 2500);
+                JWPLC_Display.systemNotice("FIRMWARE", JWPLC_SysConfig.lastError(), 3000);
         }
         else
         {
@@ -431,11 +1202,29 @@ void JWPLC_SysScreenClass::service()
         return;
     }
 
+    // Sin registro de eventos del proyecto, CONFIG arranca uno en RAM (sin FRAM ni microSD: no toca memoria del
+    // usuario). Se hace en el loop, después del setup(), para no adelantarse a la configuración del proyecto.
+    static bool eventsChecked = false;
+    if (!eventsChecked)
+    {
+        eventsChecked = true;
+        if (!JWPLCUIEventLog::started())
+        {
+            JWPLC_UIEventLog log = {};
+            log.page = JWPLC_EVENT_NO_PAGE;
+            log.ramCapacity = 0; // la capacidad por defecto
+            log.enableFram = false;
+            log.enableSd = false;
+            JWPLC_Display.setEventLog(log);
+        }
+    }
+
     const bool active = JWPLC_Display.systemActive();
     if (active && !wasActive)
     {
-        loadDraft();
+        loadDrafts();
         updateStatus();
+        updateEvents();
         statusAt = millis();
     }
     wasActive = active;
@@ -446,11 +1235,16 @@ void JWPLC_SysScreenClass::service()
     uint8_t node;
     while (JWPLC_Display.systemChanged(&pg, &node))
         handle(pg, node);
+    updateDirty();
 
     if (millis() - statusAt >= 500)
     {
         statusAt = millis();
         updateStatus();
+        updateEvents();
+        // Fecha y hora: mientras no se edite, el borrador sigue al reloj.
+        if (!rtcDirty)
+            loadRtcDraft();
     }
 }
 
@@ -482,13 +1276,67 @@ void JWPLC_SysScreenClass::noteBus(uint8_t online, uint8_t total, uint8_t offlin
     busOfflineUnit = offlineUnit;
 }
 
+void JWPLC_SysScreenClass::noteBusProtocol(bool jwBusProtocol)
+{
+    jwBus = jwBusProtocol;
+    notJwBus = !jwBusProtocol;
+}
+
+void JWPLC_SysScreenClass::noteCycle(uint32_t cycleUs, uint32_t limitUs)
+{
+    const uint32_t now = millis();
+    if (!cycNoted)
+    {
+        cycNoted = true;
+        cycWindowAt = now;
+    }
+    cycLast = cycleUs;
+    cycLimit = limitUs;
+    if (cycleUs < cycMin)
+        cycMin = cycleUs;
+    if (cycleUs > cycMax)
+        cycMax = cycleUs;
+    cycSum += cycleUs;
+    cycCount++;
+    if (limitUs > 0 && cycleUs > limitUs)
+        cycOver++;
+    if (now - cycWindowAt >= 60000UL)
+    {
+        cycShowMin = cycMin;
+        cycShowMax = cycMax;
+        cycShowAvg = cycCount > 0 ? (uint32_t)(cycSum / cycCount) : 0;
+        cycShowOver = cycOver;
+        cycHasWindow = true;
+        cycWindowDone = true;
+        cycMin = 0xFFFFFFFFu;
+        cycMax = 0;
+        cycSum = 0;
+        cycCount = 0;
+        cycOver = 0;
+        cycWindowAt = now;
+    }
+    else if (!cycWindowDone && cycCount > 0)
+    {
+        // Antes de cerrar la primera ventana se muestra lo acumulado.
+        cycShowMin = cycMin;
+        cycShowMax = cycMax;
+        cycShowAvg = (uint32_t)(cycSum / cycCount);
+        cycShowOver = cycOver;
+        cycHasWindow = true;
+    }
+}
+
 void JWPLC_SysScreenClass::noteProgram(const char *text)
 {
     strncpy(sProg, text != nullptr ? text : "", sizeof(sProg) - 1);
     sProg[sizeof(sProg) - 1] = '\0';
+    for (char *c = sProg; *c != '\0'; ++c)
+        if (*c >= 'a' && *c <= 'z')
+            *c = (char)(*c - 32);
 }
 
 void JWPLC_SysScreenClass::notePlcRunning(bool running)
 {
     plcRunning = running;
+    plcNoted = true;
 }

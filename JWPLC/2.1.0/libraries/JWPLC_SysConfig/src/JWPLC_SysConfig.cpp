@@ -86,7 +86,47 @@ void JWPLC_SysConfigClass::reload()
     // Sólo lectura: si "jwcfg" no existe todavía, begin() falla y quedan los valores por defecto.
     PrefsStore store(true);
     _state = store.ok() ? jwcfg::load(store) : jwcfg::defaultState();
+    _display = JWPLC_DisplayConfig();
+    if (store.ok())
+    {
+        uint8_t b = 0;
+        uint32_t v = 0;
+        if (store.getU8("lcd_b", b) && b >= 10 && b <= 100)
+            _display.brightness = b;
+        if (store.getU32("lcd_d", v) && v <= 3600)
+            _display.dimSec = (uint16_t)v;
+        if (store.getU32("lcd_o", v) && v <= 3600)
+            _display.offSec = (uint16_t)v;
+        if (store.getU32("lcd_i", v) && v <= 3600)
+            _display.idleSec = (uint16_t)v;
+    }
     _loaded = true;
+}
+
+const JWPLC_DisplayConfig &JWPLC_SysConfigClass::display() const
+{
+    return _display;
+}
+
+bool JWPLC_SysConfigClass::saveDisplay(const JWPLC_DisplayConfig &cfg)
+{
+    if (cfg.brightness < 10 || cfg.brightness > 100)
+    {
+        _error = "BRILLO FUERA DE RANGO";
+        return false;
+    }
+    if (cfg.dimSec > 0 && cfg.offSec > 0 && cfg.dimSec >= cfg.offSec)
+    {
+        _error = "APAGAR DEBE IR DESPUES DE ATENUAR";
+        return false;
+    }
+    PrefsStore store(false);
+    const bool ok = store.ok() && store.putU8("lcd_b", cfg.brightness) && store.putU32("lcd_d", cfg.dimSec) &&
+                    store.putU32("lcd_o", cfg.offSec) && store.putU32("lcd_i", cfg.idleSec);
+    _error = ok ? nullptr : "ERROR AL GUARDAR EN NVS";
+    if (ok)
+        _display = cfg;
+    return ok;
 }
 
 bool JWPLC_SysConfigClass::netFromBoard() const
