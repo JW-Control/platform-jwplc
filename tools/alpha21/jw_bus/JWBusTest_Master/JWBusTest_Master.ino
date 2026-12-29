@@ -236,6 +236,7 @@ static void printDesglose()
 }
 #endif
 
+
 static void prepareOutputs()
 {
     for (uint8_t s = 0; s < NUM_SLOTS; s++)
@@ -376,6 +377,58 @@ static constexpr uint32_t WIRE_IN_OVH = 4, WIRE_OUT_OVH = 3, WIRE_POLL = 5;
 static constexpr uint32_t WIRE_IN_OVH = 8, WIRE_OUT_OVH = 6, WIRE_POLL = 6;
 #endif
 
+// JWB_BUS_FASES=1 (28/12, v3 a 4-5 Mbps): reparte cada ciclo limpio (sin rescates) del JW-Bus en 5 fases,
+// con el contador de ciclos de la CPU y la marca de tiempo que la interrupcion pone a cada byte recibido:
+//   armar    inicio de runCycle() -> la OUT entra al FIFO (armar salidas, CRC, limpiar RX)
+//   out      FIFO -> TX_DONE (ultimo bit en el cable); "extra" = lo que excede al cable de la OUT
+//   vuelta   TX_DONE -> primer byte de la primera IN, menos 1 byte de cable: reaccion del esclavo
+//            (su ISR, CRC, armar la IN), giro de los transceptores y latencia de la ISR del maestro
+//   ins      primer byte de la primera IN -> ultimo byte de la ultima IN; "extra" = huecos entre las IN
+//   cierre   ultimo byte de la ultima IN -> fin de runCycle() (despertar la tarea, parser, verificar)
+// Las marcas de la ISR son "byte leido del FIFO", no "byte en el cable": incluyen su latencia (~1-2 us).
+#ifndef JWB_BUS_FASES
+#define JWB_BUS_FASES 0
+#endif
+#if JWB_BUS_FASES && TEST_PROTOCOL == PROTO_JWBUS
+#if !JWB_MASTER_ISR || !JWB_TX_DORMIR || JWB_TRAMA != 1 || JWBUS_MODE != JWBUS_MODE_CHAIN
+#error "JWB_BUS_FASES necesita JWB_MASTER_ISR=1, JWB_TX_DORMIR=1, JWB_TRAMA=1 y CHAIN"
+#endif
+static uint32_t bfA, bfB, bfD, bfE, bfOutBytes;
+static uint32_t bfFirstInSlot = 0xFF;
+struct BfAcc
+{
+    uint64_t sum = 0;
+    uint32_t max = 0, min = UINT32_MAX;
+    void add(uint32_t v) { sum += v; if (v > max) max = v; if (v < min) min = v; }
+};
+static BfAcc bfArmar, bfOut, bfVuelta, bfIns, bfCierre, bfTotal;
+static uint32_t bfCiclos = 0, bfDescartados = 0;
+static void printBusFases()
+{
+    const double mhz = getCpuFrequencyMhz();
+    const double bit = 1e6 / TEST_BAUD; // us por bit
+    const double byteUs = 10 * bit;
+    uint32_t inBytes = 0;
+    for (uint8_t s = 0; s < NUM_SLOTS; s++) inBytes += WIRE_IN_OVH + slotDef(s).inLen;
+    const double outWire = bfOutBytes * byteUs, inWire = (inBytes - 1) * byteUs; // ins: del 1.er al ultimo byte
+    const uint32_t n = bfCiclos ? bfCiclos : 1;
+    auto us = [&](const BfAcc &a) { return a.sum / (double)n / mhz; };
+    Serial.printf("BUS-FASES | %lu bps | ciclos medidos=%lu descartados=%lu | OUT %lu B, IN %lu B (cable %.1f + %.1f us)\n",
+                  (unsigned long)TEST_BAUD, (unsigned long)bfCiclos, (unsigned long)bfDescartados,
+                  (unsigned long)bfOutBytes, (unsigned long)inBytes, outWire, inWire + byteUs);
+    auto line = [&](const char *nom, const BfAcc &a, double cable) {
+        Serial.printf("BUS-FASES | %-7s prom=%7.2fus min=%7.2f max=%8.2f | cable=%6.2f extra=%6.2fus\n", nom, us(a),
+                      a.min / mhz, a.max / mhz, cable, us(a) - cable);
+    };
+    line("armar", bfArmar, 0);
+    line("out", bfOut, outWire);
+    line("vuelta", bfVuelta, byteUs);
+    line("ins", bfIns, inWire);
+    line("cierre", bfCierre, 0);
+    line("total", bfTotal, outWire + byteUs + inWire);
+}
+#endif
+
 static void sendFrame(uint8_t type, uint8_t addr, const uint8_t *p, uint8_t len)
 {
     uint8_t frame[6 + JWB_MAX_PAYLOAD];
@@ -395,6 +448,9 @@ static void sendFrame(uint8_t type, uint8_t addr, const uint8_t *p, uint8_t len)
     const size_t n = jwbBuild(frame, type, addr, p, len);
 #endif
     if (JWB_TURNAROUND_US) delayMicroseconds(JWB_TURNAROUND_US);
+#if JWB_BUS_FASES && TEST_PROTOCOL == PROTO_JWBUS
+    if (type == JWB_OUT) { bfOutBytes = n; bfB = esp_cpu_get_cycle_count(); }
+#endif
 #if JWB_MASTER_ISR
     jwmisr::write(frame, n); // FIFO directo; en tarea duerme hasta TX_DONE (JWB_TX_DORMIR)
 #else
@@ -463,8 +519,19 @@ static bool waitSlot(uint8_t want, uint32_t timeoutUs, bool quietRestart)
         while (rxPos < rxLen && !gotIn[want])
         {
 #if JWB_MASTER_ISR
+#if JWB_BUS_FASES
+            const uint32_t bfTs = rxTs[rxPos];
+            if (parser.n == 0 && rxBuf[rxPos] == JWB1_IN) bfD = bfTs; // inicio de una IN (se queda con la del slot 1)
+#endif
             const bool frameOk = parser.feed(rxBuf[rxPos], rxTs[rxPos], jwmisr::gapResetCycles);
             rxPos++;
+#if JWB_BUS_FASES
+            if (frameOk && parser.type == JWB_IN)
+            {
+                if (parser.addr == 1) bfFirstInSlot = bfD;
+                if (parser.addr == NUM_SLOTS) bfE = bfTs;
+            }
+#endif
 #else
             const bool frameOk = parser.feed(rxBuf[rxPos++], rxBatchUs);
 #endif
@@ -508,6 +575,11 @@ static bool runCycle()
         memcpy(&p[len], outBuf[s], d.outLen);
         len += d.outLen;
     }
+#if JWB_BUS_FASES && TEST_PROTOCOL == PROTO_JWBUS
+    bfA = esp_cpu_get_cycle_count();
+    bfFirstInSlot = 0xFF; bfE = 0;
+    const uint32_t recov0 = st.recoveries;
+#endif
     dropRx(); // lo que quede del ciclo anterior ya no sirve
 #if JWB_DESGLOSE
     uint32_t tMark = micros();
@@ -552,6 +624,27 @@ static bool runCycle()
 #endif
         allOk &= gotIn[s] && okIn[s];
     }
+#if JWB_BUS_FASES && TEST_PROTOCOL == PROTO_JWBUS
+    {
+        const uint32_t F = esp_cpu_get_cycle_count();
+        const uint32_t C = jwmisr::txDoneCc, D = bfFirstInSlot, E = bfE;
+        // Solo ciclos limpios y con el orden esperado A < B < C < D < E < F (resta sin signo en 32 bits).
+        const bool ordenOk = (uint32_t)(C - bfB) < (uint32_t)(F - bfB) && (uint32_t)(D - C) < (uint32_t)(F - C) &&
+                             (uint32_t)(E - D) < (uint32_t)(F - D);
+        if (allOk && st.recoveries == recov0 && D != 0xFF && E && ordenOk)
+        {
+            bfArmar.add(bfB - bfA);
+            bfOut.add(C - bfB);
+            bfVuelta.add(D - C);
+            bfIns.add(E - D);
+            bfCierre.add(F - E);
+            bfTotal.add(F - bfA);
+            bfCiclos++;
+        }
+        else
+            bfDescartados++;
+    }
+#endif
     return allOk;
 }
 #endif
@@ -772,6 +865,9 @@ void loop()
 #endif
 #if JWB_RTU_FASES && TEST_PROTOCOL == PROTO_RTU
         printRtuFases(st.cycles);
+#endif
+#if JWB_BUS_FASES && TEST_PROTOCOL == PROTO_JWBUS
+        printBusFases();
 #endif
 #if JWB_FULL
         jwfull::print(now - startMs, st.cycles);

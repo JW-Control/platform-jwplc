@@ -20,6 +20,8 @@ LARGO="${JWB_LARGO_S:-120}"
 BAUDIOS="${JWB_BAUDIOS:-500000 1000000 2000000 4000000 5000000}"
 BASE="-DTEST_PROTOCOL=1 -DJWB_MASTER_ISR=1 -DJWB_ISR=1 -DJWB_TRAMA=1 -DJWBUS_MODE=1 -DTEST_PROFILE=1"
 BASE="$BASE -DJWB_TAREA=1 -DJWB_PERIODO_MS=2 -DJWB_TAREA_PRIO=4 -DJWB_QUIET=1 -DTEST_DURATION_S=$LARGO"
+# JWB_BAUDIOS_EXTRA: banderas extra para maestro y esclavo (p. ej. -DJWB_BUS_FASES=1 para repartir el ciclo en fases)
+[ -n "${JWB_BAUDIOS_EXTRA:-}" ] && BASE="$BASE $JWB_BAUDIOS_EXTRA"
 TABLA="$OUT/${P}_tabla.txt"
 printf '%-9s %-11s %-9s %-9s %-9s %-15s %-5s %-8s %-9s %s\n' velocidad ciclo_prom p99 max vs_500k ok/ciclos crc timeouts saltados nota > "$TABLA"
 REF=""
@@ -45,5 +47,7 @@ for b in $BAUDIOS; do
   fi
   echo "=== TABLA ACUMULADA ($TABLA)"; cat "$TABLA"
   grep -h '^ultimo esclavo' "$OUT/$TAG.master.log" 2>/dev/null | tail -1
+  grep -h '^BUS-FASES' "$OUT/$TAG.master.log" 2>/dev/null | tee -a "$OUT/${P}_fases.txt"
+  grep -h '^SLAVE-FASES' "$OUT/$TAG.slave.log" 2>/dev/null | tail -1 | tee -a "$OUT/${P}_fases.txt"
 done
 echo "### JWB BAUDIOS TERMINADO"

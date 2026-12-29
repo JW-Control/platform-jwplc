@@ -53,6 +53,7 @@ static uint32_t gapResetCycles = 0;
 static TaskHandle_t waiter = nullptr; // tarea del bus a despertar (JWB_TAREA); nullptr = nadie
 static DRAM_ATTR volatile bool txDone = false; // TX_DONE visto por la interrupcion (JWB_TX_DORMIR)
 static DRAM_ATTR uint32_t txDoneIrqs = 0;
+static DRAM_ATTR volatile uint32_t txDoneCc = 0; // JWB_BUS_FASES: ciclo de CPU en que la interrupcion vio TX_DONE
 static DRAM_ATTR volatile uint32_t wakeAt = 1; // JWB_RX_LOTE: bytes en el buffer para despertar a la tarea
 static DRAM_ATTR volatile bool txSleeping = false; // durmiendo en write(): solo TX_DONE despierta (no el eco propio)
 
@@ -84,6 +85,7 @@ static void IRAM_ATTR isr(void *)
         {
             uart_ll_disable_intr_mask(HW, UART_INTR_TX_DONE); // una sola por trama: write() la vuelve a armar
             txDone = true;
+            txDoneCc = esp_cpu_get_cycle_count();
             txDoneIrqs++;
         }
         if (st & UART_INTR_RXFIFO_OVF)
