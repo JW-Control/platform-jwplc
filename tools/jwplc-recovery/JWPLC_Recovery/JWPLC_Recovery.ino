@@ -310,21 +310,23 @@ Protocol proto(platform);
 // ---------------------------------------------------------------- red: arranque, Modbus TCP, búsqueda
 void loadNetConfig()
 {
+    // Sin "jwnet" (el programa nunca usó la red) no se sale: abajo se cargan el PIN y la red de la placa (jwcfg) y la MAC.
     Preferences nvs;
-    if (!nvs.begin("jwnet", true))
-        return;
-    if (nvs.isKey("ip") && nvs.getBytesLength("ip") == 4)
+    if (nvs.begin("jwnet", true))
     {
-        net.saved = true;
-        net.dhcp = nvs.getUChar("mode", 0) == 0;
-        nvs.getBytes("ip", net.ip, 4);
-        nvs.getBytes("mask", net.mask, 4);
-        nvs.getBytes("gw", net.gw, 4);
-        nvs.getBytes("dns", net.dns, 4);
+        if (nvs.isKey("ip") && nvs.getBytesLength("ip") == 4)
+        {
+            net.saved = true;
+            net.dhcp = nvs.getUChar("mode", 0) == 0;
+            nvs.getBytes("ip", net.ip, 4);
+            nvs.getBytes("mask", net.mask, 4);
+            nvs.getBytes("gw", net.gw, 4);
+            nvs.getBytes("dns", net.dns, 4);
+        }
+        if (nvs.isKey("mac") && nvs.getBytesLength("mac") == 6)
+            nvs.getBytes("mac", net.mac, 6);
+        nvs.end();
     }
-    if (nvs.isKey("mac") && nvs.getBytesLength("mac") == 6)
-        nvs.getBytes("mac", net.mac, 6);
-    nvs.end();
 
     // A21 C4: si la red la manda la placa (pantalla de sistema, NVS jwcfg), esa gana sobre jwnet: así la
     // recuperación queda en la misma IP aunque el programa no haya llegado a copiarla a jwnet.

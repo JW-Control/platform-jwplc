@@ -23,6 +23,9 @@ A22_7_PLACA=PENDING
 | Volver al programa desde la web | libre | PIN |
 | Editor por Modbus TCP (sin cambios) | carga sin confirmar; restaurar pide OK | igual, y el historial pide PIN |
 
+Corregido el 29/12: si el programa nunca había usado la red (sin `jwnet` en la NVS), la recuperación no leía `jwcfg` y trataba el
+PIN propio como de fábrica. Visto en placa (v3) y reproducido en el simulador; también afecta a la v2 (su `.bin` se regenera al cierre).
+
 Queda un hueco conocido: el puerto 502 sigue aceptando cargas sin PIN (decisión del 08/12). La regla de la web no lo cierra.
 
 La página rechaza antes de enviar: programas de otra placa, imágenes completas o de bootloader, y archivos que no caben.
