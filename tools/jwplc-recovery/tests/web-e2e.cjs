@@ -72,8 +72,8 @@ async function scene(browser, port, args, fn, viewport = { width: 760, height: 9
       await title('PROGRAMAS');
       await shot('2-programas');
       const t = await text();
-      check('lista completa y nombre sin interpretar HTML', t.includes('(3)') && t.includes('Bombeo <b>azotea</b> v1') && t.includes('Programa USB v1'), t);
-      await page.click('text=Caldera v2');
+      check('lista completa y nombre sin interpretar HTML', t.includes('(3)') && t.includes('Bombeo <b>azotea</b> · carga 1') && t.includes('Programa USB') && !t.includes('Programa USB · carga'), t);
+      await page.click('text=Caldera · carga 2');
       await title('¿RESTAURAR ESTA VERSION?');
       await shot('3-revisar');
       check('el foco queda en Volver', (await page.evaluate(() => document.activeElement.textContent)) === 'Volver');
@@ -117,7 +117,7 @@ async function scene(browser, port, args, fn, viewport = { width: 760, height: 9
       await page.fill('input', '4321');
       await page.keyboard.press('Enter');
       await title('PROGRAMAS');
-      await page.click('text=Caldera v2');
+      await page.click('text=Caldera · carga 2');
       await page.click('nav >> text=Restaurar');
       await title('EL PROGRAMA NO ARRANCO');
       await shot('9-no-arranco');

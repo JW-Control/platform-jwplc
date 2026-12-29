@@ -94,8 +94,8 @@ function sha256(d){
 // La pantalla del equipo solo tiene ASCII.
 const ascii=s=>s.replace(/ñ/g,'ni').replace(/Ñ/g,'NI').normalize('NFD').replace(/[^\x20-\x7e]|["\\]/g,'').slice(0,32);
 const D2=n=>String(n).padStart(2,'0');
-function date(u){if(!u)return'sin fecha';const d=new Date(u*1000);return d.getUTCFullYear()+'/'+D2(d.getUTCMonth()+1)+'/'+D2(d.getUTCDate())+' '+D2(d.getUTCHours())+':'+D2(d.getUTCMinutes())}
-const kb=n=>Math.ceil(n/1024)+' KB',name=e=>e.ota?e.name:e.name+' v'+e.v;
+function date(u){if(!u)return'fecha desconocida';const d=new Date(u*1000);return d.getUTCFullYear()+'/'+D2(d.getUTCMonth()+1)+'/'+D2(d.getUTCDate())+' '+D2(d.getUTCHours())+':'+D2(d.getUTCMinutes())}
+const kb=n=>Math.ceil(n/1024)+' KB',name=e=>e.ota||e.usb&&e.v<2?e.name:e.name+' · carga '+e.v;
 async function load(){
   hist=[];sd=true;app=(await status()).app;
   for(let from=0;;){

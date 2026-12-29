@@ -629,8 +629,10 @@ void formatEntry(MenuRow &r, const HistEntry &e, bool current)
 {
     if (e.flags & HFLAG_OTA)
         snprintf(r.title, sizeof(r.title), "%.23s", e.project); // el nombre ya trae la versión
-    else
-        snprintf(r.title, sizeof(r.title), "%.20s v%u", e.project, (unsigned)e.version); // 12 px por letra
+    else if ((e.flags & HFLAG_USB) && e.version <= 1)
+        snprintf(r.title, sizeof(r.title), "%.23s", e.project);
+    else // número de carga de ese nombre: no es la versión del programa
+        snprintf(r.title, sizeof(r.title), "%.19s #%u", e.project, (unsigned)e.version); // 12 px por letra
     char date[20] = "SIN FECHA";
     if (e.unix != 0)
     {
