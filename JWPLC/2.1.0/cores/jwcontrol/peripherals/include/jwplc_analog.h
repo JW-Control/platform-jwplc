@@ -45,6 +45,7 @@
 #define JWPLC_AI_CAL_POINTS 6
 #define JWPLC_AI_CAL_V  0
 #define JWPLC_AI_CAL_MA 1
+#define JWPLC_AI_CAL_MIN_POINTS 2 // con uno solo se corrige el desvío pero no la ganancia: no se guarda ni se aplica
 
 typedef struct
 {
@@ -70,6 +71,10 @@ bool jwplcAnalogCalSave(uint8_t channel, uint8_t kind, const JWPLC_AICalTable *t
 // Solo la herramienta de fábrica de JW Control: guarda las tablas vigentes como calibración de fábrica y borra las del
 // usuario. Las entradas sin puntos conservan su tabla de fábrica anterior. false si no hay nada que guardar o falla la NVS.
 bool jwplcAnalogCalSetFactory(void);
+static inline uint8_t jwplcAnalogCalCount(const JWPLC_AICalTable *table)
+{
+    return (uint8_t)__builtin_popcount(table->mask);
+}
 int32_t jwplcAnalogCalApply(const JWPLC_AICalTable *table, uint8_t kind, uint16_t shunt, int32_t uv);
 uint16_t jwplcAnalogShunt(uint8_t channel);
 

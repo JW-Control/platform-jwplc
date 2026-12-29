@@ -155,7 +155,7 @@ namespace
 
     bool sirve(const JWPLC_AICalTable &t, uint8_t ch, uint8_t kind)
     {
-        return t.mask != 0 && (kind == JWPLC_AI_CAL_V || t.shunt == g_ch[ch].shunt);
+        return jwplcAnalogCalCount(&t) >= JWPLC_AI_CAL_MIN_POINTS && (kind == JWPLC_AI_CAL_V || t.shunt == g_ch[ch].shunt);
     }
 
     // Tabla vigente. Si ninguna corresponde al shunt actual devuelve la que haya, para que CONFIG pueda avisarlo.
@@ -279,6 +279,8 @@ extern "C" bool jwplcAnalogCalSave(uint8_t ch, uint8_t kind, const JWPLC_AICalTa
 {
     if (ch >= JWPLC_AI_CHANNELS || kind > JWPLC_AI_CAL_MA)
         return false;
+    if (table->mask != 0 && jwplcAnalogCalCount(table) < JWPLC_AI_CAL_MIN_POINTS)
+        return false;
     static CalStore nueva; // la llama solo CONFIG
     portENTER_CRITICAL(&g_mux);
     nueva = g_cal;
@@ -347,7 +349,7 @@ extern "C" bool jwplcAnalogCalSetFactory(void)
 
 extern "C" int32_t jwplcAnalogCalApply(const JWPLC_AICalTable *t, uint8_t kind, uint16_t shunt, int32_t uv)
 {
-    if (t->mask == 0 || (kind == JWPLC_AI_CAL_MA && t->shunt != shunt))
+    if (jwplcAnalogCalCount(t) < JWPLC_AI_CAL_MIN_POINTS || (kind == JWPLC_AI_CAL_MA && t->shunt != shunt))
         return uv;
     // Todo en µV del borne: mV × 1000, o µA × Ω.
     const int64_t k = kind == JWPLC_AI_CAL_MA ? shunt : 1000;
@@ -363,14 +365,12 @@ extern "C" int32_t jwplcAnalogCalApply(const JWPLC_AICalTable *t, uint8_t kind, 
     }
     if (a < 0)
     {
-        // La medida cae antes del segundo punto, o solo hay uno.
+        // La medida cae antes del segundo punto.
         a = b;
         b = -1;
         for (uint8_t i = (uint8_t)(a + 1); i < JWPLC_AI_CAL_POINTS && b < 0; ++i)
             if (t->mask & (1u << i))
                 b = (int8_t)i;
-        if (b < 0)
-            return (int32_t)(uv + (t->real[a] * k - t->raw[a])); // un punto: solo desvío
     }
     const int64_t dRaw = (int64_t)t->raw[b] - t->raw[a];
     if (dRaw <= 0)

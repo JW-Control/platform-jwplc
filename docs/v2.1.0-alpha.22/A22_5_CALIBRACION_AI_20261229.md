@@ -17,7 +17,7 @@ CONFIG › AJUSTES DEL PLC › CALIBRACION AI:
 1. Elegir ENTRADA y SEÑAL (0-10 V o 0-20 mA). Al cambiar de entrada se toma la señal que configuró el programa.
 2. Aplicar la señal, abrir el punto con OK, escribir lo que marca el multímetro (arriba/abajo 0,001; izquierda/derecha 0,1) y OK.
    Pide el PIN la primera vez.
-3. Repetir con los puntos que se puedan generar y GUARDAR. LECTURA muestra el resultado desde el primer punto.
+3. Repetir con los puntos que se puedan generar y GUARDAR. LECTURA muestra el resultado desde el segundo punto.
 
 El punto admite ±1 V o ±2 mA: una fuente de 5 V sirve en el de 4 V o en el de 6 V.
 
@@ -25,7 +25,9 @@ El punto admite ±1 V o ±2 mA: una fuente de 5 V sirve en el de 4 V o en el de 
 
 - Entre dos puntos registrados, recta entre ellos. Con 0, 4 y 20 mA: 2,5 mA usa 0 y 4; 5,6 mA usa 4 y 20.
 - Fuera de los puntos sigue la recta de los dos más cercanos (20–24 mA).
-- Un punto corrige solo el desvío. Sin puntos vale el cálculo teórico.
+- Mínimo 2 puntos (propietario, 29/12, tarde): uno solo corrige el desvío pero no la ganancia. Con uno, ESTADO dice «FALTA 1 PUNTO»,
+  GUARDAR lo rechaza y no se aplica. Sin puntos vale el cálculo teórico. Conviene que los dos queden cerca de los extremos de la escala.
+- [ejecutado, simulador] Entrada con +1 a +2,5 % de error, puntos 2 V y 8 V: 5,075 V medidos se corrigen a 5,000 V.
 - Tensión y corriente tienen tablas separadas por entrada. La de corriente vale solo para el shunt con que se tomó; si el
   programa usa otro, se ignora y ESTADO dice «ERA 500 ohm».
 
