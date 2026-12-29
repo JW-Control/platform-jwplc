@@ -5,6 +5,9 @@
 #include <string.h>
 
 #include "tft_setup.h"
+#if defined(JWPLC_BASIC_V3)
+#include <esp_heap_caps.h>
+#endif
 
 volatile bool jwplcMirrorOn = false;
 volatile uint8_t jwplcMirrorDC = 1;
@@ -312,6 +315,10 @@ bool jwplcMirrorStart()
     {
         return true;
     }
+#if defined(JWPLC_BASIC_V3)
+    g_buf = (uint8_t *)heap_caps_malloc(BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); // 76 800 B: a la PSRAM
+    if (!g_buf)
+#endif
     g_buf = (uint8_t *)malloc(BUF_BYTES);
     if (!g_buf)
     {

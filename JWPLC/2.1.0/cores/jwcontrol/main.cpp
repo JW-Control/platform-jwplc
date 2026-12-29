@@ -576,6 +576,12 @@ void jwplcSystemTask(void *pvParameters)
 
 extern "C" void app_main()
 {
+#if defined(JWPLC_BASIC_V3)
+  // IO43 es el TX del JW-Bus: la ROM y ets_printf escriben ahí por la UART0. Se suelta la pata (entrada con pull-up =
+  // línea en reposo) antes de cualquier aviso del core; los avisos siguen saliendo por el USB. Serial1.begin() la toma
+  // después. Lo que la ROM escribe antes de llegar aquí solo se quita con un eFuse, que es irreversible.
+  gpio_reset_pin((gpio_num_t)JWPLC_JWBUS_TX_PIN);
+#endif
 #ifdef F_XTAL_MHZ
 #if !CONFIG_IDF_TARGET_ESP32S2
   rtc_clk_xtal_freq_update((rtc_xtal_freq_t)F_XTAL_MHZ);
