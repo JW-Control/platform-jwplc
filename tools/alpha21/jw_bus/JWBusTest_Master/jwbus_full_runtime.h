@@ -36,6 +36,10 @@
 #include <JWPLC_Display.h>
 #include <JWPLC_GlobalPeripherals.h>
 #include <JWPLC_ModbusTCP.h>
+#include <esp_freertos_hooks.h>
+#if defined(JWPLC_BASIC_V3)
+#include <JWPLC_TFT_Frame.h>
+#endif
 
 extern "C"
 {
@@ -120,13 +124,27 @@ struct Stats
 #if JWB_GAP_DIAG
 // Diagnostico de huecos de loop(): a que trabajo de la vuelta anterior sigue cada hueco y cuanto no explica ese trabajo
 // (lo que no explica = otra tarea se llevo la CPU o algo fuera de service(), p. ej. el PARCIAL por Serial).
+// 29/12: ademas dice QUE tarea ocupo el nucleo del loop() en cada hueco: el tick (1 ms) anota la tarea que interrumpe.
 namespace gap
 {
+struct Uso { TaskHandle_t tarea; uint16_t ms; };
+static const uint8_t USO_N = 6;
+static volatile Uso uso[USO_N] = {};
+static volatile uint8_t usoN = 0;
+
+static void IRAM_ATTR alTick()
+{
+    const TaskHandle_t t = xTaskGetCurrentTaskHandleForCore(ARDUINO_RUNNING_CORE);
+    const uint8_t n = usoN;
+    for (uint8_t i = 0; i < n; i++) if (uso[i].tarea == t) { uso[i].ms = uso[i].ms + 1; return; }
+    if (n < USO_N) { uso[n].tarea = t; uso[n].ms = 1; usoN = n + 1; }
+}
+
 enum Job : uint8_t { J_NADA, J_PANTALLA, J_SPI, J_FRAM, J_SD, J_VERIF, J_BLOQUEO, J_N };
 static const char *const NOMBRE[J_N] = {"nada", "pantalla", "spi", "fram", "sd", "verif", "bloqueo"};
 static const uint32_t UMBRAL_US = 5000;
 struct PorJob { uint32_t vueltas, durMax, huecos, huecoMax, sinExplicarMax; } pj[J_N] = {};
-struct Top { uint32_t huecoUs, tMs, job, durUs, tickUs, printUs, sinExplicarUs; } top[8] = {};
+struct Top { uint32_t huecoUs, tMs, job, durUs, tickUs, printUs, sinExplicarUs; Uso uso[USO_N]; uint8_t usoN; } top[8] = {};
 static uint32_t tickMax = 0, prevDur = 0, prevTick = 0, sinExplicarMax = 0;
 static uint8_t prevJob = J_NADA;
 static volatile uint32_t printUs = 0; // lo pone el .ino al imprimir PARCIAL
@@ -151,7 +169,12 @@ static void registrar(uint32_t huecoUs)
     uint8_t m = 0;
     for (uint8_t i = 1; i < 8; i++) if (top[i].huecoUs < top[m].huecoUs) m = i;
     if (huecoUs > top[m].huecoUs)
-        top[m] = {huecoUs, millis() - t0Ms, prevJob, prevDur, prevTick, pr, sinExpl};
+    {
+        Top &t = top[m];
+        t.huecoUs = huecoUs; t.tMs = millis() - t0Ms; t.job = prevJob; t.durUs = prevDur; t.tickUs = prevTick;
+        t.printUs = pr; t.sinExplicarUs = sinExpl; t.usoN = usoN;
+        for (uint8_t i = 0; i < t.usoN; i++) { t.uso[i].tarea = uso[i].tarea; t.uso[i].ms = uso[i].ms; }
+    }
 }
 
 static void imprimir()
@@ -173,6 +196,20 @@ static void imprimir()
                       (unsigned long)top[i].huecoUs, (unsigned long)top[i].tMs, NOMBRE[top[i].job],
                       (unsigned long)top[i].durUs, (unsigned long)top[i].tickUs, (unsigned long)top[i].printUs,
                       (unsigned long)top[i].sinExplicarUs);
+    for (uint8_t i = 0; i < 8 && top[i].huecoUs; i++)
+    {
+        Serial.printf("GAP | tareas%u hueco=%luus t=%lums |", i + 1, (unsigned long)top[i].huecoUs, (unsigned long)top[i].tMs);
+        for (uint8_t k = 0; k < top[i].usoN; k++)
+            Serial.printf(" %s=%ums", pcTaskGetName(top[i].uso[k].tarea), (unsigned)top[i].uso[k].ms);
+        Serial.println();
+    }
+#if defined(JWPLC_BASIC_V3)
+    JWPLC_FrameStats f = {};
+    jwplcFrameStats(&f, false);
+    Serial.printf("GAP | pantalla dma=%d rects=%lu enviados=%lu dibujados=%lu dmaErrors=%lu underflows=%lu maxBusUs=%lu maxCopyUs=%lu\n",
+                  f.dma ? 1 : 0, (unsigned long)f.rects, (unsigned long)f.pixels, (unsigned long)f.drawn,
+                  (unsigned long)f.dmaErrors, (unsigned long)f.underflows, (unsigned long)f.maxBusUs, (unsigned long)f.maxCopyUs);
+#endif
 }
 } // namespace gap
 #define GAP_JOB(J, CALL) do { const uint32_t g0 = micros(); CALL; gap::prevDur = micros() - g0; gap::prevJob = gap::J; \
@@ -559,8 +596,9 @@ static void service(uint32_t busOk, uint32_t busFail)
 #if JWB_GAP_DIAG
     // Con el diagnostico, el hueco se mide de entrada a entrada (incluye el tick del cliente de la vuelta anterior).
     const uint32_t nowUs = micros();
-    if (!gap::t0Ms) gap::t0Ms = millis();
+    if (!gap::t0Ms) { gap::t0Ms = millis(); esp_register_freertos_tick_hook_for_cpu(gap::alTick, ARDUINO_RUNNING_CORE); }
     if (s.lastLoopUs) { const uint32_t h = nowUs - s.lastLoopUs; maxU32(h, s.loopGapMaxUs); gap::registrar(h); }
+    gap::usoN = 0;
     s.lastLoopUs = nowUs;
     gap::prevJob = gap::J_NADA; gap::prevDur = 0;
 #if JWB_FULL_CLIENTE
