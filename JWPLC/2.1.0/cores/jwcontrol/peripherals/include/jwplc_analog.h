@@ -38,9 +38,34 @@
 #define AI_OPEN_LOOP  2  // 4–20 mA por debajo de 3,8 mA (NE43): cable cortado o sin shunt
 #define AI_OVERRANGE    3  // > 20,5 mA (NE43) o tensión por encima de 11,76 V (S7 32511)
 
+// Calibración de cada entrada (CONFIG › AJUSTES DEL PLC › CALIBRACION AI). Una tabla para tensión y otra para corriente por
+// canal, con los puntos que se pudieron generar: 0-2-4-6-8-10 V o 0-4-8-12-16-20 mA. Entre dos puntos registrados se
+// interpola; fuera de ellos sigue la recta de los dos más cercanos. Con un solo punto se corrige el desvío y sin puntos vale el
+// cálculo de fábrica. La tabla de corriente vale solo para el shunt con el que se tomó. Se guarda en la NVS ("jwcal").
+#define JWPLC_AI_CAL_POINTS 6
+#define JWPLC_AI_CAL_V  0
+#define JWPLC_AI_CAL_MA 1
+
+typedef struct
+{
+    uint8_t  mask;                       // bit i = punto i registrado
+    uint8_t  reserved;
+    uint16_t shunt;                      // Ω al registrar (solo corriente)
+    int32_t  real[JWPLC_AI_CAL_POINTS];  // valor real: mV o µA
+    int32_t  raw[JWPLC_AI_CAL_POINTS];   // lo que midió el ADC: µV del borne sin corregir
+} JWPLC_AICalTable;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// Uso interno de CONFIG (JWPLC_SysScreen).
+// Media y variación pico a pico (µV del borne, sin corregir) de los últimos 640 ms. false si faltan muestras.
+bool jwplcAnalogCalSample(uint8_t channel, int32_t *uv, int32_t *peakToPeak);
+void jwplcAnalogCalGet(uint8_t channel, uint8_t kind, JWPLC_AICalTable *out);
+bool jwplcAnalogCalSave(uint8_t channel, uint8_t kind, const JWPLC_AICalTable *table);  // mask = 0 borra la tabla
+int32_t jwplcAnalogCalApply(const JWPLC_AICalTable *table, uint8_t kind, uint16_t shunt, int32_t uv);
+uint16_t jwplcAnalogShunt(uint8_t channel);
 
 static inline bool jwplc_isAnalogPinValue(uint16_t pin)
 {
@@ -76,6 +101,7 @@ public:
     long  millivolts(uint16_t entrada);
     uint8_t fault(uint16_t entrada);       // AI_OK, AI_NO_MODULE, AI_OPEN_LOOP, AI_OVERRANGE
     bool  present();                       // el ADS1115 responde
+    bool  calibrated(uint16_t entrada);    // tiene calibración para su modo y su shunt
 };
 
 extern JWPLC_AIClass JWPLC_AI;

@@ -90,6 +90,20 @@ namespace
     volatile bool g_noticeRequested = false;
     char g_noticeTitle[24] = "";
     char g_noticeText[80] = "";
+
+    // Copia el aviso con la Ñ en el código de la fuente GLCD (así cada carácter ocupa una celda al partir las líneas).
+    void setNoticeText(const char *text)
+    {
+        size_t n = 0;
+        for (const uint8_t *c = (const uint8_t *)(text != nullptr ? text : ""); *c != '\0' && n + 1 < sizeof(g_noticeText); ++c)
+        {
+            if (c[0] == 0xC3 && (c[1] == 0x91 || c[1] == 0xB1))
+                g_noticeText[n++] = (char)(*++c == 0x91 ? 0xA5 : 0xA4);
+            else
+                g_noticeText[n++] = (char)*c;
+        }
+        g_noticeText[n] = '\0';
+    }
     uint16_t g_noticeMs = 1500;
     uint32_t g_noticeUntil = 0;
 
@@ -127,8 +141,7 @@ namespace
     {
         strncpy(g_noticeTitle, title != nullptr ? title : "", sizeof(g_noticeTitle) - 1);
         g_noticeTitle[sizeof(g_noticeTitle) - 1] = '\0';
-        strncpy(g_noticeText, text != nullptr ? text : "", sizeof(g_noticeText) - 1);
-        g_noticeText[sizeof(g_noticeText) - 1] = '\0';
+        setNoticeText(text);
         g_noticeUntil = millis() + (ms > 0 ? ms : 1500);
         openBox(OVERLAY_NOTICE);
     }
@@ -758,8 +771,7 @@ void JWPLC_DisplayClass::systemNotice(const char *title, const char *text, uint1
 {
     strncpy(g_noticeTitle, title != nullptr ? title : "", sizeof(g_noticeTitle) - 1);
     g_noticeTitle[sizeof(g_noticeTitle) - 1] = '\0';
-    strncpy(g_noticeText, text != nullptr ? text : "", sizeof(g_noticeText) - 1);
-    g_noticeText[sizeof(g_noticeText) - 1] = '\0';
+    setNoticeText(text);
     g_noticeMs = ms > 0 ? ms : 1500;
     g_noticeRequested = true;
     jwplcSystemForceDisplayRefresh();

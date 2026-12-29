@@ -1,0 +1,45 @@
+# A22-5 · Calibración de las entradas analógicas en CONFIG (v3) — 29/12/2026
+
+Pedido del propietario: calibrar cada entrada desde el propio equipo, llenando solo los puntos que se puedan generar.
+
+```text
+A22_5_CALCULO_HOST=PASS       (0, 1, 2 y 3 puntos; 24 mA; otro shunt; cero negativo)
+A22_5_CONFIG_SIMULADOR=PASS   (registrar, rechazar, guardar, descartar, reiniciar y conservar)
+A22_5_COMPILA_V3_V2=PASS
+A22_5_PLACA=PENDING
+```
+
+## Uso
+
+CONFIG › AJUSTES DEL PLC › CALIBRACION AI:
+
+1. Elegir ENTRADA y SEÑAL (0-10 V o 0-20 mA). Al cambiar de entrada se toma la señal que configuró el programa.
+2. Aplicar la señal, abrir el punto con OK, escribir lo que marca el multímetro (arriba/abajo 0,001; izquierda/derecha 0,1) y OK.
+   Pide el PIN la primera vez.
+3. Repetir con los puntos que se puedan generar y GUARDAR. LECTURA muestra el resultado desde el primer punto.
+
+El punto admite ±1 V o ±2 mA: una fuente de 5 V sirve en el de 4 V o en el de 6 V.
+
+## Cálculo
+
+- Entre dos puntos registrados, recta entre ellos. Con 0, 4 y 20 mA: 2,5 mA usa 0 y 4; 5,6 mA usa 4 y 20.
+- Fuera de los puntos sigue la recta de los dos más cercanos (20–24 mA).
+- Un punto corrige solo el desvío. Sin puntos vale el cálculo de fábrica.
+- Tensión y corriente tienen tablas separadas por entrada. La de corriente vale solo para el shunt con que se tomó; si el
+  programa usa otro, se ignora y ESTADO dice «ERA 500 ohm».
+
+Se aplica a `volts()`, `milliamps()`, `value()`, `read()`, `fault()` y `analogRead(AI0_x)`. `JWPLC_AI.calibrated(AI0_1)` dice si
+la entrada tiene calibración vigente.
+
+## Un punto se rechaza si
+
+- la señal varió más de 30 mV en el borne durante los últimos 640 ms;
+- difiere más de 0,3 V + 10 % de lo escrito (cable en otro borne, shunt distinto);
+- queda a menos de 0,2 V de otro punto o en orden inverso.
+
+## Dónde se guarda
+
+NVS, espacio `jwcal`, clave `ai` (un bloque con las 8 tablas); lo lee el core al arrancar. No usa la FRAM. La calibración queda en
+la placa Top, pero corrige el ADC de la Bottom: si se cambia la Bottom hay que recalibrar.
+
+En la v2 la sección sigue mostrando «SOLO V3».

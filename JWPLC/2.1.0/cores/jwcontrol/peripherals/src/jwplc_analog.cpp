@@ -8,6 +8,7 @@
 
 #include "jwplc_i2c_bridge.h"
 #include "freertos/FreeRTOS.h"
+#include "nvs.h"
 
 // Arduino.h redirige analogRead()/analogReadMilliVolts() a los wrappers de abajo; aquí se llaman las del ESP32.
 #undef analogRead
@@ -40,12 +41,23 @@ namespace
         int32_t  muestras[MAX_TAPS] = {};
         uint8_t  pos = 0;
         uint8_t  llenas = 0;
+        uint8_t  seguidas = 0;       // muestras desde el último cambio (hasta MAX_TAPS), para calibrar
         int64_t  suma = 0;
         volatile int32_t uv = 0;     // valor filtrado publicado (µV del borne)
         volatile bool valido = false;
     };
 
     Canal    g_ch[JWPLC_AI_CHANNELS];
+
+    // Calibración: una tabla por canal y por tipo de señal, en un solo blob de la NVS.
+    constexpr uint8_t  CAL_VERSION = 1;
+    struct CalStore
+    {
+        uint32_t version;
+        JWPLC_AICalTable t[JWPLC_AI_CHANNELS][2];
+    };
+    CalStore g_cal = {};
+    bool     g_calLoaded = false;
     portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 
     bool     g_present = false;
@@ -75,6 +87,7 @@ namespace
     {
         c.pos = 0;
         c.llenas = 0;
+        c.seguidas = 0;
         c.suma = 0;
     }
 
@@ -97,10 +110,9 @@ namespace
 
     // µV en el borne: LSB = FS/32768 en el ADC, por el divisor 100k/20k (×6).
     // ±2,048 V -> 375 µV/LSB; ±1,024 V -> 187,5 µV/LSB.
+    // Conserva el signo: un desvío negativo del cero también se calibra. Lo publicado se limita a 0 en leerCanal().
     int32_t rawToMicroVolts(int32_t raw, uint16_t pga)
     {
-        if (raw < 0)
-            raw = 0;
         return (pga == PGA_1024) ? (raw * 375) / 2 : raw * 375;
     }
 
@@ -120,6 +132,8 @@ namespace
         c.muestras[c.pos] = uv;
         c.suma += uv;
         c.pos = (uint8_t)((c.pos + 1) % MAX_TAPS);
+        if (c.seguidas < MAX_TAPS)
+            c.seguidas++;
         c.uv = (int32_t)(c.suma / c.llenas);
         c.valido = true;
     }
@@ -141,8 +155,34 @@ namespace
     {
         if (i < 0 || !g_present || !g_ch[i].valido)
             return false;
-        *uv = g_ch[i].uv;
+        int32_t v = g_ch[i].uv;
+        const uint8_t kind = g_ch[i].modo == AI_0_10V ? JWPLC_AI_CAL_V : JWPLC_AI_CAL_MA;
+        if (g_cal.t[i][kind].mask != 0)
+        {
+            JWPLC_AICalTable t;
+            jwplcAnalogCalGet((uint8_t)i, kind, &t);
+            v = jwplcAnalogCalApply(&t, kind, g_ch[i].shunt, v);
+        }
+        *uv = v < 0 ? 0 : v;
         return true;
+    }
+
+    void cargarCalibracion()
+    {
+        g_calLoaded = true;
+        nvs_handle_t h;
+        if (nvs_open("jwcal", NVS_READONLY, &h) != ESP_OK)
+            return; // nunca se calibró
+        static CalStore leida; // fuera de la pila de la tarea del sistema
+        size_t len = sizeof(leida);
+        const bool ok = nvs_get_blob(h, "ai", &leida, &len) == ESP_OK && len == sizeof(leida) &&
+                        leida.version == CAL_VERSION;
+        nvs_close(h);
+        if (!ok)
+            return;
+        portENTER_CRITICAL(&g_mux);
+        g_cal = leida;
+        portEXIT_CRITICAL(&g_mux);
     }
 
     float miliamperiosDe(int8_t i, int32_t uv)
@@ -175,9 +215,110 @@ namespace
     }
 }
 
+extern "C" bool jwplcAnalogCalSample(uint8_t ch, int32_t *uv, int32_t *peakToPeak)
+{
+    if (ch >= JWPLC_AI_CHANNELS || !g_present)
+        return false;
+    int64_t suma = 0;
+    int32_t lo = INT32_MAX, hi = INT32_MIN;
+    portENTER_CRITICAL(&g_mux);
+    const bool llena = g_ch[ch].seguidas >= MAX_TAPS;
+    for (uint8_t k = 0; k < MAX_TAPS; ++k)
+    {
+        const int32_t v = g_ch[ch].muestras[k];
+        suma += v;
+        if (v < lo)
+            lo = v;
+        if (v > hi)
+            hi = v;
+    }
+    portEXIT_CRITICAL(&g_mux);
+    if (!llena)
+        return false;
+    *uv = (int32_t)(suma / MAX_TAPS);
+    *peakToPeak = hi - lo;
+    return true;
+}
+
+extern "C" void jwplcAnalogCalGet(uint8_t ch, uint8_t kind, JWPLC_AICalTable *out)
+{
+    if (ch >= JWPLC_AI_CHANNELS || kind > JWPLC_AI_CAL_MA)
+    {
+        *out = JWPLC_AICalTable{};
+        return;
+    }
+    portENTER_CRITICAL(&g_mux);
+    *out = g_cal.t[ch][kind];
+    portEXIT_CRITICAL(&g_mux);
+}
+
+extern "C" bool jwplcAnalogCalSave(uint8_t ch, uint8_t kind, const JWPLC_AICalTable *table)
+{
+    if (ch >= JWPLC_AI_CHANNELS || kind > JWPLC_AI_CAL_MA)
+        return false;
+    static CalStore nueva; // la llama solo CONFIG
+    portENTER_CRITICAL(&g_mux);
+    nueva = g_cal;
+    portEXIT_CRITICAL(&g_mux);
+    nueva.version = CAL_VERSION;
+    nueva.t[ch][kind] = *table;
+    nvs_handle_t h;
+    if (nvs_open("jwcal", NVS_READWRITE, &h) != ESP_OK)
+        return false;
+    const bool ok = nvs_set_blob(h, "ai", &nueva, sizeof(nueva)) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    if (!ok)
+        return false;
+    portENTER_CRITICAL(&g_mux);
+    g_cal = nueva;
+    portEXIT_CRITICAL(&g_mux);
+    return true;
+}
+
+extern "C" int32_t jwplcAnalogCalApply(const JWPLC_AICalTable *t, uint8_t kind, uint16_t shunt, int32_t uv)
+{
+    if (t->mask == 0 || (kind == JWPLC_AI_CAL_MA && t->shunt != shunt))
+        return uv;
+    // Todo en µV del borne: mV × 1000, o µA × Ω.
+    const int64_t k = kind == JWPLC_AI_CAL_MA ? shunt : 1000;
+    int8_t a = -1, b = -1; // tramo: los dos puntos que encierran la medida, o los dos últimos del lado por el que se sale
+    for (uint8_t i = 0; i < JWPLC_AI_CAL_POINTS; ++i)
+    {
+        if ((t->mask & (1u << i)) == 0)
+            continue;
+        if (b >= 0 && uv <= t->raw[b])
+            break;
+        a = b;
+        b = (int8_t)i;
+    }
+    if (a < 0)
+    {
+        // La medida cae antes del segundo punto, o solo hay uno.
+        a = b;
+        b = -1;
+        for (uint8_t i = (uint8_t)(a + 1); i < JWPLC_AI_CAL_POINTS && b < 0; ++i)
+            if (t->mask & (1u << i))
+                b = (int8_t)i;
+        if (b < 0)
+            return (int32_t)(uv + (t->real[a] * k - t->raw[a])); // un punto: solo desvío
+    }
+    const int64_t dRaw = (int64_t)t->raw[b] - t->raw[a];
+    if (dRaw <= 0)
+        return uv;
+    return (int32_t)(t->real[a] * k + ((int64_t)uv - t->raw[a]) * ((int64_t)(t->real[b] - t->real[a]) * k) / dRaw);
+}
+
+extern "C" uint16_t jwplcAnalogShunt(uint8_t ch)
+{
+    return ch < JWPLC_AI_CHANNELS ? g_ch[ch].shunt : 0;
+}
+
 extern "C" void jwplcAnalogTick(void)
 {
     const uint32_t now = millis();
+
+    if (!g_calLoaded)
+        cargarCalibracion();
 
     if (!g_present)
     {
@@ -334,6 +475,17 @@ uint8_t JWPLC_AIClass::fault(uint16_t entrada)
 bool JWPLC_AIClass::present()
 {
     return g_present;
+}
+
+bool JWPLC_AIClass::calibrated(uint16_t entrada)
+{
+    const int8_t i = indice(entrada);
+    if (i < 0)
+        return false;
+    if (g_ch[i].modo == AI_0_10V)
+        return g_cal.t[i][JWPLC_AI_CAL_V].mask != 0;
+    const JWPLC_AICalTable &t = g_cal.t[i][JWPLC_AI_CAL_MA];
+    return t.mask != 0 && t.shunt == g_ch[i].shunt;
 }
 
 extern "C" uint16_t jwplc_analogRead(uint16_t pin)
