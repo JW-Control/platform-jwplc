@@ -29,7 +29,6 @@ struct Fake : Platform
     uint32_t now = 1000;
     uint32_t capacity = 0x380000; // app0 de jwplc_app_recovery_4mb
     uint8_t app0 = APP0_EMPTY;
-    bool permit = false;
     bool histOk = true;
     bool histWriteOk = true;
     bool flashOk = true;
@@ -69,7 +68,6 @@ struct Fake : Platform
         return true;
     }
     void restartIn(uint32_t) override { restarts++; }
-    bool takePermit(uint32_t, uint32_t, const uint8_t *) override { return permit; }
     void askConfirm(uint32_t, bool restore, uint16_t, uint32_t) override
     {
         asks++;
@@ -271,14 +269,29 @@ static void testHappyPath()
     CHECK(io.send(beginReq(0, fw, proj, 0)) == ST_BUSY); // reiniciando
 }
 
+static std::vector<uint8_t> auth(const char *pin)
+{
+    std::vector<uint8_t> r{FC_AUTH, (uint8_t)strlen(pin)};
+    for (const char *c = pin; *c; c++)
+        r.push_back((uint8_t)*c);
+    return r;
+}
+
 static void testPermitAndOffsets()
 {
     printf("Permiso del programa, offsets, reanudar y tamaños\n");
     Fake f;
-    f.permit = true;
+    f.pin = "4321";
     Protocol p(f);
     Io io{p};
     const auto fw = bytes(1000, 3);
+    // Editor (502). PIN propio sin darlo: OK en la placa. Dado desde esa IP: entra directo; desde otra, no.
+    CHECK(io.send(beginReq(0, fw, {}, 0)) == ST_NEED_OK && f.asks == 1);
+    CHECK(io.send({FC_CANCEL}) == ST_OK);
+    CHECK(io.send(auth("4321")) == ST_OK);
+    CHECK(io.send(beginReq(0, fw, {}, 0), OTHER) == ST_NEED_OK && f.asks == 2);
+    CHECK(io.send({FC_CANCEL}, OTHER) == ST_OK);
+    f.asks = 0;
     CHECK(io.send(beginReq(0, fw, {}, 0)) == ST_OK);
     CHECK(f.asks == 0 && p.phase() == PH_PREPARING);
     p.tick();
@@ -453,13 +466,6 @@ static void testHistoryAndBoot()
     CHECK(h.restores == 1 && h.boots == 1 && r.phase() == PH_DONE);
 }
 
-static std::vector<uint8_t> auth(const char *pin)
-{
-    std::vector<uint8_t> r{FC_AUTH, (uint8_t)strlen(pin)};
-    for (const char *c = pin; *c; c++)
-        r.push_back((uint8_t)*c);
-    return r;
-}
 
 static void testAuth()
 {
@@ -500,7 +506,7 @@ static void testAuth()
     CHECK(jo.send(auth("4321")) == ST_LOCKED);
     f.now += AUTH_LOCK_MS;
     CHECK(jo.send(auth("4321")) == ST_OK);
-    CHECK(jo.send({FC_HIST_RESTORE, 0, 7}) == ST_NEED_OK && f.asks == 1);
+    CHECK(jo.send({FC_HIST_RESTORE, 0, 7}) == ST_OK && f.asks == 0); // PIN ya dado: sin OK en la placa
 }
 
 // --- página web (A22-7)
@@ -568,8 +574,7 @@ static void testWeb()
         }
         return v;
     };
-    // PIN de fábrica: aunque el editor entra sin confirmar, la web pide OK en la placa.
-    f.permit = true;
+    // PIN de fábrica: la web, igual que el editor, pide OK en la placa.
     CHECK(web(p, httpPost({beginReq(0, fw, {}, 0)}, H)).reply()[1] == ST_NEED_OK && f.asks == 1);
     p.confirm(true);
     p.tick();
@@ -581,10 +586,9 @@ static void testWeb()
     }
     CHECK(web(p, httpPost({{FC_END}}, H)).reply()[1] == ST_OK && f.flash == fw);
 
-    // PIN propio: todo pide el PIN y nada pide OK en la placa. El editor sigue igual que antes.
+    // PIN propio: todo pide el PIN y nada pide OK en la placa.
     Fake g;
     g.pin = "4321";
-    g.permit = true;
     Protocol q(g);
     CHECK(web(q, httpPost({beginReq(0, fw, {}, 0)}, H)).reply()[1] == ST_AUTH && q.phase() == PH_IDLE);
     CHECK(web(q, httpPost({{FC_BOOT_APP}}, H)).reply()[1] == ST_AUTH && g.boots == 0);
@@ -599,7 +603,7 @@ static void testWeb()
     CHECK(web(e, httpPost({beginReq(0, fw, {}, 0)}, H)).reply()[1] == ST_OK && e.phase() == PH_PREPARING && g.asks == 0);
     Protocol m(g);
     Io io{m};
-    CHECK(io.send(beginReq(0, fw, {}, 0)) == ST_OK); // Modbus TCP, sin PIN (decisión del 08/12)
+    CHECK(io.send(beginReq(0, fw, {}, 0)) == ST_NEED_OK && g.asks == 1); // editor sin dar el PIN: OK en la placa
     CHECK(io.n == 2);
 
     char head[256];

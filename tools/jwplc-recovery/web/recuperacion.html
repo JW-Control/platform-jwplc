@@ -3,54 +3,69 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Recuperación · JWPLC Basic</title>
+<title>JWPLC Basic</title>
+<link rel="icon" href="data:,">
 <style>
-:root{--bg:#05080a;--head:#10303a;--sel:#0c3040;--line:#21353d;--tx:#eef5f7;--mut:#93a5ac;--cy:#62d6ff;--ok:#4fe07a;--am:#ffb02e;--red:#ff6b5e}
+:root{--bar:#16242c;--bg:#edf0f2;--sf:#fff;--ln:#cdd5da;--tx:#18232a;--mu:#5a6a74;--g:#0b7a43;--gs:#e3f3ea;--am:#8f4d00;--as:#fff1d9;--rd:#b3261e}
 *{box-sizing:border-box}
-body{margin:0;background:#000;color:var(--tx);font:16px/1.45 ui-monospace,Consolas,Menlo,monospace}
-main{max-width:640px;margin:0 auto;min-height:100vh;background:var(--bg);display:flex;flex-direction:column}
-header{background:var(--head);padding:12px 18px}
-header.am{background:#5a340c}
-header small{color:var(--mut);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-header div{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
-h1{font-size:21px;margin:2px 0 0}
-#st{color:var(--cy);white-space:nowrap}
-header.am #st{color:var(--am)}
-#v{padding:16px 18px;flex:1}
-h2{font-size:14px;color:var(--mut);font-weight:400;margin:22px 0 6px}
-h2:first-child{margin-top:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 "Segoe UI",system-ui,Roboto,Arial,sans-serif;min-height:100vh;display:grid;grid-template:auto 1fr/220px 1fr}
+header{grid-column:1/3;background:var(--bar);color:#fff;display:flex;align-items:center;gap:12px 22px;padding:12px 22px;flex-wrap:wrap}
+header b{font-size:18px}
+header small{display:block;color:#a9bac4;font-size:13px}
+#st{margin-left:auto;display:flex;align-items:center;gap:9px}
+#st i,.led{width:12px;height:12px;border-radius:50%;background:#ffb02e;flex:none}
+#st.run i{background:#3ddc84}#st.off i{background:#74858f}
+#m{background:var(--sf);border-right:1px solid var(--ln);padding:12px 0}
+#m button{display:block;width:100%;border:0;border-left:4px solid transparent;border-radius:0;background:none;text-align:left;padding:12px 18px;font-weight:400}
+#m button:hover:enabled{background:var(--bg)}
+#m button.a{border-color:var(--g);background:var(--gs);font-weight:600}
+main{padding:22px 28px 40px;max-width:1040px;width:100%;min-width:0}
+h1{font-size:23px;font-weight:600;margin:0 0 16px}
+h2{font-size:16px;font-weight:600;margin:0 0 10px}
 p{margin:8px 0}
-.m{color:var(--mut);font-size:14px}
-.ok{color:var(--ok)}.am{color:var(--am)}.red{color:var(--red)}
-.box{border-left:4px solid var(--cy);background:var(--sel);padding:10px 14px;overflow-wrap:anywhere}
-button,.f{font:inherit;color:var(--tx);background:none;border:0;border-bottom:1px solid var(--line);width:100%;text-align:left;padding:12px 10px;display:flex;justify-content:space-between;gap:12px;cursor:pointer;min-height:48px;align-items:center}
-button span:first-child{min-width:0;overflow-wrap:anywhere}
-button:hover,button:focus-visible,.f:hover,.f:focus-within{background:var(--sel);outline:0;box-shadow:inset 4px 0 var(--cy)}
+section{background:var(--sf);border:1px solid var(--ln);border-radius:4px;padding:16px 18px;margin-bottom:16px;overflow-wrap:anywhere}
+.m{color:var(--mu)}.am{color:var(--am)}.ok{color:var(--g)}
+.w{background:var(--as);border-left:4px solid #e08a00;padding:10px 14px;color:var(--am);margin:0 0 16px}
+button,.f{font:inherit;font-weight:600;color:var(--tx);background:var(--sf);border:1px solid #93a2ab;border-radius:4px;padding:8px 16px;min-height:40px;cursor:pointer;display:inline-block}
+button:hover:enabled,.f:hover{background:var(--bg)}
+button:focus-visible,.f:focus-within,input:focus-visible{outline:3px solid #2f80c8;outline-offset:1px}
 button:disabled{opacity:.45;cursor:default}
-.f input{position:absolute;opacity:0;width:1px}
-.go{color:var(--cy)}
-nav{display:flex;gap:12px;margin-top:22px}
-nav button{border:1px solid var(--line);justify-content:center}
-nav .y{background:var(--am);color:#1c1200;border-color:var(--am);font-weight:700}
-nav .y:hover,nav .y:focus-visible{background:#ffc766;box-shadow:0 0 0 2px var(--tx)}
-input.t{font:inherit;color:var(--tx);background:#000;border:1px solid var(--mut);padding:12px;width:100%}
-input.pin{font-size:28px;letter-spacing:12px;text-align:center}
-input.t:focus{border-color:var(--cy);outline:0}
-.bar{height:14px;background:var(--line);margin:14px 0 6px;overflow:hidden}
-.bar i{display:block;height:100%;width:0;background:var(--cy)}
+.y{background:var(--g);border-color:var(--g);color:#fff}
+.y:hover:enabled,.f.y:hover{background:#075c31}
+.f input{position:absolute;opacity:0;width:1px;height:1px}
+.b{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse}
+th{font-weight:600;text-align:left;color:var(--mu);font-size:14px}
+th,td{padding:9px 12px 9px 0;border-bottom:1px solid var(--ln);vertical-align:middle}
+tr:last-child>*{border-bottom:0}
+td:last-child{padding-right:0}
+.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.l td:last-child{text-align:right}
+.l .cur{background:var(--gs)}.l .cur td:first-child{box-shadow:inset 4px 0 var(--g);padding-left:14px}.l .cur td:last-child{padding-right:12px;color:var(--g);font-weight:600}
+.k th{width:190px;font-size:15px;font-weight:400}
+.e{display:flex;gap:26px;flex-wrap:wrap;align-items:flex-start}.e table{flex:1 1 320px;width:auto}.e svg{width:190px;flex:none}
+.q{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.q section{margin:0}.q .new{border:2px solid var(--g)}
+.q b{display:block;font-size:18px;margin-bottom:6px}
+input.t{font:inherit;border:1px solid #93a2ab;border-radius:4px;padding:9px 11px;width:100%;background:#fff;color:var(--tx)}
+input.pin{font-size:24px;letter-spacing:10px;width:210px;display:block;margin:6px 0}
+.bar{height:16px;background:var(--bg);border:1px solid var(--ln);margin:14px 0 6px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--g)}
 .bar.ind i{width:30%;animation:a 1.4s infinite linear}
 @keyframes a{from{margin-left:-30%}to{margin-left:100%}}
 @media(prefers-reduced-motion:reduce){.bar.ind i{animation:none;width:100%;opacity:.5}}
 ol{list-style:none;padding:0;margin:0}
-li{padding:5px 0;color:var(--mut)}
-li.on{color:var(--tx)}li.on b{color:var(--cy)}li.ok b{color:var(--ok)}
+li{padding:5px 0;color:var(--mu)}li.on{color:var(--tx);font-weight:600}li b{display:inline-block;width:24px}li.ok b,li.on b{color:var(--g)}
+@media(max-width:760px){body{grid-template:auto auto 1fr/1fr}header{grid-column:1;padding:10px 16px}#st{margin-left:0}#m{display:flex;border-right:0;border-bottom:1px solid var(--ln);padding:0}#m button{flex:1;border-left:0;border-bottom:4px solid transparent;text-align:center;padding:10px 4px}main{padding:16px}
+.q{grid-template-columns:1fr}.k th{width:42%}
+.l thead{display:none}.l tr{display:grid;grid-template-columns:auto 1fr auto;gap:2px 14px;padding:12px 0;border-bottom:1px solid var(--ln)}.l td{border:0;padding:0}.l td:first-child{grid-column:1/4;font-weight:600}.l td:last-child{grid-column:1/4;text-align:left;margin-top:6px}.l .o{display:none}.l .cur{padding:12px}.l .cur td:first-child{box-shadow:none;padding:0}}
 </style>
 </head>
 <body>
-<main>
-<header id="h"><small id="r"></small><div><h1 id="t"></h1><span id="st"></span></div></header>
-<div id="v" aria-live="polite"><p>Conectando con el equipo...</p></div>
-</main>
+<header><div><b id="n">JWPLC Basic</b><small id="r"></small></div><div id="st" class="off"><i></i><span id="sx">Conectando</span></div><button id="go" hidden>Arrancar programa</button></header>
+<nav id="m" aria-label="Secciones"></nav>
+<main><h1 id="t"></h1><div id="v" aria-live="polite"><p>Conectando con el equipo...</p></div></main>
 <script>
 'use strict';
 const $=i=>document.getElementById(i),V=$('v'),wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -60,9 +75,13 @@ class Err extends Error{constructor(c){super(TX[c]||'Error '+c);this.code=c}}
 
 // Elementos sin HTML armado a mano: el nombre de un programa nunca se interpreta como HTML.
 function el(tag,attr,...kids){const e=document.createElement(tag);for(const k in attr||{})k.startsWith('on')?e[k]=attr[k]:k==='c'?e.className=attr[k]:e.setAttribute(k,attr[k]);e.append(...kids.filter(x=>x!=null));return e}
-function view(path,title,state,amber,...kids){$('r').textContent=path;$('t').textContent=title;$('st').textContent=state;$('h').className=amber?'am':'';V.replaceChildren(...kids.filter(x=>x!=null));const f=V.querySelector('[autofocus]');if(f)f.focus()}
-const row=(a,b,fn,cls)=>el('button',{onclick:fn},el('span',null,a),el('span',{c:cls||'go'},b));
-const nav=(...b)=>el('nav',null,...b);
+// sec: sección del menú; sin ella el menú queda bloqueado (sin PIN o con una carga en marcha).
+const SEC=[['e','Estado',()=>state()],['p','Programas',()=>home()],['c','Cargar programa',()=>upload()]];
+function view(sec,title,...kids){$('t').textContent=title;$('m').replaceChildren(...SEC.map(([k,n,f])=>{const b=el('button',{onclick:f,c:k===sec?'a':''},n);b.disabled=!sec;return b}));
+  $('go').hidden=!sec||app===0;V.replaceChildren(...kids.filter(x=>x!=null));const f=V.querySelector('[autofocus]');if(f)f.focus()}
+function led(c,t){$('st').className=c;$('sx').textContent=t}
+const nav=(...b)=>el('div',{c:'b'},...b),card=(...k)=>el('section',null,...k),btn=(t,fn,c)=>el('button',{onclick:fn,c:c||''},t),warn=t=>el('p',{c:'w'},t);
+const tr=(a,b)=>el('tr',null,el('th',{scope:'row'},a),el('td',null,b));
 
 // ---- protocolo (rec_protocol.h) dentro de HTTP: cada mensaje con su largo delante
 async function post(list,ms){
@@ -106,44 +125,51 @@ async function load(){
     from+=r[3];if(!r[3]||from>=r[2])return}
 }
 const current=()=>hist.find(e=>e.cur);
-const PATH=()=>info.placa+' > RECUPERACION';
+$('go').onclick=()=>review({boot:1});
 
 // ---- pantallas
 async function start(){
   const id=++run;
-  try{info=await(await fetch('/info')).json();await load();if(id===run)home()}
-  catch(e){if(id!==run)return;if(e.code===13)return pin();
-    view('JWPLC BASIC','SIN CONEXION','',true,el('p',null,'El equipo no responde. Revise el cable de red y la IP que muestra su pantalla.'),nav(el('button',{c:'y',onclick:start,autofocus:''},'Reintentar')))}
+  try{info=await(await fetch('/info')).json();$('n').textContent=info.placa;$('r').textContent=location.hostname+' · Recuperación';led('','Detenido, salidas apagadas');await load();if(id===run)home()}
+  catch(e){if(id!==run)return;if(e.code===13)return pin();led('off','Sin conexión');
+    view('','Sin conexión con el equipo',card(el('p',null,'Revise el cable de red y la IP que muestra la pantalla del equipo.'),nav(btn('Reintentar',start,'y'))))}
 }
 function pin(msg){
-  const i=el('input',{c:'t pin',type:'password',inputmode:'numeric',maxlength:6,autocomplete:'off','aria-label':'PIN del equipo',autofocus:''});
+  const i=el('input',{c:'t pin',type:'password',inputmode:'numeric',maxlength:6,autocomplete:'off',id:'pn',autofocus:''});
   const m=el('p',{c:'am'},msg||'');
   const f=el('form',{onsubmit:async e=>{e.preventDefault();const d=i.value;if(!/^\d{4,6}$/.test(d)){m.textContent='El PIN tiene de 4 a 6 números.';return}
     try{const r=await ask([0x6e,d.length,...[...d].map(x=>x.charCodeAt(0))]);
       if(r[1]===0)return start();i.value='';i.focus();
       m.textContent=r[1]===15?'Demasiados intentos. Espere '+(r[2]<<8|r[3])+' s.':TX[r[1]]||'PIN incorrecto.'}
     catch(x){m.textContent='El equipo no responde.'}}},
-    el('p',null,'Escriba el PIN del equipo.'),i,m,el('p',{c:'m'},'Es el mismo que pide CONFIG en la pantalla del equipo.'),nav(el('button',{c:'y'},'Entrar')));
-  view(PATH(),'PIN','',false,f)}
+    el('label',{for:'pn'},'PIN del equipo'),i,m,el('p',{c:'m'},'Es el mismo que pide CONFIG en la pantalla del equipo.'),nav(el('button',{c:'y'},'Entrar')));
+  view('','Ingresar',card(f))}
+const from=e=>e.usb?'USB':e.ota?'OTA':'Red';
+const failed=()=>app===2?warn('El programa del equipo no arrancó: por eso está en recuperación. Restaure otra versión o cargue un programa.'):app===0?warn('El equipo no tiene programa. Restaure una versión o cargue un archivo.'):null;
+const NOSD='No hay microSD o no se puede leer. Se puede cargar un archivo, pero no se guardará copia.';
 function home(){
-  run++;const c=current();
-  const cur=el('div',{c:'box'});
-  if(app===0)cur.append(el('b',{c:'am'},'SIN PROGRAMA'),el('div',{c:'m'},'Elija una versión o cargue un archivo.'));
-  else{cur.append(el('b',null,c?name(c):'Programa sin copia en la microSD'),el('div',{c:'m'},c?date(c.unix)+' · '+kb(c.size):'No se conoce su nombre ni su fecha.'));
-    if(app===2)cur.append(el('div',{c:'am'},'No arrancó: por eso el equipo está en recuperación.'))}
-  const file=el('input',{type:'file',accept:'.bin',onchange:()=>file.files[0]&&pick(file.files[0])});
-  const others=hist.filter(e=>!e.cur);
-  view(PATH(),'PROGRAMAS','DETENIDO',false,
-    el('h2',null,'PROGRAMA ACTUAL'),cur,
-    app!==0?row(app===2?'Intentar arrancarlo de nuevo':'Volver al programa actual','>',()=>review({boot:1})):null,
-    el('h2',null,'CARGAR UN PROGRAMA NUEVO'),
-    el('label',{c:'f'},el('span',null,'Elegir archivo .bin de este dispositivo'),el('span',{c:'go'},'>'),file),
-    el('h2',null,sd?'VERSIONES ANTERIORES EN LA microSD ('+others.length+')':'microSD'),
-    ...(!sd?[el('p',{c:'am'},'No hay microSD o no se puede leer. Se puede cargar un archivo, pero no se guardará copia.')]:
-      others.length?others.map(e=>el('button',{onclick:()=>review({e})},el('span',null,name(e),el('div',{c:'m'},date(e.unix)+' · '+kb(e.size)+(e.usb?' · cargado por USB':e.ota?' · llegó por OTA':''))),el('span',{c:'go'},'>'))):[el('p',{c:'m'},'Aún no hay versiones guardadas.')]),
-    el('p',{c:'m'},'Las salidas están apagadas mientras el equipo está en recuperación.'))}
+  run++;const c=current(),rows=[];
+  const line=(e,last,cur)=>el('tr',{c:cur?'cur':''},el('td',null,e?name(e):'Programa sin copia en la microSD'),el('td',{c:'n'},e?date(e.unix):'—'),el('td',{c:'n'},e?kb(e.size):'—'),el('td',{c:'o'},e?from(e):'—'),el('td',null,last));
+  if(app!==0)rows.push(line(c,app===2?'No arrancó':'En el equipo',1));
+  for(const e of hist)if(app===0||!e.cur)rows.push(line(e,btn('Restaurar',()=>review({e}))));
+  view('p','Programas',failed(),sd?null:warn(NOSD),
+    card(rows.length?el('table',{c:'l'},el('thead',null,el('tr',null,...['Programa','Fecha','Tamaño'].map(x=>el('th',null,x)),el('th',{c:'o'},'Llegó por'),el('th'))),el('tbody',null,...rows)):el('p',{c:'m'},'Aún no hay versiones guardadas.')),
+    sd?el('p',{c:'m'},'Las versiones anteriores están en la microSD del equipo.'):null)}
+function state(){
+  run++;const c=current(),d=el('div');
+  // Frente del equipo. Dibujo fijo: aquí no entra ningún dato.
+  d.innerHTML='<svg viewBox="0 0 190 150" role="img" aria-label="Equipo detenido"><rect x="1" y="1" width="188" height="148" rx="5" fill="#e4e8ea" stroke="#93a2ab"/><path d="M1 24h188M1 126h188" stroke="#93a2ab"/><g fill="#0b7a43"><path d="M12 7h12v11H12zM30 7h12v11H30zM48 7h12v11H48zM66 7h12v11H66zM84 7h12v11H84zM102 7h12v11h-12zM120 7h12v11h-12zM138 7h12v11h-12zM156 7h12v11h-12zM12 132h12v11H12zM30 132h12v11H30zM48 132h12v11H48zM66 132h12v11H66zM84 132h12v11H84zM102 132h12v11h-12zM120 132h12v11h-12zM138 132h12v11h-12zM156 132h12v11h-12z"/></g><rect x="14" y="36" width="104" height="78" rx="2" fill="#0a1216"/><rect x="14" y="36" width="104" height="17" fill="#5a340c"/><path d="M22 66h70M22 78h52M22 90h62" stroke="#62d6ff" stroke-width="4"/><g fill="#16242c"><circle cx="154" cy="48" r="8"/><circle cx="137" cy="65" r="8"/><circle cx="171" cy="65" r="8"/><circle cx="154" cy="82" r="8"/><rect x="129" y="98" width="22" height="12" rx="3"/><rect x="157" y="98" width="22" height="12" rx="3"/></g></svg>';
+  view('e','Estado',failed(),card(el('div',{c:'e'},d.firstChild,el('table',{c:'k'},el('tbody',null,
+    tr('Equipo',info.placa),tr('Modo','Recuperación: detenido, salidas apagadas'),
+    tr('Programa',app===0?'Sin programa':c?name(c):'Sin copia en la microSD'),c&&app?tr('Fecha y tamaño',date(c.unix)+', '+kb(c.size)):null,
+    tr('Dirección IP',location.hostname),tr('microSD',sd?hist.length+(hist.length===1?' versión guardada':' versiones guardadas'):'No se puede leer'),
+    tr('Espacio para programa',kb(info.max)),tr('PIN',info.pin?'Propio':'De fábrica: cada cambio se confirma con OK en el equipo'))))))}
+function upload(){
+  run++;const file=el('input',{type:'file',accept:'.bin',onchange:()=>file.files[0]&&pick(file.files[0])});
+  view('c','Cargar programa',sd?null:warn(NOSD),card(el('p',null,'Elija el archivo .bin que genera el JWPLC IDE para '+info.placa+'. Caben hasta '+kb(info.max)+'.'),
+    sd?el('p',{c:'m'},'El programa actual queda guardado en la microSD.'):null,nav(el('label',{c:'f y'},'Elegir archivo',file))))}
 async function pick(f){
-  const bad=t=>view(PATH()+' > ARCHIVO','NO SE PUEDE CARGAR','',true,el('p',null,f.name),el('p',{c:'am'},t),nav(el('button',{onclick:home,autofocus:''},'Volver')));
+  const bad=t=>view('c','No se puede cargar',card(el('h2',null,f.name),el('p',{c:'am'},t),nav(btn('Elegir otro archivo',upload))));
   const d=new Uint8Array(await f.arrayBuffer()),chip=d[12]|d[13]<<8;
   // Imagen de aplicación: 0xE9 y el descriptor 0xABCD5432. Sin él es el bootloader o la imagen completa de la flash.
   if(d.length<288||d[0]!==0xE9||u32(d,32)!==0x3254CDAB)return bad('No es un programa de JWPLC. Use el .bin que genera el IDE, no el que termina en «merged» o «bootloader».');
@@ -151,25 +177,22 @@ async function pick(f){
   if(d.length>info.max)return bad('Ocupa '+kb(d.length)+' y en el equipo caben '+kb(info.max)+'.');
   review({d,f:f.name,n:ascii(f.name.replace(/(\.ino)?\.bin$/i,''))||'Programa'})}
 function review(j){
-  const c=current(),b=[];
-  if(j.boot)b.push(el('p',null,c?name(c):'El programa cargado'),el('p',{c:'am'},'El proceso arrancará y las salidas podrán activarse.'));
-  else{
-    b.push(el('h2',null,'ACTUAL'),el('p',null,app===0?'Sin programa':c?name(c)+' · '+date(c.unix):'Programa sin copia en la microSD'),el('h2',null,'NUEVO'));
-    if(j.e)b.push(el('div',{c:'box'},el('b',null,name(j.e)),el('div',{c:'m'},date(j.e.unix)+' · '+kb(j.e.size))));
-    else{const i=el('input',{c:'t',maxlength:32,value:j.n,'aria-label':'Nombre del programa',oninput:()=>j.n=ascii(i.value).trim(),onchange:()=>i.value=j.n});
-      b.push(i,el('p',{c:'m'},'Con este nombre aparecerá en el equipo. '+kb(j.d.length)))}
-    if(!j.e)b.push(el('p',{c:'m'},sd?'El programa actual queda guardado en la microSD.':'Sin microSD el programa actual se perderá.'));
-    b.push(el('p',{c:'am'},'Al terminar, el programa arrancará y las salidas podrán activarse.'))}
-  if(!j.boot&&!info.pin)b.push(el('p',null,'Tendrá que pulsar OK en el equipo: aún usa el PIN de fábrica.'));
-  const yes=j.boot?'Arrancar':j.e?'Restaurar':'Cargar';
-  view(PATH()+' > '+(j.boot?'SALIR':j.e?'VERSION':'ARCHIVO'),j.boot?'¿ARRANCAR EL PROGRAMA?':j.e?'¿RESTAURAR ESTA VERSION?':'¿CARGAR ESTE PROGRAMA?','CONFIRMAR',true,...b,
-    nav(el('button',{onclick:home,autofocus:''},'Volver'),el('button',{c:'y',onclick:()=>go(j)},yes)))}
+  run++;const c=current(),ok=info.pin?null:el('p',null,'Después pulse OK en el equipo: aún usa el PIN de fábrica.');
+  const side=(t,cls,...k)=>{const x=card(el('h2',null,t),...k);x.className=cls;return x};
+  const meta=(d,k)=>el('div',{c:'m n'},d,el('br'),k);
+  const yes=j.boot?'Arrancar':j.e?'Restaurar':'Cargar',back=el('button',{onclick:j.d?upload:home,autofocus:''},'Volver');
+  if(j.boot)return view('p','¿Arrancar el programa?',warn('El proceso arrancará y las salidas podrán activarse.'),card(el('b',null,c?name(c):'El programa cargado'),c?meta(date(c.unix),kb(c.size)):null,nav(btn(yes,()=>go(j),'y'),back)));
+  const now=side('Actual','',el('b',null,app===0?'Sin programa':c?name(c):'Programa sin copia'),c&&app?meta(date(c.unix),kb(c.size)):null);
+  const i=j.e?null:el('input',{c:'t',maxlength:32,value:j.n,'aria-label':'Nombre del programa',oninput:()=>j.n=ascii(i.value).trim(),onchange:()=>i.value=j.n});
+  const next=j.e?side('Nuevo','new',el('b',null,name(j.e)),meta(date(j.e.unix),kb(j.e.size))):side('Nuevo','new',i,el('div',{c:'m'},'Con este nombre aparecerá en el equipo.',el('br'),kb(j.d.length)));
+  view(j.e?'p':'c',j.e?'¿Restaurar esta versión?':'¿Cargar este programa?',warn('Al terminar, el programa arrancará y las salidas podrán activarse.'),
+    el('div',{c:'q'},now,next),!j.e&&!sd?el('p',{c:'am'},'Sin microSD el programa actual se perderá.'):null,ok,nav(btn(yes,()=>go(j),'y'),back))}
 
 async function go(j){
   const id=++run,steps=j.boot?['Arrancar el programa']:[...(info.pin?[]:['Pulsar OK en el equipo']),j.e?'Copiar desde la microSD':'Enviar el programa','Comprobar y arrancar'];
   const li=steps.map(s=>el('li',null,el('b',null,'○ '),s)),bar=el('i'),bx=el('div',{c:'bar ind'},bar),tx=el('p',{c:'m'},' ');
   const step=n=>li.forEach((e,i)=>{e.className=i<n?'ok':i===n?'on':'';e.firstChild.textContent=i<n?'✓ ':i===n?'▶ ':'○ '});
-  view(PATH(),j.boot?'ARRANCANDO':j.e?'RESTAURANDO':'CARGANDO','NO APAGAR',true,el('ol',null,...li),bx,tx);
+  view('',j.boot?'Arrancando':j.e?'Restaurando':'Cargando',warn('No apague el equipo.'),card(el('ol',null,...li),bx,tx));
   onbeforeunload=e=>e.preventDefault();
   let n=0;step(0);
   const phase=async(want)=>{for(;;){const s=await status(60000);if(s.ph===want||s.ph===4)return;if(s.ph===5)throw new Err(s.why);if(s.ph===0)throw new Err(10);
@@ -194,7 +217,7 @@ async function go(j){
     await boot(id,j,li)
   }catch(e){onbeforeunload=null;if(id!==run)return;if(e.code===13)return pin('Vuelva a escribir el PIN: el permiso venció.');
     try{await post([[0x68]])}catch(x){}
-    view(PATH(),'NO SE COMPLETO','',true,el('p',{c:'am'},e.code?e.message:'Se perdió la conexión con el equipo.'),el('p',null,'El equipo sigue en recuperación. Puede intentarlo otra vez o elegir otra versión.'),nav(el('button',{c:'y',onclick:start,autofocus:''},'Volver a PROGRAMAS')))}
+    view('','No se completó',card(el('p',{c:'am'},e.code?e.message:'Se perdió la conexión con el equipo.'),el('p',null,'El equipo sigue en recuperación. Puede intentarlo otra vez o elegir otra versión.'),nav(btn('Volver a Programas',start,'y'))))}
 }
 async function send(stream,d,cb){
   for(let o=0,bad=0;o<d.length;){
@@ -209,7 +232,7 @@ async function send(stream,d,cb){
 // Tras el reinicio: si responde la recuperación, «inicio» dice si es la misma sesión (aún no se reinició) o una nueva.
 async function boot(id,j,li){
   await wait(3000);let panel=false,same=false;
-  const back=async(h,a,b)=>{onbeforeunload=null;await load().catch(()=>{});view(PATH(),h,'',true,el('p',{c:'am'},a),el('p',null,b),nav(el('button',{c:'y',onclick:start,autofocus:''},'Volver a PROGRAMAS')))};
+  const back=async(h,a,b)=>{onbeforeunload=null;await load().catch(()=>{});view('',h,card(el('p',{c:'am'},a),el('p',null,b),nav(btn('Volver a Programas',start,'y'))))};
   for(let t=Date.now();Date.now()-t<30000;await wait(1000)){
     const c=new AbortController(),k=setTimeout(()=>c.abort(),2500);let q=null;
     try{const r=await fetch('/info',{signal:c.signal});
@@ -219,12 +242,13 @@ async function boot(id,j,li){
     finally{clearTimeout(k)}
     same=q.inicio===info.inicio;
     if(same)continue;
-    if(q.app===2)return back('EL PROGRAMA NO ARRANCO','El equipo volvió a recuperación por sí solo.','Elija otra versión: las copias de la microSD siguen ahí.');
-    return back('SIGUE EN RECUPERACION','El equipo se reinició y volvió a recuperación, pero el programa no está marcado con falla.','Puede intentar arrancarlo de nuevo. Dato para soporte: reinicio '+q.rst+'.')}
-  if(same)return back('EL EQUIPO NO SE REINICIO','Aceptó el pedido, pero sigue en la misma sesión de recuperación.','Inténtelo otra vez o apague y encienda el equipo.');
+    if(q.app===2)return back('El programa no arrancó','El equipo volvió a recuperación por sí solo.','Elija otra versión: las copias de la microSD siguen ahí.');
+    return back('Sigue en recuperación','El equipo se reinició y volvió a recuperación, pero el programa no está marcado con falla.','Puede intentar arrancarlo de nuevo. Dato para soporte: reinicio '+q.rst+'.')}
+  if(same)return back('El equipo no se reinició','Aceptó el pedido, pero sigue en la misma sesión de recuperación.','Inténtelo otra vez o apague y encienda el equipo.');
   onbeforeunload=null;if(id!==run)return;li.forEach(e=>{e.className='ok';e.firstChild.textContent='✓ '});
-  view(info.placa,'LISTO','',false,el('p',{c:'ok'},j.e?name(j.e)+' restaurado.':j.boot?'El equipo salió de recuperación.':(j.n||'Programa')+' cargado.'),
-    el('p',null,panel?'El programa ya está en marcha.':'El equipo ya no está en recuperación. Compruebe en su pantalla que el programa está en marcha.'),panel?nav(el('button',{c:'y',onclick:()=>location.reload(),autofocus:''},'Abrir la página del equipo')):null)}
+  led('run',panel?'En marcha':'Reiniciado');
+  view('','Listo',card(el('p',{c:'ok'},j.e?name(j.e)+' restaurado.':j.boot?'El equipo salió de recuperación.':(j.n||'Programa')+' cargado.'),
+    el('p',null,panel?'El programa ya está en marcha.':'El equipo ya no está en recuperación. Compruebe en su pantalla que el programa está en marcha.'),panel?nav(btn('Abrir la página del equipo',()=>location.reload(),'y')):null))}
 start();
 </script>
 </body>

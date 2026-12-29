@@ -117,8 +117,6 @@ public:
     virtual bool bootApp0() = 0;
     virtual void restartIn(uint32_t ms) = 0;
 
-    // Permiso de un solo uso guardado por el programa (F2). Sin permiso se pide OK en la placa.
-    virtual bool takePermit(uint32_t ip, uint32_t fwSize, const uint8_t sha[32]) = 0;
     virtual void askConfirm(uint32_t ip, bool restore, uint16_t id, uint32_t size) = 0;
     virtual void endConfirm() = 0;
 
@@ -188,14 +186,14 @@ private:
         PEND_RESTORE,
     };
 
-    size_t onBegin(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, bool web);
+    size_t onBegin(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);
     size_t onBlock(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);
     size_t onEnd(uint32_t ip, uint8_t *resp);
     size_t onStatus(uint8_t *resp);
     size_t onCancel(uint32_t ip, uint8_t *resp);
     size_t onHistList(const uint8_t *req, size_t len, uint8_t *resp, size_t cap);
     size_t onHistRead(const uint8_t *req, size_t len, uint8_t *resp, size_t cap);
-    size_t onHistRestore(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, bool web);
+    size_t onHistRestore(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);
     size_t onHistDelete(const uint8_t *req, size_t len, uint8_t *resp);
     size_t onBootApp(uint8_t *resp);
     size_t onAuth(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp);

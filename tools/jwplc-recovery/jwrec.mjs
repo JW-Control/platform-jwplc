@@ -93,10 +93,13 @@ class Client {
     const r = await this.request(pdu)
     if (r[1] !== 13) return r
     if (!this.pin) throw new Error('la placa pide el PIN: agregar --pin <dígitos>')
+    await this.auth()
+    return this.request(pdu)
+  }
+  async auth() {
     const a = await this.request([FC.AUTH, this.pin.length, ...Buffer.from(this.pin, 'ascii')])
     if (a[1] === 15) throw new Error(`demasiados intentos: esperar ${a.readUInt16BE(2)} s`)
     if (a[1] !== 0) throw new Error(`AUTH: ${stText(a[1])}`)
-    return this.request(pdu)
   }
   async status(timeoutMs) {
     const r = await this.request([FC.STATUS], timeoutMs)
@@ -174,6 +177,8 @@ async function upload(ip, fwPath, opts) {
     pdu.writeUInt32BE(proj.length, 42)
     sha256(proj).copy(pdu, 46)
     pdu.writeUInt16BE(meta.length, 78)
+    // Con --pin no hace falta OK en la placa. Con el PIN de fábrica, o sin darlo, se confirma en ella.
+    if (PIN) await c.auth()
     const r = await c.request(pdu)
     if (r[1] === 1) console.log('Confirmá en la placa: OK = sí, ESC = no')
     else if (r[1] !== 0) throw new Error(`INICIO: ${stText(r[1])}`)
@@ -277,8 +282,8 @@ async function simple(ip, pdu, label, wait) {
   await withClient(ip, async (c) => {
     const r = await c.hist(pdu)
     console.log(`${label}: ${stText(r[1])}`)
-    if (wait && r[1] === 1) {
-      console.log('Confirmá en la placa: OK = sí, ESC = no')
+    if (wait && r[1] <= 1) {
+      if (r[1] === 1) console.log('Confirmá en la placa: OK = sí, ESC = no')
       await waitPhase(c, [4], label, 180000)
       console.log('Listo: el JWPLC reinicia.')
     }

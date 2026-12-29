@@ -240,10 +240,6 @@ public:
     void restartIn(uint32_t ms) override { _restartAt = ::millis() + ms; }
     bool restartDue() const { return _restartAt != 0 && (int32_t)(::millis() - _restartAt) >= 0; }
 
-    // Decidido el 08/12/2026: subir por red (Modbus TCP, Ethernet o WiFi) no pide OK en la placa. El OK/ESC queda
-    // solo para restaurar una versión de la microSD (menú de la placa o HIST_RESTAURAR).
-    bool takePermit(uint32_t, uint32_t, const uint8_t *) override { return true; }
-
     void askConfirm(uint32_t ip, bool restore, uint16_t id, uint32_t size) override
     {
         ui.confirmIp = ip;
@@ -1003,22 +999,30 @@ void drawList(bool force)
     footer(program ? "ESC SALIR" : "", menu.sel > 0 ? "OK REVISAR" : program ? "OK ARRANCAR" : "", COL_ACCENT);
 }
 
+// Un programa: rótulo, nombre y fecha con tamaño, con una barra a la izquierda que separa el actual del nuevo.
+void drawBlock(int16_t y, int16_t gap, const char *label, const MenuRow &r, uint16_t bar, uint16_t color)
+{
+    const int16_t h = (int16_t)(34 + 2 * gap);
+    JWPLC_TFT.fillRect(7, y, 4, h, bar);
+    text(TEXT_X, y, label, COL_MUTED, JWPLC_TFT_BLACK, 1);
+    text(TEXT_X, (int16_t)(y + 9 + gap), r.title, color, JWPLC_TFT_BLACK, 2);
+    text(TEXT_X, (int16_t)(y + 26 + 2 * gap), r.info, COL_TEXT, JWPLC_TFT_BLACK, 1);
+}
+
 void drawAsk()
 {
     const bool boot = menu.askId == 0;
+    const bool tall = screenH >= 240;
+    const int16_t gap = tall ? 4 : 1;
     header(boot ? "ARRANCAR?" : "RESTAURAR?", "CONFIRMAR", true);
-    int16_t y = LIST_Y + 4;
-    if (!boot)
+    if (boot)
+        drawBlock(LIST_Y + (tall ? 14 : 8), gap, "PROGRAMA", menu.ask, COL_ACCENT, COL_ACCENT);
+    else
     {
-        text(TEXT_X, y, "ACTUAL", COL_MUTED, JWPLC_TFT_BLACK, 1);
-        text(TEXT_X, (int16_t)(y + 11), menu.now.title, COL_TEXT, JWPLC_TFT_BLACK, 2);
-        y = (int16_t)(y + 34);
-        text(TEXT_X, y, "NUEVO", COL_MUTED, JWPLC_TFT_BLACK, 1);
-        y = (int16_t)(y + 11);
+        drawBlock(LIST_Y + (tall ? 10 : 3), gap, "ACTUAL", menu.now, COL_LINE, COL_TEXT);
+        drawBlock(LIST_Y + (tall ? 78 : 47), gap, "NUEVO", menu.ask, COL_ACCENT, COL_ACCENT);
     }
-    text(TEXT_X, y, menu.ask.title, COL_ACCENT, JWPLC_TFT_BLACK, 2);
-    text(TEXT_X, (int16_t)(y + 19), menu.ask.info, COL_MUTED, JWPLC_TFT_BLACK, 1);
-    text(TEXT_X, (int16_t)(footY - 14), "EL PROGRAMA ACTIVARA LAS SALIDAS SEGUN SU LOGICA", COL_AMBER, JWPLC_TFT_BLACK, 1);
+    text(TEXT_X, (int16_t)(footY - (tall ? 16 : 11)), "AL ARRANCAR PUEDE ACTIVAR LAS SALIDAS", COL_AMBER, JWPLC_TFT_BLACK, 1);
     footer("ESC VOLVER", boot ? "OK ARRANCAR" : "OK RESTAURAR", COL_AMBER);
 }
 
@@ -1199,13 +1203,23 @@ public:
         const bool back = stage == jwota::STAGE_ROLLED_BACK;
         JWPLC_TFT.fillRect(0, HEADER_H, 320, (int16_t)(screenH - HEADER_H), JWPLC_TFT_BLACK);
         header(back ? "VOLVIENDO" : "ACTUALIZANDO", "NO APAGAR", true);
-        text(TEXT_X, LIST_Y + 8, back ? "A LA VERSION ANTERIOR" : _name, back ? COL_AMBER : COL_ACCENT, JWPLC_TFT_BLACK, 2);
-        text(TEXT_X, LIST_Y + 32,
-             back                               ? "LA VERSION NUEVA NO ARRANCO"
-             : stage == jwota::STAGE_REQUESTED ? "PASO 1 DE 2: GUARDANDO COPIA DE LA ACTUAL"
-                                               : "PASO 2 DE 2: INSTALANDO LA NUEVA",
+        // Lo principal en grande: qué paso va y qué versión. El resto, en chico.
+        const bool tall = screenH >= 240;
+        const int16_t y = (int16_t)(LIST_Y + (tall ? 14 : 5));
+        const int16_t stepY = (int16_t)(y + (tall ? 62 : 45));
+        const bool first = stage == jwota::STAGE_REQUESTED;
+        text(TEXT_X, y, back ? "LA VERSION NUEVA NO ARRANCO" : "VERSION NUEVA", COL_MUTED, JWPLC_TFT_BLACK, 1);
+        const char *what = back ? "VUELVE LA ANTERIOR" : _name;
+        const uint8_t size = tall && strlen(what) <= 15 ? 3 : 2;
+        text(TEXT_X, (int16_t)(y + 13), what, back ? COL_AMBER : COL_ACCENT, JWPLC_TFT_BLACK, size);
+        JWPLC_TFT.fillRect(TEXT_X, (int16_t)(stepY - 10), EDGE_X - TEXT_X, 1, COL_LINE);
+        text(TEXT_X, stepY, back ? "RESTAURANDO COPIA" : first ? "1/2 GUARDANDO COPIA" : "2/2 INSTALANDO", COL_TEXT, JWPLC_TFT_BLACK, 2);
+        text(TEXT_X, (int16_t)(stepY + 21),
+             back    ? "DESDE LA microSD"
+             : first ? "DEL PROGRAMA ACTUAL, EN LA microSD"
+                     : "SI NO ARRANCA, VUELVE LA VERSION ANTERIOR",
              COL_MUTED, JWPLC_TFT_BLACK, 1);
-        text(TEXT_X, LIST_Y + 50, "EL EQUIPO ARRANCA SOLO AL TERMINAR", COL_TEXT, JWPLC_TFT_BLACK, 1);
+        text(TEXT_X, (int16_t)(screenH - 16), "EL EQUIPO ARRANCA SOLO AL TERMINAR", COL_MUTED, JWPLC_TFT_BLACK, 1);
         JWPLC_TFT.endBatch();
     }
 

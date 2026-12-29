@@ -59,7 +59,6 @@ struct Placa : Platform
     void fwAbort() override {}
     bool bootApp0() override { return true; }
     void restartIn(uint32_t t) override { restartAt = ms() + t; }
-    bool takePermit(uint32_t, uint32_t, const uint8_t *) override { return true; }
     void askConfirm(uint32_t, bool, uint16_t, uint32_t) override { askAt = ms(); }
     void endConfirm() override { askAt = 0; }
     bool histReady() override { return sd; }
