@@ -82,6 +82,9 @@
 ** Description:             Start SPI transaction for writes and select TFT
 ***************************************************************************************/
 inline void TFT_eSPI::begin_tft_write(void){
+#if defined (JWPLC_TFT_HAS_FRAME)
+  if (jwplcFrameOn) return; // v3: se dibuja en PSRAM, el bus lo toma la tarea de envío
+#endif
   if (locked) {
     locked = false; // Flag to show SPI access now unlocked
 #if defined (SPI_HAS_TRANSACTION) && defined (SUPPORT_TRANSACTIONS) && !defined(TFT_PARALLEL_8_BIT) && !defined(RP2040_PIO_INTERFACE)
@@ -94,6 +97,9 @@ inline void TFT_eSPI::begin_tft_write(void){
 
 // Non-inlined version to permit override
 void TFT_eSPI::begin_nin_write(void){
+#if defined (JWPLC_TFT_HAS_FRAME)
+  if (jwplcFrameOn) return; // v3: se dibuja en PSRAM, el bus lo toma la tarea de envío
+#endif
   if (locked) {
     locked = false; // Flag to show SPI access now unlocked
 #if defined (SPI_HAS_TRANSACTION) && defined (SUPPORT_TRANSACTIONS) && !defined(TFT_PARALLEL_8_BIT) && !defined(RP2040_PIO_INTERFACE)

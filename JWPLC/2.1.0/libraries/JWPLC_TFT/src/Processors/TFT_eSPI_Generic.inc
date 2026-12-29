@@ -69,6 +69,10 @@ void TFT_eSPI::end_SDA_Read(void)
 ** Description:             Write a block of pixels of the same colour
 ***************************************************************************************/
 void TFT_eSPI::pushBlock(uint16_t color, uint32_t len){
+#if defined (JWPLC_TFT_HAS_FRAME)
+  if (jwplcMirrorOn) jwplcMirrorBlock(color, len);
+  if (jwplcFrameOn) { jwplcFrameBlock(color, len); return; }
+#endif
 
   while (len>1) {tft_Write_32D(color); len-=2;}
   if (len) {tft_Write_16(color);}
@@ -79,6 +83,10 @@ void TFT_eSPI::pushBlock(uint16_t color, uint32_t len){
 ** Description:             Write a sequence of pixels
 ***************************************************************************************/
 void TFT_eSPI::pushPixels(const void* data_in, uint32_t len){
+#if defined (JWPLC_TFT_HAS_FRAME)
+  if (jwplcMirrorOn) jwplcMirrorPixels(data_in, len, _swapBytes);
+  if (jwplcFrameOn) { jwplcFramePixels(data_in, len, _swapBytes); return; }
+#endif
 
   uint16_t *data = (uint16_t*)data_in;
   if(_swapBytes) {

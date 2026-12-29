@@ -319,19 +319,33 @@ static bool jwplcFRAMLockBus(uint32_t timeoutMs, void *userData)
 {
     (void)userData;
 
+#if defined(JWPLC_BASIC_V3)
+    // v3: la FRAM va con la TFT en el SPI3, con candado propio.
+    if (!jwplcPanelSPI_acquire(timeoutMs))
+    {
+        return false;
+    }
+
+    jwplcPanelSPI_deselectAll();
+#else
     if (!jwplcSPI_acquire(timeoutMs))
     {
         return false;
     }
 
     jwplcSPI_deselectAll();
+#endif
     return true;
 }
 
 static void jwplcFRAMUnlockBus(void *userData)
 {
     (void)userData;
+#if defined(JWPLC_BASIC_V3)
+    jwplcPanelSPI_release();
+#else
     jwplcSPI_release();
+#endif
 }
 #endif
 

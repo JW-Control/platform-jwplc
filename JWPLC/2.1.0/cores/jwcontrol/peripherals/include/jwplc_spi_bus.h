@@ -74,7 +74,15 @@ bool jwplcSPI_isReady(void);
 bool jwplcSPI_acquire(uint32_t timeoutMs);
 void jwplcSPI_release(void);
 
-// CS seguros
+#if defined(JWPLC_BASIC_V3)
+// v3: candado propio del bus de la TFT y la FRAM (JWPLC_SPI_PANEL). El de arriba queda solo para el W5500, así
+// dibujar o escribir la FRAM no detiene la red.
+bool jwplcPanelSPI_acquire(uint32_t timeoutMs);
+void jwplcPanelSPI_release(void);
+void jwplcPanelSPI_deselectAll(void);
+#endif
+
+// CS seguros. En la v3 cada función toca solo los CS de su bus: el otro puede estar en uso por otra tarea.
 void jwplcSPI_deselectAll(void);
 void jwplcSPI_prepareForTFT(void);
 

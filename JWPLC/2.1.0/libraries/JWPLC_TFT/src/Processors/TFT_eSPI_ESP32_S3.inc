@@ -238,6 +238,10 @@ void TFT_eSPI::pushBlock(uint16_t color, uint32_t len){
 //*/
 //*
 void TFT_eSPI::pushBlock(uint16_t color, uint32_t len){
+#if defined (JWPLC_TFT_HAS_FRAME)
+  if (jwplcMirrorOn) jwplcMirrorBlock(color, len);
+  if (jwplcFrameOn) { jwplcFrameBlock(color, len); return; }
+#endif
 
   volatile uint32_t* spi_w = _spi_w;
   uint32_t color32 = (color<<8 | color >>8)<<16 | (color<<8 | color >>8);
@@ -374,6 +378,10 @@ void TFT_eSPI::pushSwapBytePixels(const void* data_in, uint32_t len){
 ** Description:             Write a sequence of pixels
 ***************************************************************************************/
 void TFT_eSPI::pushPixels(const void* data_in, uint32_t len){
+#if defined (JWPLC_TFT_HAS_FRAME)
+  if (jwplcMirrorOn) jwplcMirrorPixels(data_in, len, _swapBytes);
+  if (jwplcFrameOn) { jwplcFramePixels(data_in, len, _swapBytes); return; }
+#endif
 
   if(_swapBytes) {
     pushSwapBytePixels(data_in, len);

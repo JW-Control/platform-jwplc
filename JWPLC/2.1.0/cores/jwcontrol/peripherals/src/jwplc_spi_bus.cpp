@@ -9,6 +9,9 @@
 
 static SemaphoreHandle_t g_spiMutex = nullptr;
 static bool g_spiReady = false;
+#if defined(JWPLC_BASIC_V3)
+static SemaphoreHandle_t g_panelMutex = nullptr;
+#endif
 
 static TickType_t jwplcSPI_timeoutTicks(uint32_t timeoutMs)
 {
@@ -58,6 +61,18 @@ bool jwplcSPI_begin(void)
         }
     }
 
+#if defined(JWPLC_BASIC_V3)
+    if (g_panelMutex == nullptr)
+    {
+        g_panelMutex = xSemaphoreCreateMutex();
+
+        if (g_panelMutex == nullptr)
+        {
+            return false;
+        }
+    }
+#endif
+
     if (!g_spiReady)
     {
         jwplcSPI_configureCSPins();
@@ -91,6 +106,45 @@ void jwplcSPI_release(void)
     }
 }
 
+#if defined(JWPLC_BASIC_V3)
+bool jwplcPanelSPI_acquire(uint32_t timeoutMs)
+{
+    if (!jwplcSPI_begin())
+    {
+        return false;
+    }
+
+    return xSemaphoreTake(g_panelMutex, jwplcSPI_timeoutTicks(timeoutMs)) == pdTRUE;
+}
+
+void jwplcPanelSPI_release(void)
+{
+    if (g_panelMutex != nullptr)
+    {
+        xSemaphoreGive(g_panelMutex);
+    }
+}
+
+void jwplcPanelSPI_deselectAll(void)
+{
+    digitalWrite(JWPLC_TFT_CS, HIGH);
+#if JWPLC_HAS_FRAM
+    digitalWrite(JWPLC_FRAM_CS, HIGH);
+#endif
+}
+
+void jwplcSPI_deselectAll(void)
+{
+#if JWPLC_HAS_ETHERNET
+    digitalWrite(JWPLC_ETH_CS, HIGH);
+#endif
+}
+
+void jwplcSPI_prepareForTFT(void)
+{
+    jwplcPanelSPI_deselectAll();
+}
+#else
 void jwplcSPI_deselectAll(void)
 {
     digitalWrite(JWPLC_TFT_CS, HIGH);
@@ -124,3 +178,4 @@ void jwplcSPI_prepareForTFT(void)
 
     digitalWrite(JWPLC_TFT_CS, HIGH);
 }
+#endif // JWPLC_BASIC_V3

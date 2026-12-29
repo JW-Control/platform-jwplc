@@ -13,6 +13,7 @@ extern "C"
 }
 
 #include "JWPLC_TFT_Mirror.h"
+#include "JWPLC_TFT_Frame.h"
 
 // JWPLC_Web la redefine para que el espejo de la pantalla arranque con la
 // TFT y capture desde el primer dibujo. Sin esa librería no se reserva memoria.
@@ -111,6 +112,43 @@ const JWPLC_TFTFont JWPLC_FONT_MONO_BOLD_24 = {1, &FreeMonoBold24pt7b};
 
 namespace
 {
+    // Candado de dibujo. v2: el bus SPI compartido. v3: el búfer en PSRAM o, si no hay búfer, el bus de la TFT y la
+    // FRAM; en ningún caso el del W5500, así dibujar no detiene la red.
+    bool lockDrawing(uint32_t timeoutMs)
+    {
+#if defined(JWPLC_TFT_HAS_FRAME)
+        if (jwplcFrameOn)
+        {
+            return jwplcFrameLock(timeoutMs);
+        }
+        if (!jwplcPanelSPI_acquire(timeoutMs))
+        {
+            return false;
+        }
+#else
+        if (!jwplcSPI_acquire(timeoutMs))
+        {
+            return false;
+        }
+#endif
+        jwplcSPI_prepareForTFT();
+        return true;
+    }
+
+    void unlockDrawing()
+    {
+#if defined(JWPLC_TFT_HAS_FRAME)
+        if (jwplcFrameOn)
+        {
+            jwplcFrameUnlock();
+            return;
+        }
+        jwplcPanelSPI_release();
+#else
+        jwplcSPI_release();
+#endif
+    }
+
     const JWPLC_TFTFont *g_font = &JWPLC_FONT_GLCD;
     // 0.4.0: recorte activo. Fuera de la clase para no tocar su layout (ABI).
     bool g_clipActive = false;
@@ -172,12 +210,10 @@ bool JWPLC_TFTClass::begin(uint32_t timeoutMs)
         JWPLC_SPI_MOSI);
 #endif
 
-    if (!jwplcSPI_acquire(timeoutMs))
+    if (!lockDrawing(timeoutMs))
     {
         return false;
     }
-
-    jwplcSPI_prepareForTFT();
 
     if (jwplcTFTMirrorWanted())
     {
@@ -199,7 +235,12 @@ bool JWPLC_TFTClass::begin(uint32_t timeoutMs)
     syncTextState();
     syncCursorState();
 
-    jwplcSPI_release();
+    unlockDrawing();
+
+#if defined(JWPLC_TFT_HAS_FRAME)
+    // El panel ya está iniciado y en negro, igual que el búfer recién reservado.
+    jwplcFrameStart(LOGICAL_WIDTH, LOGICAL_HEIGHT);
+#endif
 
     _ready =
         g_backend.width() == LOGICAL_WIDTH &&
@@ -278,12 +319,11 @@ bool JWPLC_TFTClass::beginBatch(uint32_t timeoutMs)
 
     // Otra tarea tiene el batch: no se permite adoptar su transaccion.
     // Esperar el mutex SPI real respeta timeoutMs (0 = no esperar).
-    if (!jwplcSPI_acquire(timeoutMs))
+    if (!lockDrawing(timeoutMs))
     {
         return false;
     }
 
-    jwplcSPI_prepareForTFT();
     g_backend.startWrite();
 
     g_batchDepth = 1;
@@ -316,7 +356,7 @@ void JWPLC_TFTClass::endBatch()
     g_batchDepth = 0;
     g_backend.endWrite();
     _batchOwner.store(nullptr, std::memory_order_release);
-    jwplcSPI_release();
+    unlockDrawing();
 }
 
 bool JWPLC_TFTClass::batchActive() const
@@ -339,12 +379,11 @@ bool JWPLC_TFTClass::acquireForOperation(uint32_t timeoutMs)
     }
 
     // Batch de otra tarea: esperar el mutex, nunca saltarselo.
-    if (!jwplcSPI_acquire(timeoutMs))
+    if (!lockDrawing(timeoutMs))
     {
         return false;
     }
 
-    jwplcSPI_prepareForTFT();
     g_backend.startWrite();
     return true;
 }
@@ -358,7 +397,7 @@ void JWPLC_TFTClass::releaseAfterOperation()
     }
 
     g_backend.endWrite();
-    jwplcSPI_release();
+    unlockDrawing();
 }
 
 bool JWPLC_TFTClass::fillScreen(

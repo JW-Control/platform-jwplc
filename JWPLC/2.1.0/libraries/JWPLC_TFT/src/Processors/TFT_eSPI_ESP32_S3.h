@@ -609,4 +609,39 @@ SPI3_HOST = 2
 // Concatenate a byte sequence A,B,C,D to CDAB, P is a uint8_t pointer
 #define DAT8TO32(P) ( (uint32_t)P[0]<<8 | P[1] | P[2]<<24 | P[3]<<16 )
 
+////////////////////////////////////////////////////////////////////////////////////////
+// JWPLC v3: ganchos del espejo (JWPLC_TFT_Mirror.h) y del búfer en PSRAM
+// (JWPLC_TFT_Frame.h). Con el búfer activo ninguna escritura toca el bus ni el DC:
+// los maneja la tarea que envía por DMA.
+////////////////////////////////////////////////////////////////////////////////////////
+#include "../JWPLC_TFT_Mirror.h"
+#include "../JWPLC_TFT_Frame.h"
+#if defined (JWPLC_TFT_HAS_FRAME)
+  #undef DC_C
+  #undef DC_D
+  #define DC_C do { if (jwplcFrameOn) jwplcFrameCommand(true); \
+                    else GPIO.out1_w1tc.val = (1 << (TFT_DC - 32)); \
+                    jwplcMirrorDC = 0; } while (0)
+  #define DC_D do { if (jwplcFrameOn) jwplcFrameCommand(false); \
+                    else GPIO.out1_w1ts.val = (1 << (TFT_DC - 32)); \
+                    jwplcMirrorDC = 1; } while (0)
+  #undef SPI_BUSY_CHECK
+  #define SPI_BUSY_CHECK while (!jwplcFrameOn && (*_spi_cmd & SPI_USR))
+  #undef TFT_WRITE_BITS
+  #define TFT_WRITE_BITS(D, B) do { const uint32_t jwWireD = (uint32_t)(D); \
+                                    if (jwplcFrameOn) jwplcFrameWrite(jwWireD, B); \
+                                    else { \
+                                      *_spi_mosi_dlen = B-1;    \
+                                      *_spi_w = jwWireD;        \
+                                      *_spi_cmd = SPI_UPDATE;   \
+                                      while (*_spi_cmd & SPI_UPDATE); \
+                                      *_spi_cmd = SPI_USR;      \
+                                      while (*_spi_cmd & SPI_USR); \
+                                    } \
+                                    if (jwplcMirrorOn) jwplcMirrorWrite(jwWireD, B); } while (0)
+  #undef tft_Write_16N
+  #define tft_Write_16N(C) tft_Write_16(C)
+  #define JWPLC_TFT_MIRROR_HOOKS 1
+#endif
+
 #endif // Header end
