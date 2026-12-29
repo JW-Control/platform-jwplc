@@ -29,6 +29,9 @@ PIN propio como de fábrica. Visto en placa (v3) y reproducido en el simulador; 
 Tras «Volver al programa», la página distingue tres casos con `inicio`, `app` y `rst` de `/info`: el equipo no se reinició, el programa
 no arrancó (`app` = 2) o se reinició y volvió a recuperación sin marca de falla (`rst` = `esp_reset_reason()`).
 
+Cable desconectado: el plazo de 15 s del DHCP cuenta desde que hay enlace. Antes contaba desde el arranque y un corte pasaba el equipo a
+192.168.1.250 sin volver a su IP (visto en placa; reproducido y corregido en el simulador, también con pedidos a medias).
+
 Queda un hueco conocido: el puerto 502 sigue aceptando cargas sin PIN (decisión del 08/12). La regla de la web no lo cierra.
 
 La página rechaza antes de enviar: programas de otra placa, imágenes completas o de bootloader, y archivos que no caben.

@@ -383,6 +383,26 @@ void netService()
             ui.revision++;
         }
     }
+    // El plazo del DHCP cuenta desde que hay cable. Al quitarlo se empieza de cero, también desde la IP de fábrica: con el
+    // plazo contado desde el arranque, un corte dejaba el equipo en 192.168.1.250 aunque la red diera otra IP.
+    if (!up && (!net.saved || net.dhcp))
+    {
+        static uint32_t linkMs;
+        if (millis() - linkMs >= 250)
+        {
+            linkMs = millis();
+            if (JWPLC_Ethernet.linkStatus() == LinkOFF)
+            {
+                netStartMs = millis();
+                if (netFallback)
+                {
+                    netFallback = false;
+                    JWPLC_Ethernet.useDHCP();
+                    REC_LOGF("[REC] sin cable: al volver se pide IP por DHCP\r\n");
+                }
+            }
+        }
+    }
     if (!up && !netFallback && (!net.saved || net.dhcp) && millis() - netStartMs >= DHCP_FALLBACK_MS)
     {
         // Sin servidor DHCP: IP de fábrica documentada.
