@@ -48,6 +48,8 @@ namespace JWPLCIdleScreen
     const StatusPanel &statusPanel();
 
     void forceFullRedraw();
+    // Pausa entre tramos de un dibujo largo: suelta y retoma el bus. Devuelve false si ya no se está en la IDLE.
+    void setPause(bool (*pause)());
     void draw(const JWPLC_IOState *io, const JWPLC_RTCState *rtc);
 
     // Overlay de entradas forzadas por el debugger (bit i = I0_i).

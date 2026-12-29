@@ -160,6 +160,18 @@ static void releaseTFTBus()
     JWPLC_TFT.endBatch();
 }
 
+// A22: entre tramos de un redibujo largo de la IDLE. La tarea del sistema tiene más prioridad que el loop() y comparte su
+// núcleo: vTaskDelay(1) le deja correr al programa; soltar el bus deja pasar a los demás equipos SPI.
+static bool pauseIdleDraw()
+{
+    releaseTFTBus();
+    vTaskDelay(1);
+    while (!acquireTFTBus(50))
+    {
+    }
+    return g_displayMode == DISPLAY_MODE_IDLE;
+}
+
 static void resetDisplayState()
 {
     g_lastActivityMs = millis();
@@ -1146,6 +1158,7 @@ extern "C" bool jwplcDisplayBeginCallback(void)
     }
 
     JWPLCIdleScreen::begin(&JWPLC_TFT);
+    JWPLCIdleScreen::setPause(pauseIdleDraw);
     #if JWPLC_DISPLAY_H >= 240
     JWPLCIdleScreen::setTitle("JWPLC Basic v3");
 #else

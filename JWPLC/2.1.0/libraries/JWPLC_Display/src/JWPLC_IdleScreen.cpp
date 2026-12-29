@@ -19,6 +19,27 @@ namespace JWPLCIdleScreen
     static bool g_forceFullRedraw = true;
     static uint8_t g_fullRedrawPhase = 0;
 
+    // A22: un dibujo largo se parte en tramos de ~1 ms; entre tramos se suelta el bus y la CPU (g_pause). Mientras tanto
+    // el programa puede pedir otro redibujo (g_redrawRequest) o salir de la IDLE: entonces el dibujo en curso se abandona.
+    static constexpr uint32_t SLICE_US = 1000;
+    static bool (*g_pause)() = nullptr;
+    static volatile uint32_t g_redrawRequest = 0;
+    static uint32_t g_drawRequest = 0;
+    static uint32_t g_sliceStartUs = 0;
+    static bool g_drawAborted = false;
+
+    // false = abandonar el dibujo.
+    static bool yieldSlice()
+    {
+        if (g_pause == nullptr || (uint32_t)(micros() - g_sliceStartUs) < SLICE_US)
+            return true;
+        const bool stillIdle = g_pause();
+        g_sliceStartUs = micros();
+        if (!stillIdle || g_redrawRequest != g_drawRequest)
+            g_drawAborted = true;
+        return !g_drawAborted;
+    }
+
     static uint8_t g_lastDI = 0xFF;
     static uint8_t g_lastDO = 0xFF;
 
@@ -188,9 +209,9 @@ namespace JWPLCIdleScreen
     static void fillIoCellState(uint8_t index, bool isInput, bool active);
     static void fillInputCell(uint8_t index, bool active, bool forced);
     static void drawDividers();
-    static void drawBaseFramePhase();
+    static bool drawBaseFramePhase();
     static void drawStatusAndHeadersPhase();
-    static void drawIORangePhase(uint8_t first, uint8_t last);
+    static bool drawIORangePhase(uint8_t first, uint8_t last);
     static void drawRtcTimeStaticDecorations();
     static uint32_t printRtcTimeToken(int x, const char *token);
     static void updateStatusPanel();
@@ -629,6 +650,8 @@ namespace JWPLCIdleScreen
                     tft->fillRect(x + barra, AI_BAR_Y, antes - barra, AI_BAR_H, C_DIVIDER);
                 g_aiBar[i] = barra;
             }
+            if (force && !yieldSlice())
+                return;
         }
     }
 
@@ -650,16 +673,22 @@ namespace JWPLCIdleScreen
     // =====================================================
     // Fases de construcción del layout IDLE
     // =====================================================
-    static void drawBaseFramePhase()
+    static bool drawBaseFramePhase()
     {
         if (!tft)
-            return;
+            return false;
 
         uint32_t tStart = micros();
         uint32_t t0 = 0;
 
         t0 = micros();
-        tft->fillScreen(C_BG);
+        // 80 MHz: 16 líneas de 320 px son 1 ms (la pantalla entera de la v3, 15 ms).
+        for (int y = 0; y < SCREEN_H; y += 16)
+        {
+            tft->fillRect(0, y, SCREEN_W, (SCREEN_H - y) < 16 ? (SCREEN_H - y) : 16, C_BG);
+            if (!yieldSlice())
+                return false;
+        }
         g_profBaseFillScreenUs = micros() - t0;
 
         t0 = micros();
@@ -672,7 +701,11 @@ namespace JWPLCIdleScreen
         g_profBaseDividersUs = micros() - t0;
 
 #if JWPLC_DISPLAY_H >= 240
+        if (!yieldSlice())
+            return false;
         drawAnalogBandStatic();
+        if (!yieldSlice())
+            return false;
 #endif
 
         t0 = micros();
@@ -701,6 +734,7 @@ namespace JWPLCIdleScreen
         {
             g_profileBaseFramePendingPrint = true;
         }
+        return true;
     }
 
     static void drawStatusAndHeadersPhase()
@@ -713,9 +747,17 @@ namespace JWPLCIdleScreen
         if (!ALTO_240) // la v3 no muestra PWR (maqueta R3.4.1)
             drawStatusItemStatic(0, "PWR");
         drawStatusItemStatic(1, "RUN");
+        if (!yieldSlice())
+            return;
         drawStatusItemStatic(2, "ERR");
+        if (!yieldSlice())
+            return;
         drawStatusItemStatic(3, "BUS");
+        if (!yieldSlice())
+            return;
         drawStatusItemStatic(4, "ETH");
+        if (!yieldSlice())
+            return;
 
         tft->setTextSize(2);
         tft->setTextColor(C_TEXT, C_BG);
@@ -728,10 +770,10 @@ namespace JWPLCIdleScreen
         g_profPhase1TotalUs = micros() - tStart;
     }
 
-    static void drawIORangePhase(uint8_t first, uint8_t last)
+    static bool drawIORangePhase(uint8_t first, uint8_t last)
     {
         if (!tft)
-            return;
+            return false;
 
         uint32_t tStart = micros();
 
@@ -739,9 +781,12 @@ namespace JWPLCIdleScreen
         {
             drawIoCellStatic(i, true);
             drawIoCellStatic(i, false);
+            if (!yieldSlice())
+                return false;
         }
 
         g_profPhase2TotalUs = micros() - tStart;
+        return true;
     }
 
     // =====================================================
@@ -814,6 +859,8 @@ namespace JWPLCIdleScreen
             {
                 fillInputCell(i, (di >> i) & 0x01, (forcedMask >> i) & 0x01);
                 fillIoCellState(i, false, (doo >> i) & 0x01);
+                if (!yieldSlice())
+                    return;
             }
 
             g_lastDI = di;
@@ -1048,6 +1095,7 @@ namespace JWPLCIdleScreen
 
         strncpy(g_title, title, sizeof(g_title) - 1);
         g_title[sizeof(g_title) - 1] = '\0';
+        ++g_redrawRequest;
         g_forceFullRedraw = true;
         g_fullRedrawPhase = 0;
     }
@@ -1062,8 +1110,14 @@ namespace JWPLCIdleScreen
         return g_panel;
     }
 
+    void setPause(bool (*pause)())
+    {
+        g_pause = pause;
+    }
+
     void forceFullRedraw()
     {
+        ++g_redrawRequest;
         g_forceFullRedraw = true;
         g_fullRedrawPhase = 0;
     }
@@ -1086,24 +1140,31 @@ namespace JWPLCIdleScreen
         // Construcción escalonada del layout completo.
         // Cada llamada dibuja una parte y retorna rápido para no
         // bloquear tanto el resto del sistema.
+        g_drawRequest = g_redrawRequest;
+        g_sliceStartUs = micros();
+        g_drawAborted = false;
         if (g_forceFullRedraw)
         {
             switch (g_fullRedrawPhase)
             {
             case 0:
-                drawBaseFramePhase();
+                if (!drawBaseFramePhase())
+                    return;
                 g_fullRedrawPhase++;
                 jwplcSystemMarkDisplayDirty();
                 return;
 
             case 1:
                 drawStatusAndHeadersPhase();
+                if (g_drawAborted)
+                    return;
                 g_fullRedrawPhase++;
                 jwplcSystemMarkDisplayDirty();
                 return;
 
             case 2:
-                drawIORangePhase(0, 7);
+                if (!drawIORangePhase(0, 7))
+                    return;
                 g_lastDI = 0xFF;
                 g_lastDO = 0xFF;
                 g_fullRedrawPhase++;
@@ -1115,10 +1176,18 @@ namespace JWPLCIdleScreen
                 uint32_t tStart = micros();
 
                 updateStatusPanel();
+                if (!yieldSlice())
+                    return;
                 updateIO(io);
+                if (g_drawAborted || !yieldSlice())
+                    return;
                 updateRTC(rtc);
+                if (!yieldSlice())
+                    return;
 #if JWPLC_DISPLAY_H >= 240
                 updateAnalogBand(true);
+                if (g_drawAborted)
+                    return;
                 updateInfoLines(true);
 #endif
 

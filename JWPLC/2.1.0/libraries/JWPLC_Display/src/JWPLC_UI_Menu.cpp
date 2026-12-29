@@ -1997,7 +1997,28 @@ namespace
 
     void barDrawFull(JWPLC_TFTClass &tft, MenuRuntime &m)
     {
-        tft.fillRect(m.def.x, m.def.y, m.def.width, m.def.height, m.def.colors.background);
+        // Cabecera, filas y pie rellenan su propio fondo: aquí sólo los márgenes y los huecos entre filas (en la v3,
+        // borrar la pantalla entera son 15 ms de bus que luego se vuelven a pintar).
+        const BarLayout L = barLayout(m, currentParent(m));
+        const uint16_t back = m.def.colors.background;
+        const int16_t x = m.def.x;
+        const int16_t w = m.def.width;
+        const int16_t margin = m.def.bar.margin;
+        const int16_t bodyY = (int16_t)(m.def.y + L.headerH);
+        const int16_t bodyH = (int16_t)(L.footerY - bodyY);
+        if (bodyH > 0)
+        {
+            tft.fillRect(x, bodyY, margin, bodyH, back);
+            tft.fillRect((int16_t)(x + w - margin), bodyY, margin, bodyH, back);
+            int16_t gapY = bodyY;
+            for (uint8_t r = 0; r <= L.rows; ++r)
+            {
+                const int16_t next = r < L.rows ? (int16_t)(L.top + r * L.step) : L.footerY;
+                if (next > gapY)
+                    tft.fillRect((int16_t)(x + margin), gapY, (int16_t)(w - 2 * margin), (int16_t)(next - gapY), back);
+                gapY = (int16_t)(next + L.rowH);
+            }
+        }
         barDrawHeader(tft, m);
         const uint8_t rows = visibleRows(m);
         for (uint8_t r = 0; r < rows; ++r)

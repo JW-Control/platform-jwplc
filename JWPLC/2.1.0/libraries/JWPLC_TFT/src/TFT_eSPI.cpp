@@ -3241,6 +3241,34 @@ void TFT_eSPI::drawChar(int32_t x, int32_t y, uint16_t c, uint32_t color, uint32
 
     end_tft_write();
   }
+  // JWPLC (A22): texto ×2 o mayor con fondo en una sola ventana. El original manda un fillRect por punto de la fuente
+  // (48 ventanas por carácter); los píxeles son los mismos.
+  else if (size > 1 && fillbg && xd >= _vpX && yd >= _vpY && xd + 6 * size <= _vpW && yd + 8 * size <= _vpH) {
+    uint8_t column[6];
+    for (int8_t i = 0; i < 5; i++ ) column[i] = pgm_read_byte(&font[0] + (c * 5) + i);
+    column[5] = 0;
+
+    begin_tft_write();
+    setWindow(xd, yd, xd + 6 * size - 1, yd + 8 * size - 1);
+    // Tramos seguidos del mismo color, también de una línea a la siguiente.
+    bool runOn = column[0] & 0x1;
+    uint32_t runLen = 0;
+    for (int8_t j = 0; j < 8; j++) {
+      for (uint8_t r = 0; r < size; r++) {
+        for (int8_t k = 0; k < 6; k++) {
+          const bool on = (column[k] >> j) & 0x1;
+          if (on != runOn) {
+            pushBlock(runOn ? color : bg, runLen);
+            runOn = on;
+            runLen = 0;
+          }
+          runLen += size;
+        }
+      }
+    }
+    pushBlock(runOn ? color : bg, runLen);
+    end_tft_write();
+  }
   else {
     //begin_tft_write();          // Sprite class can use this function, avoiding begin_tft_write()
     inTransaction = true;
