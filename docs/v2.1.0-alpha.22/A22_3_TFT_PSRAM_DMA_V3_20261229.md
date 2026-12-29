@@ -76,5 +76,9 @@ hecho desde el propio `loop()` no se parte.
 La tarea de pantalla va en el núcleo 1, prioridad 2 (4ea4fe92), por decisión del propietario. No es por el WiFi: con el banco completo
 (JW-Bus, TCP y WiFi, 300 s) la pérdida fue 12,0 % y 2,05 % en el núcleo 0 y 4,48 % en el núcleo 1; varía con la red. Bus y TCP, iguales.
 
-Pendiente: en el núcleo 1 el hueco máximo de `loop()` fue 157,9 ms (una corrida); en el 0, 16,3 ms. Causa sin confirmar. La segunda corrida en
-el núcleo 0 (11,6 ms) no sirve para comparar: la microSD no montó. No se cambia la prioridad hasta ver el detalle de los huecos.
+Huecos de `loop()` de 93–158 ms en el banco: no son de la pantalla. Con el registro por tarea (corridas v3g1 y v3g0, 120 s) salen con
+la pantalla en el núcleo 1 (8) y en el 0 (3), y `jwplcTFT` no aparece en ninguno [ejecutado, banco]. La tarea del sistema queda lista todo
+ese tiempo. Causa probable [inferido]: el guardado del DataLog corría ahí y el driver SDMMC consulta la tarjeta sin dormir hasta 100 ms;
+eso también detendría la lectura de E/S. Cambio: en la v3 el DataLog y el montaje de la microSD van en la tarea `jwplcSD` (núcleo 0,
+prioridad 1, pila de 6 KB) y las operaciones del sketch esperan la tarjeta hasta 500 ms en vez de 100. La v2 no cambia. Simulado y
+compilado; falta medir los huecos en placa. La prioridad de la pantalla queda en 2.

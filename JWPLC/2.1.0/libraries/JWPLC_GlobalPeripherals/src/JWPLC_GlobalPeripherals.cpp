@@ -405,6 +405,10 @@ extern "C" bool jwplcFRAMBeginCallback(void)
 // 280 ms en el banco del JW-Bus con la v3 de maestro, 28/12).
 static SemaphoreHandle_t g_sdMutex = nullptr;
 
+// Un guardado puede retener la tarjeta más de 100 ms y ahora loop() sigue corriendo mientras tanto: una lectura del
+// sketch espera su turno en vez de fallar.
+static constexpr uint32_t JWPLC_SD_LOCK_MS = 500;
+
 static bool jwplcSDLockBus(uint32_t timeoutMs, void *userData)
 {
     (void)userData;
@@ -430,6 +434,8 @@ static void jwplcSDUnlockBus(void *userData)
     }
 }
 #else
+static constexpr uint32_t JWPLC_SD_LOCK_MS = 100;
+
 static bool jwplcSDLockBus(uint32_t timeoutMs, void *userData)
 {
     (void)userData;
@@ -484,9 +490,9 @@ static bool initSD()
         jwplcSDLockBus,
         jwplcSDUnlockBus,
         nullptr,
-        100);
+        JWPLC_SD_LOCK_MS);
 
-    JWPLC_SD.setOperationTimeout(100);
+    JWPLC_SD.setOperationTimeout(JWPLC_SD_LOCK_MS);
 
     g_sdReady = JWPLC_SD.begin();
 
@@ -551,12 +557,45 @@ extern "C" bool jwplcSDBeginCallback(void)
 }
 
 #if JWPLC_HAS_SD
-// Servicio cooperativo de los DataLogs registrados.
+// Servicio de los DataLogs registrados y del montaje de la tarjeta.
 // El core llama este hook automaticamente desde jwplcSystemTask().
+#if JWPLC_SD_USES_SDMMC
+// v3: el driver SDMMC consulta la tarjeta sin dormir hasta 100 ms mientras esta termina de grabar. Dentro de la tarea
+// del sistema eso detenia loop() y la lectura de E/S, asi que va en una tarea propia: nucleo 0 y la prioridad mas baja.
+static void sdServiceTask(void *)
+{
+    for (;;)
+    {
+        JWPLC_SD.serviceDataLogs();
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+extern "C" void jwplcDataLogTickCallback(void)
+{
+    static bool started = false;
+    static bool failed = false;
+
+    if (started)
+    {
+        return;
+    }
+    if (!failed)
+    {
+        started = xTaskCreatePinnedToCore(sdServiceTask, "jwplcSD", 6144, nullptr, 1, nullptr, 0) == pdPASS;
+        failed = !started;
+    }
+    if (!started)
+    {
+        JWPLC_SD.serviceDataLogs(); // sin RAM para la tarea: se atiende aqui, como en la v2
+    }
+}
+#else
 extern "C" void jwplcDataLogTickCallback(void)
 {
     JWPLC_SD.serviceDataLogs();
 }
+#endif
 #endif
 
 // =====================================================
