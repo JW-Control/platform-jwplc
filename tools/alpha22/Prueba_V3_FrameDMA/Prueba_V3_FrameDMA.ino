@@ -25,6 +25,8 @@ static const JWPLC_UIField FIELDS[] = {
 
 static bool g_auto = true;
 static uint8_t g_paso = 0;
+// Hueco máximo por paso. El de USER p0 incluye enterUserUI(), que dibuja la página dentro del loop() que lo llama.
+static uint32_t g_huecoPaso[4] = {0};
 
 static void irA(uint8_t paso)
 {
@@ -56,6 +58,8 @@ static void pruebaFram()
 
 static void reporte()
 {
+    Serial.printf("HUECO us | IDLE=%lu USER_p0=%lu USER_p1=%lu CONFIG=%lu\n", (unsigned long)g_huecoPaso[0],
+                  (unsigned long)g_huecoPaso[1], (unsigned long)g_huecoPaso[2], (unsigned long)g_huecoPaso[3]);
     JWPLC_FrameStats s;
     jwplcFrameStats(&s, true);
     Serial.printf("FRAME | dma=%d rects=%lu drawn=%lu pixels=%lu dmaErrors=%lu underflows=%lu maxBusUs=%lu maxCopyUs=%lu\n",
@@ -89,6 +93,7 @@ void loop()
     uint32_t hueco = ahora - ultLoop;
     ultLoop = ahora;
     if (hueco > g_loopMaxUs) g_loopMaxUs = hueco;
+    if (hueco > g_huecoPaso[g_paso]) g_huecoPaso[g_paso] = hueco;
 
     if (Serial.available())
     {
@@ -99,7 +104,7 @@ void loop()
         else if (c == '0') { JWPLC_Display.setUserPage(0); Serial.println("p0"); }
         else if (c == '1') { JWPLC_Display.setUserPage(1); Serial.println("p1"); }
         else if (c == 'c') irA(3);
-        else if (c == 'r') { g_framErr = 0; g_framOps = 0; Serial.println("contadores en 0"); }
+        else if (c == 'r') { g_framErr = 0; g_framOps = 0; memset(g_huecoPaso, 0, sizeof(g_huecoPaso)); Serial.println("contadores en 0"); }
     }
 
     uint32_t ms = millis();

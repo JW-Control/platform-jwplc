@@ -164,6 +164,13 @@ public:
     // Restaurar desde el menú de la placa (ya confirmado allí).
     uint8_t restoreLocal(uint16_t id);
 
+    // El operador leyó el error en la pantalla.
+    void clearError()
+    {
+        if (_phase == PH_ERROR)
+            reset();
+    }
+
     Phase phase() const { return _phase; }
     uint8_t reason() const { return _reason; }
     uint32_t fwDone() const { return _next[STREAM_FW]; }

@@ -6,7 +6,8 @@ microSD, elegir una o cargar un archivo, confirmar y poner el PIN, sin manual.
 ```text
 A22_7_PROTOCOLO_HOST=PASS     (136/136; 31 nuevas)
 A22_7_NAVEGADOR=PASS          (Chromium contra el protocolo real compilado en la PC)
-A22_7_COMPILA=PASS            (v2 437 840 de 458 752 B, quedan 20 912; v3 474 688 de 1 048 576 B)
+A22_7_PANTALLA_SIM=PASS       (v2 y v3: lista, revisar, pedido de red, carga, error)
+A22_7_COMPILA=PASS            (v2 y v3; tamaños abajo)
 A22_7_PLACA=PENDING
 ```
 
@@ -39,7 +40,15 @@ Pruebas: `node tools/jwplc-recovery/tests/run-host-tests.cjs` y `node tools/jwpl
 
 `JWPLC_Recovery_S3.bin` ya incluye la página. El de la v2 se regenera al cierre.
 
+## Pantalla del equipo
+
+Mismo estilo que CONFIG. PROGRAMAS es la pantalla de inicio: arriba el programa actual (nombre, versión, fecha y hora), debajo las versiones
+de la microSD, y la IP en la cabecera. OK revisa «actual» y «nuevo» antes de restaurar; ESC sale al programa. Un pedido de la red muestra qué
+versión se pide y desde qué IP, y un error queda en pantalla hasta pulsar OK. Capturas del firmware en el simulador, v2 (3 filas) y v3 (5).
+
+Sin las FreeFonts la recuperación ocupa menos: v2 429 KB, con ~29 KB libres ya incluida la web.
+
 ## Falta
 
 Probar en placa: carga de 600 KB, restaurar, corte de cable a mitad y programa que no arranca. Entrar a recuperación desde la web del programa
-con el proceso en STOP, la pantalla del equipo con el estilo de CONFIG y la búsqueda de equipos desde el IDE.
+con el proceso en STOP y la búsqueda de equipos desde el IDE.
