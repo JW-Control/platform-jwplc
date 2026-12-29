@@ -338,7 +338,7 @@ namespace JWPLCIdleScreen
         const int textX =
             STATUS_BOX_X + ((STATUS_BOX_W - textWidth) / 2);
 
-        tft->setCursor(textX, size == 2 ? y_label : y_label + STATUS_BOX_DY + 3);
+        tft->setCursor(textX, size == 2 ? y_label : y_label + STATUS_BOX_DY + (STATUS_BOX_H - 8) / 2);
         tft->print(safeCode);
     }
 
