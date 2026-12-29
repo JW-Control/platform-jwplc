@@ -486,11 +486,18 @@ static void serviceSystemCombo()
     }
 }
 
+static bool g_systemFromUser = false; // A22: CONFIG se abrió desde USER (al salir vuelve a esa página)
+
 static void serviceSystemMode(const JWPLC_RTCState *rtc)
 {
     if (jwplcSysScreenInput())
     {
+        // Sale a la vista de origen: USER en la misma página (contador y pestañas intactos) o IDLE.
+        const bool backToUser = g_systemFromUser;
+        g_systemFromUser = false;
         JWPLCDisplay::goIdle();
+        if (backToUser)
+            JWPLCDisplay::enterUserUI();
         return;
     }
     if (!g_systemForceDraw && !jwplcSysScreenNeedsDraw(rtc))
@@ -705,21 +712,14 @@ extern "C" void jwplcRs485ActivityCallback(void)
 }
 
 #if JWPLC_DISPLAY_H >= 240
-static char g_ethIpText[16] = "sin red";
+static char g_ethIpText[16] = "SIN RED";
 
-// Líneas de estado de la IDLE v3 (320x240). Solo lecturas en RAM: se arman antes de tomar el bus de la TFT.
+// IDLE v3 (320x240): la IP vigente va bajo los indicadores. La maqueta R3.4.1 no repite RAM, microSD ni tiempo
+// encendido en la IDLE (están en CONFIG > DIAGNOSTICO). Solo lecturas en RAM, antes de tomar el bus de la TFT.
 static void buildIdleInfoLines(JWPLCIdleScreen::StatusPanel &panel)
 {
-    const uint32_t s = millis() / 1000UL;
-    snprintf(panel.info1, sizeof(panel.info1), "IP %-15s  SD %-6s  ENC %lud %02lu:%02lu",
-             g_ethIpText,
-             JWPLC_SD.isReady() ? "OK" : "NO",
-             (unsigned long)(s / 86400UL),
-             (unsigned long)((s / 3600UL) % 24UL),
-             (unsigned long)((s / 60UL) % 60UL));
-    snprintf(panel.info2, sizeof(panel.info2), "AI %-10s  RAM libre %lu KB",
-             JWPLC_AI.present() ? "ADS1115 OK" : "sin Bottom",
-             (unsigned long)(ESP.getFreeHeap() / 1024UL));
+    snprintf(panel.info1, sizeof(panel.info1), "%s", g_ethIpText);
+    panel.info2[0] = '\0';
 }
 #endif
 
@@ -756,7 +756,7 @@ static void updateAutomaticEthLed()
         }
         else
         {
-            snprintf(g_ethIpText, sizeof(g_ethIpText), "sin red");
+            snprintf(g_ethIpText, sizeof(g_ethIpText), "SIN RED");
         }
 #endif
 
@@ -862,6 +862,7 @@ namespace JWPLCDisplay
     {
         if (!jwplcSysScreenAvailable() || g_displayMode == DISPLAY_MODE_SYSTEM)
             return;
+        g_systemFromUser = (g_displayMode == DISPLAY_MODE_USER);
         if (g_displayMode == DISPLAY_MODE_USER)
         {
             jwplcUserDisplayExitCallback();
@@ -1143,7 +1144,11 @@ extern "C" bool jwplcDisplayBeginCallback(void)
     }
 
     JWPLCIdleScreen::begin(&JWPLC_TFT);
+    #if JWPLC_DISPLAY_H >= 240
+    JWPLCIdleScreen::setTitle("JWPLC Basic v3");
+#else
     JWPLCIdleScreen::setTitle("JWPLC Basic");
+#endif
 
     g_tftReady = true;
     g_displayMode = DISPLAY_MODE_IDLE;
