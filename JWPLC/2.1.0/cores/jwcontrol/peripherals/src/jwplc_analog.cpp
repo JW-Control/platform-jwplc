@@ -49,14 +49,16 @@ namespace
 
     Canal    g_ch[JWPLC_AI_CHANNELS];
 
-    // Calibración: una tabla por canal y por tipo de señal, en un solo blob de la NVS.
+    // Calibración: una tabla por canal y por tipo de señal. Dos blobs en la NVS: «fab» lo escribe JW Control antes de
+    // vender el equipo y «ai» es del usuario. CONFIG solo toca el del usuario.
     constexpr uint8_t  CAL_VERSION = 1;
     struct CalStore
     {
         uint32_t version;
         JWPLC_AICalTable t[JWPLC_AI_CHANNELS][2];
     };
-    CalStore g_cal = {};
+    CalStore g_cal = {}; // usuario
+    CalStore g_fab = {}; // fábrica
     bool     g_calLoaded = false;
     portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -151,13 +153,30 @@ namespace
         portEXIT_CRITICAL(&g_mux);
     }
 
+    bool sirve(const JWPLC_AICalTable &t, uint8_t ch, uint8_t kind)
+    {
+        return t.mask != 0 && (kind == JWPLC_AI_CAL_V || t.shunt == g_ch[ch].shunt);
+    }
+
+    // Tabla vigente. Si ninguna corresponde al shunt actual devuelve la que haya, para que CONFIG pueda avisarlo.
+    const JWPLC_AICalTable &vigente(uint8_t ch, uint8_t kind)
+    {
+        const JWPLC_AICalTable &u = g_cal.t[ch][kind];
+        const JWPLC_AICalTable &f = g_fab.t[ch][kind];
+        if (sirve(u, ch, kind))
+            return u;
+        if (sirve(f, ch, kind))
+            return f;
+        return u.mask != 0 ? u : f;
+    }
+
     bool leerCanal(int8_t i, int32_t *uv)
     {
         if (i < 0 || !g_present || !g_ch[i].valido)
             return false;
         int32_t v = g_ch[i].uv;
         const uint8_t kind = g_ch[i].modo == AI_0_10V ? JWPLC_AI_CAL_V : JWPLC_AI_CAL_MA;
-        if (g_cal.t[i][kind].mask != 0)
+        if (vigente((uint8_t)i, kind).mask != 0)
         {
             JWPLC_AICalTable t;
             jwplcAnalogCalGet((uint8_t)i, kind, &t);
@@ -167,22 +186,26 @@ namespace
         return true;
     }
 
+    void leerBlob(nvs_handle_t h, const char *clave, CalStore *destino)
+    {
+        static CalStore leida; // fuera de la pila de la tarea del sistema
+        size_t len = sizeof(leida);
+        if (nvs_get_blob(h, clave, &leida, &len) != ESP_OK || len != sizeof(leida) || leida.version != CAL_VERSION)
+            return;
+        portENTER_CRITICAL(&g_mux);
+        *destino = leida;
+        portEXIT_CRITICAL(&g_mux);
+    }
+
     void cargarCalibracion()
     {
         g_calLoaded = true;
         nvs_handle_t h;
         if (nvs_open("jwcal", NVS_READONLY, &h) != ESP_OK)
             return; // nunca se calibró
-        static CalStore leida; // fuera de la pila de la tarea del sistema
-        size_t len = sizeof(leida);
-        const bool ok = nvs_get_blob(h, "ai", &leida, &len) == ESP_OK && len == sizeof(leida) &&
-                        leida.version == CAL_VERSION;
+        leerBlob(h, "fab", &g_fab);
+        leerBlob(h, "ai", &g_cal);
         nvs_close(h);
-        if (!ok)
-            return;
-        portENTER_CRITICAL(&g_mux);
-        g_cal = leida;
-        portEXIT_CRITICAL(&g_mux);
     }
 
     float miliamperiosDe(int8_t i, int32_t uv)
@@ -248,7 +271,7 @@ extern "C" void jwplcAnalogCalGet(uint8_t ch, uint8_t kind, JWPLC_AICalTable *ou
         return;
     }
     portENTER_CRITICAL(&g_mux);
-    *out = g_cal.t[ch][kind];
+    *out = vigente(ch, kind);
     portEXIT_CRITICAL(&g_mux);
 }
 
@@ -273,6 +296,53 @@ extern "C" bool jwplcAnalogCalSave(uint8_t ch, uint8_t kind, const JWPLC_AICalTa
     g_cal = nueva;
     portEXIT_CRITICAL(&g_mux);
     return true;
+}
+
+extern "C" bool jwplcAnalogCalIsFactory(uint8_t ch, uint8_t kind)
+{
+    return jwplcAnalogCalHasFactory(ch, kind) && &vigente(ch, kind) == &g_fab.t[ch][kind];
+}
+
+extern "C" bool jwplcAnalogCalHasFactory(uint8_t ch, uint8_t kind)
+{
+    return ch < JWPLC_AI_CHANNELS && kind <= JWPLC_AI_CAL_MA && g_fab.t[ch][kind].mask != 0;
+}
+
+extern "C" bool jwplcAnalogCalSetFactory(void)
+{
+    static CalStore nueva;
+    bool hay = false;
+    portENTER_CRITICAL(&g_mux);
+    for (uint8_t c = 0; c < JWPLC_AI_CHANNELS; ++c)
+        for (uint8_t k = 0; k < 2; ++k)
+        {
+            hay = hay || g_cal.t[c][k].mask != 0;
+            nueva.t[c][k] = g_cal.t[c][k].mask != 0 ? g_cal.t[c][k] : g_fab.t[c][k];
+        }
+    portEXIT_CRITICAL(&g_mux);
+    nueva.version = CAL_VERSION;
+    if (!hay)
+        return false;
+    nvs_handle_t h;
+    if (nvs_open("jwcal", NVS_READWRITE, &h) != ESP_OK)
+        return false;
+    bool ok = nvs_set_blob(h, "fab", &nueva, sizeof(nueva)) == ESP_OK && nvs_commit(h) == ESP_OK;
+    if (ok)
+    {
+        portENTER_CRITICAL(&g_mux);
+        g_fab = nueva;
+        portEXIT_CRITICAL(&g_mux);
+        // Si faltara energía aquí, la del usuario queda igual a la de fábrica: no se pierde nada.
+        ok = nvs_erase_key(h, "ai") == ESP_OK && nvs_commit(h) == ESP_OK;
+        if (ok)
+        {
+            portENTER_CRITICAL(&g_mux);
+            g_cal = CalStore{};
+            portEXIT_CRITICAL(&g_mux);
+        }
+    }
+    nvs_close(h);
+    return ok;
 }
 
 extern "C" int32_t jwplcAnalogCalApply(const JWPLC_AICalTable *t, uint8_t kind, uint16_t shunt, int32_t uv)
@@ -482,10 +552,8 @@ bool JWPLC_AIClass::calibrated(uint16_t entrada)
     const int8_t i = indice(entrada);
     if (i < 0)
         return false;
-    if (g_ch[i].modo == AI_0_10V)
-        return g_cal.t[i][JWPLC_AI_CAL_V].mask != 0;
-    const JWPLC_AICalTable &t = g_cal.t[i][JWPLC_AI_CAL_MA];
-    return t.mask != 0 && t.shunt == g_ch[i].shunt;
+    const uint8_t kind = g_ch[i].modo == AI_0_10V ? JWPLC_AI_CAL_V : JWPLC_AI_CAL_MA;
+    return sirve(vigente((uint8_t)i, kind), (uint8_t)i, kind);
 }
 
 extern "C" uint16_t jwplc_analogRead(uint16_t pin)

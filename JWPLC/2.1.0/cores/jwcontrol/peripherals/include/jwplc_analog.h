@@ -62,8 +62,14 @@ extern "C" {
 // Uso interno de CONFIG (JWPLC_SysScreen).
 // Media y variación pico a pico (µV del borne, sin corregir) de los últimos 640 ms. false si faltan muestras.
 bool jwplcAnalogCalSample(uint8_t channel, int32_t *uv, int32_t *peakToPeak);
+// Tabla vigente: la del usuario o, si no hay (o es de otro shunt), la de fábrica.
 void jwplcAnalogCalGet(uint8_t channel, uint8_t kind, JWPLC_AICalTable *out);
-bool jwplcAnalogCalSave(uint8_t channel, uint8_t kind, const JWPLC_AICalTable *table);  // mask = 0 borra la tabla
+bool jwplcAnalogCalIsFactory(uint8_t channel, uint8_t kind);  // la vigente es la de fábrica
+bool jwplcAnalogCalHasFactory(uint8_t channel, uint8_t kind);
+bool jwplcAnalogCalSave(uint8_t channel, uint8_t kind, const JWPLC_AICalTable *table);  // tabla del usuario; mask = 0 la borra
+// Solo la herramienta de fábrica de JW Control: guarda las tablas vigentes como calibración de fábrica y borra las del
+// usuario. Las entradas sin puntos conservan su tabla de fábrica anterior. false si no hay nada que guardar o falla la NVS.
+bool jwplcAnalogCalSetFactory(void);
 int32_t jwplcAnalogCalApply(const JWPLC_AICalTable *table, uint8_t kind, uint16_t shunt, int32_t uv);
 uint16_t jwplcAnalogShunt(uint8_t channel);
 

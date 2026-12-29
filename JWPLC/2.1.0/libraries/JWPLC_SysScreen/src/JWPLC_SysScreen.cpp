@@ -707,7 +707,7 @@ namespace
         snprintf(sCalShunt, sizeof(sCalShunt), "%u ohm", (unsigned)shunt);
         if (n == 0)
         {
-            strcpy(sCalState, "DE FABRICA");
+            strcpy(sCalState, "SIN CALIBRAR");
             tCalState = JWPLC_UI_MENU_TONE_NORMAL;
         }
         else if (calShuntChanged(t))
@@ -717,7 +717,11 @@ namespace
         }
         else
         {
-            snprintf(sCalState, sizeof(sCalState), n == 1 ? "%u PUNTO" : "%u PUNTOS", (unsigned)n);
+            if (jwplcAnalogCalIsFactory((uint8_t)dCalCh, (uint8_t)dCalKind) &&
+                !calTableDirty((uint8_t)dCalCh, (uint8_t)dCalKind))
+                strcpy(sCalState, "DE FABRICA");
+            else
+                snprintf(sCalState, sizeof(sCalState), n == 1 ? "%u PUNTO" : "%u PUNTOS", (unsigned)n);
             tCalState = JWPLC_UI_MENU_TONE_OK;
         }
 
@@ -1159,9 +1163,10 @@ namespace
             break;
         }
         case CONFIRM_CAL_FACTORY:
-            t->question = "BORRAR LOS PUNTOS?";
+            t->question = "VOLVER A FABRICA?";
             snprintf(cLine1, sizeof(cLine1), "%s  %s", CAL_INPUTS[dCalCh & 3], CAL_KINDS[dCalKind & 1]);
-            strcpy(cLine2, "VUELVE A FABRICA");
+            strcpy(cLine2, jwplcAnalogCalHasFactory((uint8_t)dCalCh, (uint8_t)dCalKind) ? "BORRA SUS PUNTOS"
+                                                                                        : "QUEDA SIN CALIBRAR");
             t->verb = "BORRAR";
             t->note = "SIN REINICIAR EL PLC";
             break;
@@ -1362,7 +1367,7 @@ namespace
                 const JWPLC_AICalTable empty = {};
                 const bool ok = jwplcAnalogCalSave((uint8_t)dCalCh, (uint8_t)dCalKind, &empty);
                 if (ok)
-                    calTable() = empty;
+                    jwplcAnalogCalGet((uint8_t)dCalCh, (uint8_t)dCalKind, &calTable()); // la de fábrica, si hay
                 showCalPoints();
                 updateCal();
                 JWPLC_Display.systemNotice("CALIBRACION AI", ok ? "VALOR DE FABRICA" : "ERROR AL GUARDAR EN NVS",

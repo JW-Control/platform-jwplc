@@ -6,6 +6,7 @@ Pedido del propietario: calibrar cada entrada desde el propio equipo, llenando s
 A22_5_CALCULO_HOST=PASS       (0, 1, 2 y 3 puntos; 24 mA; otro shunt; cero negativo)
 A22_5_CONFIG_SIMULADOR=PASS   (registrar, rechazar, guardar, descartar, reiniciar y conservar)
 A22_5_COMPILA_V3_V2=PASS
+A22_5_FABRICA_SIMULADOR=PASS  (fijar, calibrar encima, volver a fábrica y reiniciar)
 A22_5_PLACA=PENDING
 ```
 
@@ -24,7 +25,7 @@ El punto admite ±1 V o ±2 mA: una fuente de 5 V sirve en el de 4 V o en el de 
 
 - Entre dos puntos registrados, recta entre ellos. Con 0, 4 y 20 mA: 2,5 mA usa 0 y 4; 5,6 mA usa 4 y 20.
 - Fuera de los puntos sigue la recta de los dos más cercanos (20–24 mA).
-- Un punto corrige solo el desvío. Sin puntos vale el cálculo de fábrica.
+- Un punto corrige solo el desvío. Sin puntos vale el cálculo teórico.
 - Tensión y corriente tienen tablas separadas por entrada. La de corriente vale solo para el shunt con que se tomó; si el
   programa usa otro, se ignora y ESTADO dice «ERA 500 ohm».
 
@@ -39,7 +40,16 @@ la entrada tiene calibración vigente.
 
 ## Dónde se guarda
 
-NVS, espacio `jwcal`, clave `ai` (un bloque con las 8 tablas); lo lee el core al arrancar. No usa la FRAM. La calibración queda en
+NVS, espacio `jwcal`: clave `fab` (fábrica) y clave `ai` (usuario), cada una con las 8 tablas; las lee el core al arrancar. No usa la FRAM. La calibración queda en
 la placa Top, pero corrige el ADC de la Bottom: si se cambia la Bottom hay que recalibrar.
 
 En la v2 la sección sigue mostrando «SOLO V3».
+
+## Calibración de fábrica
+
+JW Control calibra el equipo antes de venderlo con `tools/fabrica/Calibracion_AI_V3`: se calibra en CONFIG, se guarda y por el monitor
+serie se escribe `FABRICA`. Los puntos pasan a la tabla de fábrica y se imprimen para archivarlos con el número de serie.
+
+Por cada entrada y señal vale la tabla del usuario; si no hay, o es de otro shunt, la de fábrica. «VALOR DE FABRICA» borra solo la
+del usuario. ESTADO dice «DE FABRICA», «n PUNTOS» o «SIN CALIBRAR». Cargar un programa por USB o por red no toca ninguna de las dos;
+borrar toda la flash elimina ambas, y se recuperan calibrando de nuevo.
