@@ -109,6 +109,8 @@ public:
     virtual uint32_t app0Capacity() = 0;
     virtual uint8_t app0State() = 0;
     virtual bool fwBegin(uint32_t size) = 0;
+    // Primer bloque, antes de escribir: false si el programa es para otro chip (v2 = ESP32, v3 = ESP32-S3).
+    virtual bool fwAccepts(const uint8_t *, size_t) { return true; }
     virtual bool fwWrite(const uint8_t *data, size_t len) = 0;
     virtual bool fwEnd() = 0; // cierra y valida la imagen
     virtual void fwAbort() = 0;

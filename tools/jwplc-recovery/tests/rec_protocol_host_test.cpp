@@ -33,6 +33,7 @@ struct Fake : Platform
     bool histWriteOk = true;
     bool flashOk = true;
     bool imageOk = true;
+    bool chipOk = true;
     std::vector<uint8_t> flash, histFw, histProj;
     std::string committedMeta;
     int fwBegins = 0, fwAborts = 0, fwEnds = 0, boots = 0, restarts = 0, asks = 0, endAsks = 0;
@@ -49,6 +50,7 @@ struct Fake : Platform
         flash.clear();
         return flashOk;
     }
+    bool fwAccepts(const uint8_t *, size_t) override { return chipOk; }
     bool fwWrite(const uint8_t *d, size_t n) override
     {
         flash.insert(flash.end(), d, d + n);
@@ -321,6 +323,18 @@ static void testFailures()
         CHECK(p.phase() == PH_ERROR && p.reason() == ST_SHA && f.fwAborts == 1 && f.boots == 0);
         CHECK(io.send({FC_STATUS}) == ST_OK && io.resp[2] == PH_ERROR && io.resp[3] == ST_SHA);
         CHECK(io.send({FC_CANCEL}) == ST_OK && p.phase() == PH_IDLE);
+    }
+    {
+        Fake f;
+        f.chipOk = false; // programa de otra placa: se rechaza en el primer bloque, sin escribir nada
+        Protocol p(f);
+        Io io{p};
+        const auto fw = bytes(600, 5);
+        io.send(beginReq(0, fw, {}, 0));
+        p.confirm(true);
+        p.tick();
+        CHECK(io.block(STREAM_FW, 0, fw.data(), 240) == ST_IMAGE);
+        CHECK(f.flash.empty() && f.boots == 0 && p.phase() == PH_ERROR && p.reason() == ST_IMAGE);
     }
     {
         Fake f;

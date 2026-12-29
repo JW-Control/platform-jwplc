@@ -76,6 +76,30 @@ test('firmware/JWPLC_Recovery.bin cabe en la factory', () => {
   assert(bin <= byLabel(recovery, 'factory').size, `${bin} B > ${byLabel(recovery, 'factory').size} B`);
 });
 
+test('v3: app0 de 14,9 MB y factory de 1 MB al final de los 16 MB, con las mismas nvs y otadata que la v2', () => {
+  const v3 = readTable('jwplc_v3_app_recovery_16mb');
+  assert.deepStrictEqual(byLabel(v3, 'app0'), { label: 'app0', type: 'app', subtype: 'ota_0', offset: 0x10000, size: 0xEF0000 });
+  assert.deepStrictEqual(byLabel(v3, 'factory'), { label: 'factory', type: 'app', subtype: 'factory', offset: 0xF00000, size: 0x100000 });
+  for (const label of ['nvs', 'otadata']) assert.deepStrictEqual(byLabel(v3, label), byLabel(recovery, label), label);
+});
+
+test('v3: la subida USB graba JWPLC_Recovery_S3.bin en su factory, cabe y es una imagen de ESP32-S3', () => {
+  const v3 = readTable('jwplc_v3_app_recovery_16mb');
+  const flags = boardsProp('jwplcbasicv3.menu.PartitionScheme.recovery.upload.extra_flags') || '';
+  const m = flags.match(/^(0x[0-9A-Fa-f]+)\s+"\{runtime\.platform\.path\}\/firmware\/JWPLC_Recovery_S3\.bin"$/);
+  assert(m, `extra_flags inesperado: ${flags}`);
+  assert.strictEqual(parseInt(m[1], 16), byLabel(v3, 'factory').offset);
+  const chip = (file) => {
+    const bin = fs.readFileSync(path.join(PKG, 'firmware', file));
+    assert.strictEqual(bin[0], 0xE9, `${file} no es una imagen de ESP32`);
+    return { size: bin.length, id: bin.readUInt16LE(12) };
+  };
+  const s3 = chip('JWPLC_Recovery_S3.bin');
+  assert(s3.size <= byLabel(v3, 'factory').size, `${s3.size} B no caben en la factory`);
+  assert.strictEqual(s3.id, 9, 'JWPLC_Recovery_S3.bin no es de ESP32-S3');
+  assert.strictEqual(chip('JWPLC_Recovery.bin').id, 0, 'JWPLC_Recovery.bin no es de ESP32');
+});
+
 test('boards.txt: la tabla nueva es la predeterminada y el máximo es app0', () => {
   assert.strictEqual(boardsProp('jwplcbasic.build.partitions'), 'jwplc_app_recovery_4mb');
   assert.strictEqual(Number(boardsProp('jwplcbasic.upload.maximum_size')), byLabel(recovery, 'app0').size);

@@ -201,6 +201,11 @@ size_t Protocol::onBlock(const uint8_t *req, size_t len, uint32_t ip, uint8_t *r
     }
     else if (stream == STREAM_FW)
     {
+        if (offset == 0 && !_p.fwAccepts(data, n))
+        {
+            fail(ST_IMAGE);
+            return replyNext(resp, ST_IMAGE, _next[stream]);
+        }
         if (!_p.fwWrite(data, n))
         {
             fail(ST_FLASH);

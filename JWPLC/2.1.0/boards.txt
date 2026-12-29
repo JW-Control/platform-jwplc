@@ -339,10 +339,11 @@ jwplcbasicv3.build.loop_core=
 jwplcbasicv3.build.event_core=
 
 # Particiones como en la v2 (sin FATFS). La primera opción es la que usa OpenPLC.
-# La recuperación del S3 (firmware/JWPLC_Recovery_S3.bin) aún no existe: la partición queda reservada.
+# recovery graba también la recuperación del S3 (tools/jwplc-recovery/build-recovery.cjs --placa v3).
 jwplcbasicv3.menu.PartitionScheme.recovery=Programa 14,9 MB + recuperación por red (recomendado)
 jwplcbasicv3.menu.PartitionScheme.recovery.build.partitions=jwplc_v3_app_recovery_16mb
 jwplcbasicv3.menu.PartitionScheme.recovery.upload.maximum_size=15663104
+jwplcbasicv3.menu.PartitionScheme.recovery.upload.extra_flags=0xF00000 "{runtime.platform.path}/firmware/JWPLC_Recovery_S3.bin"
 jwplcbasicv3.menu.PartitionScheme.maxapp=Programa máximo 15,9 MB (sin recuperación)
 jwplcbasicv3.menu.PartitionScheme.maxapp.build.partitions=jwplc_v3_max_app_16mb
 jwplcbasicv3.menu.PartitionScheme.maxapp.upload.maximum_size=16711680

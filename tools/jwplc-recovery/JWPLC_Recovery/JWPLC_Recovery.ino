@@ -5,7 +5,7 @@
   entra sin confirmar; restaurar una versión de la microSD pide OK en la placa. Responde a la búsqueda JWPLC_DISCOVER_V1 (UDP 54880) con
   run=recovery. La lógica del protocolo está en rec_protocol.cpp (probada en la PC); aquí va lo de la placa.
 
-  Se compila con la tabla jwplc_app_recovery_4mb y se graba en la partición factory. Nunca se actualiza a sí misma
+  Se compila con la tabla jwplc_app_recovery_4mb (v2) o jwplc_v3_app_recovery_16mb (v3) y se graba en la partición factory. Nunca se actualiza a sí misma
   por red. Si el programa pidió «Programas» (configuración de la placa, JWPLC_SysConfig.rebootToPrograms()), arranca
   con el historial abierto y ESC vuelve al programa.
 
@@ -125,7 +125,7 @@ Menu menu;
 bool programsPending = false;
 bool fromPrograms = false;
 
-// La TFT del JWPLC Basic mide 320x170 (rotación 1). setup() lee el alto real y de ahí salen el pie y las filas.
+// La TFT mide 320x170 (v2) o 320x240 (v3). setup() lee el alto real y de ahí salen el pie y las filas.
 constexpr int16_t HEADER_H = 20;
 constexpr int16_t LIST_Y = 40;
 constexpr int16_t ROW_H = 27;
@@ -182,6 +182,7 @@ public:
         _app0State = APP0_EMPTY;
         return esp_ota_begin(_app0, OTA_WITH_SEQUENTIAL_WRITES, &_ota) == ESP_OK;
     }
+    bool fwAccepts(const uint8_t *data, size_t len) override { return imageIsForThisChip(data, len); }
     bool fwWrite(const uint8_t *data, size_t len) override { return esp_ota_write(_ota, data, len) == ESP_OK; }
     bool fwEnd() override
     {
@@ -694,7 +695,7 @@ const char *reasonText(uint8_t st)
     case ST_REJECTED: return "cancelado en la placa";
     case ST_SHA: return "SHA-256 no coincide";
     case ST_FLASH: return "falla al escribir";
-    case ST_IMAGE: return "imagen invalida";
+    case ST_IMAGE: return "imagen invalida o de otra placa";
     case ST_NO_SESSION: return "el editor dejo de enviar";
     case ST_SD: return "falla en la microSD";
     case ST_NOT_FOUND: return "version no encontrada";
@@ -798,11 +799,18 @@ void drawAsk(bool force)
     footer(JWPLC_TFT_WHITE, "OK = si      ESC = no");
 }
 
-// Zonas de la pantalla principal (TFT de 170 px: cabecera 20, pie 18).
+// Zonas de la pantalla principal (cabecera 20, pie 18). La v3 tiene 70 px más: se reparten entre red, programa y estado.
+#if defined(JWPLC_BASIC_V3)
+constexpr int16_t MAIN_NET_Y = 32;
+constexpr int16_t MAIN_APP_Y = 56;
+constexpr int16_t MAIN_SEP_Y = 86;
+constexpr int16_t MAIN_STATUS_Y = 108;
+#else
 constexpr int16_t MAIN_NET_Y = 24;
 constexpr int16_t MAIN_APP_Y = 44;
 constexpr int16_t MAIN_SEP_Y = 67;
 constexpr int16_t MAIN_STATUS_Y = 70;
+#endif
 constexpr int16_t MAIN_STATUS_H = 58;
 
 void drawAll(bool force)
@@ -950,7 +958,11 @@ void screenEnter()
     JWPLC_TFT.fillScreen(JWPLC_TFT_BLACK);
     JWPLC_TFT.fillRect(0, 0, 320, HEADER_H, COLOR_ORANGE);
     text(JWPLC_FONT_SANS_BOLD_9, 8, 15, JWPLC_TFT_BLACK, "MODO RECUPERACION");
+#if defined(JWPLC_BASIC_V3)
+    small(230, 6, JWPLC_TFT_BLACK, COLOR_ORANGE, "JWPLC Basic v3");
+#else
     small(248, 6, JWPLC_TFT_BLACK, COLOR_ORANGE, "JWPLC Basic");
+#endif
     drawAll(true);
 }
 

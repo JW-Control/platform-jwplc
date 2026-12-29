@@ -1,6 +1,6 @@
 # JWPLC Basic v3 (ESP32-S3, 16 MB): mismo esquema que la v2 (A22, aprobado 28/12/2026), sin FATFS.
 # app0     (ota_0)   programa del usuario (14,9 MB); la subida USB lo escribe en 0x10000.
-# factory  (factory) JWPLC_Recovery del S3 (1 MB). Mientras no exista su binario queda vacía.
+# factory  (factory) JWPLC_Recovery del S3 (1 MB): firmware/JWPLC_Recovery_S3.bin, la graba la subida USB.
 # otadata (8 KB) es el selector de arranque y el registro del rollback.
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x5000,

@@ -45,6 +45,13 @@ struct CivilTime
 void civilFromUnix(uint32_t unix, CivilTime &out);
 
 constexpr uint8_t HIST_MAX = 20;
+
+// La cabecera de la imagen dice para qué chip es (bytes 12 y 13). Se mira antes de borrar app0: así un programa de la
+// v2 enviado a una v3, o una microSD pasada de una a otra, no deja la placa sin programa.
+inline bool imageIsForThisChip(const uint8_t *data, size_t len)
+{
+    return len >= 14 && (uint16_t)(data[12] | data[13] << 8) == CONFIG_IDF_FIRMWARE_CHIP_ID;
+}
 constexpr uint8_t HIST_NAME = 32;
 
 constexpr uint8_t HFLAG_PROJECT = 0x01; // trae proyecto de OpenPLC

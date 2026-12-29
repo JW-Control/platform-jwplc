@@ -670,6 +670,8 @@ uint8_t History::restore(uint16_t id, const esp_partition_t *app0)
         const size_t n = e.fwSize - off < COPY_CHUNK ? e.fwSize - off : COPY_CHUNK;
         if (ioRead(f, copyBuf, n) != n)
             st = ST_SD;
+        else if (off == 0 && !imageIsForThisChip(copyBuf, n))
+            st = ST_IMAGE;
         else if (esp_ota_write(h, copyBuf, n) != ESP_OK)
             st = ST_FLASH;
         else
