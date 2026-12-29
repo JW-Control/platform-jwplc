@@ -393,7 +393,7 @@ static constexpr uint32_t WIRE_IN_OVH = 8, WIRE_OUT_OVH = 6, WIRE_POLL = 6;
 #if !JWB_MASTER_ISR || !JWB_TX_DORMIR || JWB_TRAMA != 1 || JWBUS_MODE != JWBUS_MODE_CHAIN
 #error "JWB_BUS_FASES necesita JWB_MASTER_ISR=1, JWB_TX_DORMIR=1, JWB_TRAMA=1 y CHAIN"
 #endif
-static uint32_t bfA, bfB, bfD, bfE, bfOutBytes;
+static uint32_t bfA, bfB, bfD, bfE, bfW, bfOutBytes;
 static uint32_t bfFirstInSlot = 0xFF;
 struct BfAcc
 {
@@ -401,7 +401,8 @@ struct BfAcc
     uint32_t max = 0, min = UINT32_MAX;
     void add(uint32_t v) { sum += v; if (v > max) max = v; if (v < min) min = v; }
 };
-static BfAcc bfArmar, bfOut, bfVuelta, bfIns, bfCierre, bfTotal;
+static BfAcc bfArmar, bfOut, bfVuelta, bfIns, bfCierre, bfDespertar, bfProcesar, bfTotal;
+static uint32_t bfSinDormir = 0; // ciclos en que la ultima IN ya estaba en el buffer al mirar (no hubo que despertar)
 static uint32_t bfCiclos = 0, bfDescartados = 0;
 static void printBusFases()
 {
@@ -425,6 +426,10 @@ static void printBusFases()
     line("vuelta", bfVuelta, byteUs);
     line("ins", bfIns, inWire);
     line("cierre", bfCierre, 0);
+    line(" desp.", bfDespertar, 0);
+    line(" proc.", bfProcesar, 0);
+    Serial.printf("BUS-FASES | cierre = desp. (ultimo byte -> la tarea vuelve a correr) + proc. (de ahi al fin del ciclo) | sin dormir=%lu\n",
+                  (unsigned long)bfSinDormir);
     line("total", bfTotal, outWire + byteUs + inWire);
 }
 #endif
@@ -512,6 +517,9 @@ static bool waitSlot(uint8_t want, uint32_t timeoutUs, bool quietRestart)
                 if (expired) break;
 #if JWB_TAREA
                 jwmisr::waitData(parser.faltan()); // duerme hasta tener los bytes que cierran la trama (o 1 tick)
+#if JWB_BUS_FASES
+                bfW = esp_cpu_get_cycle_count(); // ultima vez que la tarea volvio a correr
+#endif
 #endif
                 continue;
             }
@@ -577,7 +585,7 @@ static bool runCycle()
     }
 #if JWB_BUS_FASES && TEST_PROTOCOL == PROTO_JWBUS
     bfA = esp_cpu_get_cycle_count();
-    bfFirstInSlot = 0xFF; bfE = 0;
+    bfFirstInSlot = 0xFF; bfE = 0; bfW = 0;
     const uint32_t recov0 = st.recoveries;
 #endif
     dropRx(); // lo que quede del ciclo anterior ya no sirve
@@ -638,6 +646,9 @@ static bool runCycle()
             bfVuelta.add(D - C);
             bfIns.add(E - D);
             bfCierre.add(F - E);
+            const uint32_t W = bfW;
+            if ((uint32_t)(W - E) < (uint32_t)(F - E)) { bfDespertar.add(W - E); bfProcesar.add(F - W); }
+            else { bfDespertar.add(0); bfProcesar.add(F - E); bfSinDormir++; }
             bfTotal.add(F - bfA);
             bfCiclos++;
         }
