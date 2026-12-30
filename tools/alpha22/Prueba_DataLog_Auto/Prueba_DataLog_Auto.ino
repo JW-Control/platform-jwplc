@@ -6,14 +6,15 @@
 
   Líneas (115200):
     AUTO | INICIO | microSD y si arrancó
-    AUTO | FIN | líneas de datos | saltos (más de 0,1 s fuera de lugar) | perdidos | fallas | paro máximo de loop() en us
+    AUTO | FIN | líneas de datos | saltos (más de 0,1 s fuera de lugar) | perdidos | fallas | paro máximo de loop() en us, en qué ms y la primera vuelta
+  La primera vuelta va aparte: entre setup() y loop() el core dibuja la primera pantalla y eso no es un paro.
   Lo esperado: 59 a 61 líneas, 0 saltos, 0 perdidos y 0 fallas. Sin pila en el reloj la fecha dice SIN HORA.
 */
 JWPLCDataLog registro;
 int vueltasMil = 0;
 float senal = 0;
 
-static uint32_t g_inicio = 0, g_antes = 0, g_max = 0, g_vueltas = 0;
+static uint32_t g_inicio = 0, g_antes = 0, g_max = 0, g_maxMs = 0, g_primera = 0, g_vueltas = 0;
 static uint8_t g_paso = 0;
 
 static void revisar()
@@ -43,8 +44,10 @@ static void revisar()
         lineas++;
     }
     f.close();
-    Serial.printf("AUTO | FIN | lineas=%lu saltos=%lu perdidos=%lu fallas=%lu | paro max=%lu us\n", (unsigned long)lineas,
-                  (unsigned long)saltos, (unsigned long)perdidos, (unsigned long)fallas, (unsigned long)g_max);
+    Serial.printf("AUTO | FIN | lineas=%lu saltos=%lu perdidos=%lu fallas=%lu | paro max=%lu us en %lu ms | primera=%lu us\n",
+                  (unsigned long)lineas,
+                  (unsigned long)saltos, (unsigned long)perdidos, (unsigned long)fallas, (unsigned long)g_max,
+                  (unsigned long)g_maxMs, (unsigned long)g_primera);
 }
 
 void setup()
@@ -65,7 +68,12 @@ void setup()
 void loop()
 {
     const uint32_t us = micros();
-    if (us - g_antes > g_max && g_paso == 0) g_max = us - g_antes;
+    if (g_vueltas == 0) g_primera = us - g_antes;
+    else if (us - g_antes > g_max && g_paso == 0)
+    {
+        g_max = us - g_antes;
+        g_maxMs = millis() - g_inicio;
+    }
     g_antes = us;
     if (++g_vueltas % 1000 == 0) vueltasMil++;
     senal = (millis() / 100 % 100) / 10.0f;
