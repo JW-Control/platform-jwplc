@@ -1,5 +1,5 @@
 /*
-  Prueba_Bloques_Grandes (banco, JWPLC Basic v3, sin WiFi, sin red y sin mover salidas)
+  Prueba_Bloques_Grandes (banco, JWPLC Basic v3, sin WiFi y sin mover salidas)
 
   Un programa de 32, 64, 128, 256, 400, 512 y 800 bloques, con la misma función en bloques, en Ladder y en C++.
   Celda de 4 bloques: Y -> temporizador 50 ms -> memoria -> O exclusiva, en cadenas de 16 celdas con cuatro entradas de marcha.
@@ -12,7 +12,11 @@
     LADDER         generado por la cadena del OpenPLC Editor (ladder/); el de 400 corre desde la RAM interna (en_ram.h)
     CPP            escrito a mano, con bucles
 
+  Con -DCON_ETHERNET=1 corre además un servidor Modbus TCP (puerto 502, 8 registros); consultarlo desde la PC sin pausa
+  para cargarlo. Espera la IP por DHCP hasta 15 s y la imprime en la línea RED.
+
   Líneas (115200), en microsegundos:
+    RED     | sin red, o la IP
     MEMORIA | dónde está cada tabla y cuánto ocupa
     GRANDE  | bloques | versión | min | prom | max | us por bloque (prom) | vueltas | dif contra C++ | cambios de salida
   Cada tamaño dura 5 s y loop() vuelve en cada pasada: no dispara el vigilante. Total: unos 45 s.
@@ -31,6 +35,15 @@
 
 #ifndef SOLO_IRREGULARES
 #define SOLO_IRREGULARES 0
+#endif
+
+#ifndef CON_ETHERNET
+#define CON_ETHERNET 0
+#endif
+#if CON_ETHERNET
+#include <JWPLC_Ethernet.h>
+#include <JWPLC_ModbusTCP.h>
+static uint16_t g_tcp[8];
 #endif
 
 #ifndef MEDIR_MS
@@ -64,6 +77,15 @@ void setup()
     Serial.begin(115200);
     delay(5000);
     Serial.println("Prueba_Bloques_Grandes");
+#if CON_ETHERNET
+    JWPLC_ModbusTCP.setHoldingRegisters(g_tcp, 8);
+    JWPLC_ModbusTCP.beginServer(1, 502);
+    for (uint8_t i = 0; i < 150 && (uint32_t)Ethernet.localIP() == 0; i++) delay(100);
+    Serial.printf("RED     | %s\n", Ethernet.localIP().toString().c_str());
+    delay(5000); // tiempo para que la PC se conecte
+#else
+    Serial.println("RED     | sin red");
+#endif
     if (SOLO_IRREGULARES) { g_t = TAMANOS_TOTAL; g_inicioMs = millis(); return; }
     empezar();
     programaMemoria();
