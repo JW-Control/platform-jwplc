@@ -280,6 +280,9 @@ void loop1(void)
   vTaskDelay(1);
 }
 
+// Ciclo minimo de loop(), en ms; 0 = sin espera (de fabrica).
+static volatile uint16_t g_minCycleMs = 0;
+
 static void runLoopService(void)
 {
   if (g_loopService != NULL && !g_loopServiceBusy)
@@ -342,6 +345,8 @@ void loopTask(void *pvParameters)
   {
     xSemaphoreGive(initSemaphore);
   }
+
+  uint32_t cycleStartUs = micros();
 
   for (;;)
   {
@@ -417,7 +422,27 @@ void loopTask(void *pvParameters)
 
       taskYIELD();
     }
+
+    const uint32_t minCycleUs = g_minCycleMs * 1000UL;
+    if ((uint32_t)(micros() - cycleStartUs) < minCycleUs)
+    {
+      do
+      {
+        runLoopService();
+        vTaskDelay(1);
+      } while ((uint32_t)(micros() - cycleStartUs) < minCycleUs);
+      cycleStartUs += minCycleUs; // desde el inicio previsto: el redondeo de 1 ms no se acumula
+    }
+    else
+    {
+      cycleStartUs = micros(); // vuelta larga: la siguiente empieza de inmediato
+    }
   }
+}
+
+extern "C" void jwplcSetMinimumCycle(uint16_t ms)
+{
+  g_minCycleMs = ms;
 }
 
 extern "C" void jwplcSetLoopService(void (*service)(void))

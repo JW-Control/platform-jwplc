@@ -407,6 +407,16 @@ administrados por el JWPLC Basic y no deben reconfigurarse en un sketch normal.
 | `setInputFilter(ms)` | — | Solo v3: tiempo que un cambio de entrada debe mantenerse para aceptarse. De fábrica 5 ms; 0 = sin filtro, para pulsos rápidos |
 | `inputFilter()` | `uint8_t` | Filtro de entradas activo, en ms (0 en la v2) |
 
+### JWPLC_Cycle — Intermedio
+
+| Función | Retorno | Uso |
+|---|---|---|
+| `setMinimum(ms)` | — | Ciclo mínimo de `loop()`. De fábrica 0 = sin espera |
+| `minimum()` | `uint16_t` | Ciclo mínimo activo, en ms |
+
+Con `JWPLC_Cycle.setMinimum(10)`, una vuelta de 5 ms espera hasta completar 10 ms, y una de 12 ms no espera: la siguiente
+empieza de inmediato. Durante la espera siguen entradas, pantalla, botonera y comunicaciones. La precisión es de 1 ms.
+
 ### JWPLC_Time — Básico / Intermedio
 
 | Función | Retorno |

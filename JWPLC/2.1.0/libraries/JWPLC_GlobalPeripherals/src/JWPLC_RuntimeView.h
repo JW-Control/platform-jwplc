@@ -60,7 +60,20 @@ public:
     uint32_t lastUpdateMs() const;
 };
 
+class JWPLC_CycleView
+{
+public:
+    // Ciclo mínimo de loop(), en ms: si la vuelta termina antes, espera lo que falta sin detener las tareas internas.
+    // Si dura más, la siguiente empieza de inmediato. 0 = sin espera (de fábrica).
+    void setMinimum(uint16_t ms);
+    uint16_t minimum() const;
+
+private:
+    uint16_t _minimumMs = 0;
+};
+
 extern JWPLC_IOView JWPLC_IO;
+extern JWPLC_CycleView JWPLC_Cycle;
 extern JWPLC_TimeView JWPLC_Time;
 
 #endif // JWPLC_RUNTIME_VIEW_H

@@ -69,3 +69,14 @@ Antes `initPeripherals()` dibujaba solo la primera de sus 4 partes y se veían l
 - `tools/alpha22/Prueba_Runtime_vs_Cpp`: el mismo programa en el motor del Runtime y en C++ con 16, 32 y 64 bloques.
 
 Simulados pasan, pero el simulador no cobra tiempo de CPU: los tiempos válidos salen de la placa.
+
+## Esperas y archivos sin detener el equipo
+
+- `delay()` en `setup()` o `loop()` espera en esa línea; mientras tanto el core atiende el Modbus RTU que inició esa misma tarea
+  (`jwplcSetLoopService()`, cada 1 ms). Lo demás ya va en tareas propias. El Modbus TCP copia sus tablas solo en el borde de
+  cada vuelta, para no cambiar variables a mitad del programa.
+- `JWPLC_Cycle.setMinimum(ms)`: ciclo mínimo de `loop()`, apagado de fábrica.
+- `JWPLCFileJob` (JW_SD): lee, guarda o agrega a un archivo completo por partes. v3: 4 KB por vuelta en la tarea `jwplcSD`
+  (núcleo 0, prioridad 1); v2: 1 KB por vuelta en la tarea del sistema, porque comparte el SPI.
+- En la v2 los dos primeros se activan al regenerar el core precompilado, en el cierre de la alpha.
+- Banco: `tools/alpha22/Prueba_microSD_Pedidos`. Estado: simulado y compilado en v2 y v3; falta la placa.

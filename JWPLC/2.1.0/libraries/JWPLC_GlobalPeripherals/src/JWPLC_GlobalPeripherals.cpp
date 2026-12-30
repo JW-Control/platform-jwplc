@@ -717,6 +717,25 @@ void JWPLC_IOView::setOutputs(uint8_t bits) const
     JWPLC_writeOutputs(bits);
 }
 
+// Débil: el core precompilado de la v2 no la tiene hasta que se regenere al cierre de la alpha.
+extern "C" void jwplcSetMinimumCycle(uint16_t ms) __attribute__((weak));
+
+JWPLC_CycleView JWPLC_Cycle;
+
+void JWPLC_CycleView::setMinimum(uint16_t ms)
+{
+    if (jwplcSetMinimumCycle != nullptr)
+    {
+        jwplcSetMinimumCycle(ms);
+        _minimumMs = ms;
+    }
+}
+
+uint16_t JWPLC_CycleView::minimum() const
+{
+    return _minimumMs;
+}
+
 void JWPLC_IOView::setInputFilter(uint8_t ms) const
 {
 #if defined(JWPLC_BASIC_V3)

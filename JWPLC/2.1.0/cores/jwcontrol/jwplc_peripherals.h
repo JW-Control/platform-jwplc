@@ -62,6 +62,8 @@ const JWPLC_RTCState* jwplcGetRTCState(void);
 void jwplcSystemInitState(void);
 void jwplcSystemSetIOReady(bool ready);
 void jwplcSystemScanIO(void);
+// Ciclo minimo de loop() en ms (0 = sin espera). El sketch usa JWPLC_Cycle.setMinimum().
+void jwplcSetMinimumCycle(uint16_t ms);
 // Servicio que se atiende en cada vuelta de loop() y cada 1 ms dentro de sus delay(). Lo usa JWPLC_ModbusRTU.
 void jwplcSetLoopService(void (*service)(void));
 bool jwplcLoopDelay(uint32_t ms);
