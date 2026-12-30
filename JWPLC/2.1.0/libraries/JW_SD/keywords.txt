@@ -16,3 +16,14 @@ setBusLockCallbacks	KEYWORD2
 setDetectPin	KEYWORD2
 lock	KEYWORD2
 unlock	KEYWORD2
+JWPLCFileJob	KEYWORD1
+read	KEYWORD2
+write	KEYWORD2
+append	KEYWORD2
+busy	KEYWORD2
+done	KEYWORD2
+ok	KEYWORD2
+text	KEYWORD2
+byteAt	KEYWORD2
+copyTo	KEYWORD2
+transferred	KEYWORD2

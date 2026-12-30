@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.0-alpha.22
+
+- Agrega `JWPLCFileJob`: leer, guardar o agregar a un archivo completo sin detener `loop()`.
+
 ## 1.0.2
 
 - README actualizado

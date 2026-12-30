@@ -19,6 +19,8 @@ Serie recomendada para taller JWPLC Basic:
 05.microSD_Basic
 06.IO_Estado_Escaneo      (antes 06.Runtime_Cache_Status)
 07.Buzzer_Basic
+08.Entradas_Analogicas_v3
+09.microSD_Sin_Detener_Loop
 ```
 
 El Curso JWPLC Basic (lecciones 01 a 11), los retos y las arquitecturas viven desde alpha.18 en la librería

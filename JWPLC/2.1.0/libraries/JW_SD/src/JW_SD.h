@@ -30,7 +30,9 @@ enum JW_SDError : uint8_t
     JW_SD_ERR_DATALOG_BUFFER_FULL,
     JW_SD_ERR_DATALOG_COMMIT_FAILED,
     JW_SD_ERR_DATALOG_NO_SLOT,
-    JW_SD_ERR_DATALOG_BUSY
+    JW_SD_ERR_DATALOG_BUSY,
+    JW_SD_ERR_FILE_BUSY,
+    JW_SD_ERR_FILE_NO_MEMORY
 };
 
 // =====================================================
@@ -286,6 +288,93 @@ private:
 };
 
 // =====================================================
+// Leer o guardar un archivo completo sin detener loop()
+// =====================================================
+//
+// read(), write() y append() solo dejan el pedido y vuelven enseguida; la tarea de la microSD lo hace por partes.
+// done() avisa una vez cuando termina. write() y append() copian el contenido: se puede cambiar justo después.
+// Cada objeto lleva un pedido a la vez; varios objetos se atienden en orden.
+
+class JWPLCFileJob
+{
+public:
+    JWPLCFileJob() = default;
+    ~JWPLCFileJob();
+
+    JWPLCFileJob(const JWPLCFileJob &) = delete;
+    JWPLCFileJob &operator=(const JWPLCFileJob &) = delete;
+
+    bool read(JW_SD &storage, const String &path);
+
+    // Reemplaza el archivo: escribe en "<path>.tmp" y lo renombra al final. Un corte al escribir deja el anterior.
+    bool write(JW_SD &storage, const String &path, const char *text);
+    bool write(JW_SD &storage, const String &path, const String &text);
+    bool write(JW_SD &storage, const String &path, const uint8_t *data, size_t size);
+
+    bool append(JW_SD &storage, const String &path, const char *text);
+    bool append(JW_SD &storage, const String &path, const String &text);
+    bool append(JW_SD &storage, const String &path, const uint8_t *data, size_t size);
+
+    bool busy() const;
+    bool done();     // true una sola vez, cuando el pedido termina (bien o mal)
+    bool ok() const; // el último pedido terminó bien
+    JW_SDError error() const;
+    const char *errorString() const;
+
+    size_t size() const;        // bytes del archivo leído o del contenido por guardar
+    size_t transferred() const; // avance, en bytes
+
+    // Contenido leído. Vale hasta el siguiente pedido o clear().
+    const char *text() const;
+    uint8_t byteAt(size_t index) const;
+    size_t copyTo(uint8_t *destination, size_t maxSize) const;
+    void clear(); // libera la memoria del contenido
+
+private:
+    friend class JW_SD;
+
+    enum Operation : uint8_t
+    {
+        READ,
+        WRITE,
+        APPEND
+    };
+    enum State : uint8_t
+    {
+        IDLE,
+        BUSY,
+        FINISHED
+    };
+
+    bool prepare(JW_SD &storage, Operation operation, const String &path);
+    bool submitData(JW_SD &storage, Operation operation, const String &path, const uint8_t *data, size_t size);
+    bool fail(JW_SDError error);
+    bool readable() const;
+
+    // Los llama solo JW_SD::serviceFileJobs(). step() devuelve true cuando el pedido terminó.
+    bool step(JW_SD &storage);
+    JW_SDError start(JW_SD &storage);
+    JW_SDError transfer();
+    JW_SDError finish(JW_SD &storage);
+
+    JW_SD *_storage = nullptr;
+    JWPLCFileJob *_next = nullptr;
+    JWPLCFile _file;
+    String _path;
+    uint8_t *_data = nullptr;
+    uint8_t *_chunk = nullptr;
+    size_t _size = 0;
+    size_t _transferred = 0;
+    uint32_t _generation = 0;
+    Operation _operation = READ;
+    bool _started = false;
+    bool _doneReported = true;
+    volatile bool _cancel = false;
+    volatile State _state = IDLE;
+    volatile JW_SDError _error = JW_SD_OK;
+};
+
+// =====================================================
 // Clase principal JW_SD
 // =====================================================
 
@@ -321,6 +410,7 @@ public:
 
     JW_SDError lastError() const;
     const char *lastErrorString() const;
+    static const char *errorText(JW_SDError error);
 
     uint8_t cardType();
     uint64_t cardSize();
@@ -352,6 +442,10 @@ public:
 
     uint8_t activeDataLogs() const;
 
+    // Atiende una parte del pedido JWPLCFileJob en curso. serviceDataLogs() ya la llama.
+    void serviceFileJobs();
+    bool fileJobsPending() const;
+
     // Herramientas avanzadas de bloqueo manual.
     // Normalmente no son necesarias si se usa JWPLCFile.
     bool lock(uint32_t timeoutMs);
@@ -363,6 +457,7 @@ public:
 private:
     friend class JWPLCFile;
     friend class JWPLCDataLog;
+    friend class JWPLCFileJob;
 
     uint8_t _csPin;
     SPIClass *_spi;
@@ -414,6 +509,13 @@ private:
 
     mutable void *_dataLogRegistryMutex =
         nullptr;
+
+    // Cola de pedidos: se toca solo en secciones críticas cortas, así pedir nunca espera a la tarjeta.
+    JWPLCFileJob *volatile _jobActive = nullptr;
+    JWPLCFileJob *volatile _jobFirst = nullptr;
+
+    void enqueueFileJob(JWPLCFileJob &job);
+    void cancelFileJob(JWPLCFileJob &job);
 
     bool ensureDataLogRegistryMutex();
 

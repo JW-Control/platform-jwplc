@@ -4,6 +4,7 @@
 // La API de JW_SD no cambia; solo el sistema de archivos que hay debajo.
 #if defined(JWPLC_BASIC_V3)
 #include <SD_MMC.h>
+#include <esp_heap_caps.h>
 #define JW_SD_FS SD_MMC
 #define JW_SD_MMC_CLK 16
 #define JW_SD_MMC_CMD 17
@@ -781,7 +782,12 @@ void JW_SD::setError(JW_SDError error)
 
 const char *JW_SD::lastErrorString() const
 {
-    switch (_lastError)
+    return errorText(_lastError);
+}
+
+const char *JW_SD::errorText(JW_SDError error)
+{
+    switch (error)
     {
     case JW_SD_OK:
         return "OK";
@@ -813,6 +819,10 @@ const char *JW_SD::lastErrorString() const
         return "No free DataLog slot";
     case JW_SD_ERR_DATALOG_BUSY:
         return "DataLog busy";
+    case JW_SD_ERR_FILE_BUSY:
+        return "File job busy";
+    case JW_SD_ERR_FILE_NO_MEMORY:
+        return "Not enough memory for file";
     default:
         return "Unknown error";
     }
@@ -1217,6 +1227,9 @@ void JW_SD::serviceDataLogs()
     // El ciclo de vida de la tarjeta se atiende incluso
     // cuando aun no existen DataLogs registrados.
     serviceCardLifecycle();
+
+    // También sin tarjeta: así los pedidos pendientes terminan con error.
+    serviceFileJobs();
 
     // Mientras la tarjeta esta ausente o esperando remount,
     // los datos permanecen en RAM. No se generan cientos de
@@ -2646,4 +2659,449 @@ void JWPLCDataLog::setError(
 {
     _lastError =
         error;
+}
+
+
+// =====================================================
+// JWPLCFileJob
+// =====================================================
+
+#if defined(ESP32)
+static portMUX_TYPE s_fileJobMux = portMUX_INITIALIZER_UNLOCKED;
+#define JW_SD_JOBS_ENTER() portENTER_CRITICAL(&s_fileJobMux)
+#define JW_SD_JOBS_EXIT() portEXIT_CRITICAL(&s_fileJobMux)
+#else
+#define JW_SD_JOBS_ENTER() noInterrupts()
+#define JW_SD_JOBS_EXIT() interrupts()
+#endif
+
+// Bytes por vuelta de servicio. v3: tarea propia y tarjeta sin bus compartido.
+// v2: va en la tarea del sistema y toma el SPI compartido, por eso la parte es más chica.
+#if defined(JWPLC_BASIC_V3)
+static constexpr size_t FILE_JOB_CHUNK = 4096;
+#else
+static constexpr size_t FILE_JOB_CHUNK = 1024;
+#endif
+
+static uint8_t *allocFileData(size_t size)
+{
+#if defined(JWPLC_BASIC_V3)
+    uint8_t *data = static_cast<uint8_t *>(ps_malloc(size));
+    if (data != nullptr)
+    {
+        return data;
+    }
+#endif
+    return static_cast<uint8_t *>(malloc(size));
+}
+
+void JW_SD::enqueueFileJob(JWPLCFileJob &job)
+{
+    JW_SD_JOBS_ENTER();
+    job._next = nullptr;
+    if (_jobFirst == nullptr)
+    {
+        _jobFirst = &job;
+    }
+    else
+    {
+        JWPLCFileJob *last = _jobFirst;
+        while (last->_next != nullptr)
+        {
+            last = last->_next;
+        }
+        last->_next = &job;
+    }
+    JW_SD_JOBS_EXIT();
+}
+
+void JW_SD::cancelFileJob(JWPLCFileJob &job)
+{
+    JW_SD_JOBS_ENTER();
+    job._cancel = true;
+    JWPLCFileJob *previous = nullptr;
+    for (JWPLCFileJob *it = _jobFirst; it != nullptr; previous = it, it = it->_next)
+    {
+        if (it != &job)
+        {
+            continue;
+        }
+        if (previous == nullptr)
+        {
+            _jobFirst = job._next;
+        }
+        else
+        {
+            previous->_next = job._next;
+        }
+        break;
+    }
+    JW_SD_JOBS_EXIT();
+
+    // Si ya estaba en curso, la tarea lo suelta al terminar la parte actual.
+    while (_jobActive == &job)
+    {
+        delay(1);
+    }
+}
+
+bool JW_SD::fileJobsPending() const
+{
+    return _jobActive != nullptr || _jobFirst != nullptr;
+}
+
+void JW_SD::serviceFileJobs()
+{
+    JW_SD_JOBS_ENTER();
+    if (_jobActive == nullptr && _jobFirst != nullptr)
+    {
+        _jobActive = _jobFirst;
+        _jobFirst = _jobFirst->_next;
+    }
+    JWPLCFileJob *job = _jobActive;
+    JW_SD_JOBS_EXIT();
+
+    if (job == nullptr || !job->step(*this))
+    {
+        return;
+    }
+
+    // Desde FINISHED el dueño puede volver a pedir o destruir el objeto: es lo último que se toca de él.
+    JW_SD_JOBS_ENTER();
+    job->_state = JWPLCFileJob::FINISHED;
+    _jobActive = nullptr;
+    JW_SD_JOBS_EXIT();
+}
+
+JWPLCFileJob::~JWPLCFileJob()
+{
+    if (_storage != nullptr)
+    {
+        _storage->cancelFileJob(*this);
+    }
+    free(_data);
+}
+
+bool JWPLCFileJob::fail(JW_SDError error)
+{
+    _error = error;
+    return false;
+}
+
+bool JWPLCFileJob::prepare(JW_SD &storage, Operation operation, const String &path)
+{
+    if (_state == BUSY)
+    {
+        return false; // el pedido en curso sigue igual
+    }
+
+    clear();
+    _size = 0;
+    _transferred = 0;
+    _doneReported = true;
+    _state = IDLE;
+
+    if (path.length() < 2 || path[0] != '/')
+    {
+        return fail(JW_SD_ERR_OPEN_FAILED);
+    }
+    if (!storage.isReady())
+    {
+        return fail(storage.isCardPresent() ? JW_SD_ERR_NOT_READY : JW_SD_ERR_NO_CARD);
+    }
+
+    _storage = &storage;
+    _operation = operation;
+    _path = path;
+    _started = false;
+    _cancel = false;
+    _error = JW_SD_OK;
+    return true;
+}
+
+bool JWPLCFileJob::read(JW_SD &storage, const String &path)
+{
+    return submitData(storage, READ, path, nullptr, 0);
+}
+
+bool JWPLCFileJob::submitData(JW_SD &storage, Operation operation, const String &path, const uint8_t *data, size_t size)
+{
+    if (!prepare(storage, operation, path))
+    {
+        return false;
+    }
+    if (size > 0)
+    {
+        if (data == nullptr)
+        {
+            return fail(JW_SD_ERR_OPERATION_FAILED);
+        }
+        _data = allocFileData(size);
+        if (_data == nullptr)
+        {
+            return fail(JW_SD_ERR_FILE_NO_MEMORY);
+        }
+        memcpy(_data, data, size);
+    }
+    _size = size;
+    _doneReported = false;
+    _state = BUSY;
+    storage.enqueueFileJob(*this);
+    return true;
+}
+
+bool JWPLCFileJob::write(JW_SD &storage, const String &path, const char *text)
+{
+    return submitData(storage, WRITE, path, reinterpret_cast<const uint8_t *>(text), text != nullptr ? strlen(text) : 0);
+}
+
+bool JWPLCFileJob::write(JW_SD &storage, const String &path, const String &text)
+{
+    return submitData(storage, WRITE, path, reinterpret_cast<const uint8_t *>(text.c_str()), text.length());
+}
+
+bool JWPLCFileJob::write(JW_SD &storage, const String &path, const uint8_t *data, size_t size)
+{
+    return submitData(storage, WRITE, path, data, size);
+}
+
+bool JWPLCFileJob::append(JW_SD &storage, const String &path, const char *text)
+{
+    return submitData(storage, APPEND, path, reinterpret_cast<const uint8_t *>(text), text != nullptr ? strlen(text) : 0);
+}
+
+bool JWPLCFileJob::append(JW_SD &storage, const String &path, const String &text)
+{
+    return submitData(storage, APPEND, path, reinterpret_cast<const uint8_t *>(text.c_str()), text.length());
+}
+
+bool JWPLCFileJob::append(JW_SD &storage, const String &path, const uint8_t *data, size_t size)
+{
+    return submitData(storage, APPEND, path, data, size);
+}
+
+bool JWPLCFileJob::busy() const
+{
+    return _state == BUSY;
+}
+
+bool JWPLCFileJob::done()
+{
+    if (_state != FINISHED || _doneReported)
+    {
+        return false;
+    }
+    _doneReported = true;
+    return true;
+}
+
+bool JWPLCFileJob::ok() const
+{
+    return _state == FINISHED && _error == JW_SD_OK;
+}
+
+JW_SDError JWPLCFileJob::error() const
+{
+    return _state == BUSY ? JW_SD_ERR_FILE_BUSY : _error;
+}
+
+const char *JWPLCFileJob::errorString() const
+{
+    return JW_SD::errorText(error());
+}
+
+size_t JWPLCFileJob::size() const
+{
+    return _size;
+}
+
+size_t JWPLCFileJob::transferred() const
+{
+    return _transferred;
+}
+
+bool JWPLCFileJob::readable() const
+{
+    return _operation == READ && ok() && _data != nullptr;
+}
+
+const char *JWPLCFileJob::text() const
+{
+    return readable() ? reinterpret_cast<const char *>(_data) : "";
+}
+
+uint8_t JWPLCFileJob::byteAt(size_t index) const
+{
+    return (readable() && index < _size) ? _data[index] : 0;
+}
+
+size_t JWPLCFileJob::copyTo(uint8_t *destination, size_t maxSize) const
+{
+    if (!readable() || destination == nullptr)
+    {
+        return 0;
+    }
+    const size_t count = _size < maxSize ? _size : maxSize;
+    memcpy(destination, _data, count);
+    return count;
+}
+
+void JWPLCFileJob::clear()
+{
+    if (_state == BUSY)
+    {
+        return;
+    }
+    free(_data);
+    _data = nullptr;
+}
+
+JW_SDError JWPLCFileJob::start(JW_SD &storage)
+{
+    _generation = storage._mountGeneration;
+
+#if defined(JWPLC_BASIC_V3)
+    // El contenido va en PSRAM; la tarjeta trabaja con esta parte en RAM interna (DMA).
+    _chunk = static_cast<uint8_t *>(heap_caps_malloc(FILE_JOB_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    if (_chunk == nullptr)
+    {
+        return JW_SD_ERR_FILE_NO_MEMORY;
+    }
+#endif
+
+    if (_operation == WRITE)
+    {
+        _file = storage.open((_path + ".tmp").c_str(), FILE_WRITE);
+        return _file ? JW_SD_OK : JW_SD_ERR_OPEN_FAILED;
+    }
+    if (_operation == APPEND)
+    {
+        _file = storage.open(_path.c_str(), FILE_APPEND);
+        return _file ? JW_SD_OK : JW_SD_ERR_OPEN_FAILED;
+    }
+
+    _file = storage.open(_path.c_str(), FILE_READ);
+    if (!_file || _file.isDirectory())
+    {
+        return JW_SD_ERR_OPEN_FAILED;
+    }
+    _size = _file.size();
+    _data = allocFileData(_size + 1);
+    if (_data == nullptr)
+    {
+        return JW_SD_ERR_FILE_NO_MEMORY;
+    }
+    _data[_size] = 0;
+    return JW_SD_OK;
+}
+
+JW_SDError JWPLCFileJob::transfer()
+{
+    const size_t remaining = _size - _transferred;
+    const size_t count = remaining < FILE_JOB_CHUNK ? remaining : FILE_JOB_CHUNK;
+    uint8_t *data = _data + _transferred;
+    uint8_t *io = _chunk != nullptr ? _chunk : data;
+    size_t moved = 0;
+
+    if (_operation == READ)
+    {
+        moved = _file.read(io, count);
+        if (io != data)
+        {
+            memcpy(data, io, moved);
+        }
+    }
+    else
+    {
+        if (io != data)
+        {
+            memcpy(io, data, count);
+        }
+        moved = _file.write(io, count);
+    }
+
+    _transferred += moved;
+    return moved == count ? JW_SD_OK : JW_SD_ERR_OPERATION_FAILED;
+}
+
+JW_SDError JWPLCFileJob::finish(JW_SD &storage)
+{
+    if (_operation == READ)
+    {
+        return JW_SD_OK;
+    }
+
+    _file.flush();
+    _file.close();
+    if (_operation == APPEND)
+    {
+        return JW_SD_OK;
+    }
+
+    // El tamaño confirma que la tarjeta recibió todo antes de reemplazar el archivo anterior.
+    const String temporary = _path + ".tmp";
+    _file = storage.open(temporary.c_str(), FILE_READ);
+    const bool complete = _file && _file.size() == _size;
+    _file.close();
+    if (!complete || (storage.exists(_path.c_str()) && !storage.remove(_path.c_str())) ||
+        !storage.rename(temporary.c_str(), _path.c_str()))
+    {
+        return JW_SD_ERR_OPERATION_FAILED;
+    }
+    return JW_SD_OK;
+}
+
+bool JWPLCFileJob::step(JW_SD &storage)
+{
+    JW_SDError error = JW_SD_OK;
+    bool finished = false;
+
+    if (_cancel)
+    {
+        error = JW_SD_ERR_OPERATION_FAILED;
+    }
+    else if (!storage.isReady() || !storage.isCardPresent() ||
+             (_started && _generation != storage._mountGeneration))
+    {
+        error = JW_SD_ERR_NO_CARD;
+    }
+    else if (!_started)
+    {
+        _started = true;
+        error = start(storage);
+    }
+    else if (_transferred < _size)
+    {
+        error = transfer();
+    }
+    else
+    {
+        error = finish(storage);
+        finished = true;
+    }
+
+    if (!finished && error == JW_SD_OK)
+    {
+        return false;
+    }
+    if (error != JW_SD_OK && !storage.isCardPresent())
+    {
+        error = JW_SD_ERR_NO_CARD;
+    }
+
+    _file.close();
+    _file = JWPLCFile();
+    if (error != JW_SD_OK && _operation == WRITE && storage.isReady())
+    {
+        storage.remove((_path + ".tmp").c_str());
+    }
+    free(_chunk);
+    _chunk = nullptr;
+    if (_operation != READ || error != JW_SD_OK)
+    {
+        free(_data);
+        _data = nullptr;
+    }
+    _error = error;
+    return true;
 }

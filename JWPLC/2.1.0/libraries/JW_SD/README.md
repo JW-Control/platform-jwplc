@@ -342,6 +342,58 @@ Advertencia:
 
 ---
 
+## Leer o guardar un archivo completo sin detener `loop()` — alpha.22
+
+`open()`, `print()` y `read()` esperan a la tarjeta en esa misma línea. Para que `loop()` siga trabajando usa
+`JWPLCFileJob`: deja el pedido y el package lo hace por partes.
+
+```cpp
+JWPLCFileJob receta;
+
+void setup()
+{
+    receta.read(JWPLC_SD, "/receta.txt");
+}
+
+void loop()
+{
+    if (receta.done())          // una sola vez, al terminar
+    {
+        if (receta.ok())
+            Serial.println(receta.text());
+        else
+            Serial.println(receta.errorString());
+    }
+}
+```
+
+| Función | Qué hace |
+|---|---|
+| `read(JWPLC_SD, ruta)` | Pide leer el archivo completo. |
+| `write(JWPLC_SD, ruta, texto)` | Pide reemplazar el archivo. También acepta un arreglo de bytes y su tamaño. |
+| `append(JWPLC_SD, ruta, texto)` | Pide agregar al final. |
+| `busy()` | `true` mientras el pedido está pendiente o en curso. |
+| `done()` | `true` una sola vez, cuando termina bien o mal. |
+| `ok()`, `error()`, `errorString()` | Resultado del último pedido. |
+| `size()`, `transferred()` | Tamaño y avance en bytes. |
+| `text()`, `byteAt(i)`, `copyTo(arreglo, tamaño)` | Contenido leído. |
+| `clear()` | Libera la memoria del contenido leído. |
+
+Reglas:
+
+- `read()`, `write()` y `append()` devuelven `false` si el pedido no se aceptó: sin tarjeta, sin memoria o con otro pedido
+  del mismo objeto en curso.
+- El contenido se copia al pedir, así que puedes cambiar tu variable enseguida. El archivo completo ocupa RAM: en la v3 va a
+  la PSRAM; en la v2 conviene no pasar de unos 32 KB.
+- `write()` escribe en `<ruta>.tmp` y al final reemplaza el archivo. Si se corta la energía mientras escribe, queda el
+  archivo anterior. Entre borrar el anterior y renombrar hay un instante en que solo existe el `.tmp`.
+- Varios objetos se atienden en el orden en que pidieron.
+- Mientras hay un pedido en curso, `JWPLC_SD.open()` o `exists()` desde `loop()` pueden esperar a que termine una parte.
+
+Ejemplo: `JWPLC_GlobalPeripherals/09.microSD_Sin_Detener_Loop`.
+
+---
+
 ## DataLog buffered — Alpha12
 
 Alpha12 añade un logger de alto nivel diseñado para no escribir cada registro
