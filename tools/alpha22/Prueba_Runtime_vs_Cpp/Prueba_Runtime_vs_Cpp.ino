@@ -92,8 +92,11 @@ void setup()
 
 void loop()
 {
+    // Cada medida dura 3 s sin ceder; delay() entre ellas para no llegar a los 5 s del vigilante de loop().
     medir(4);
+    delay(20);
     medir(8);
+    delay(20);
     medir(16);
     Serial.println("COMPARA | FIN");
 }
