@@ -1,4 +1,4 @@
-// GENERADO por ancho.mjs desde JWPLC_Runtime/src/rt/RtEngine.cpp: no editar.
+// Motor anterior del Runtime (125f34b7), solo para comparar tiempos; viene de rt/RtEngine.cpp: no editar.
 #include "AnchoEngine.h"
 
 #include <string.h>

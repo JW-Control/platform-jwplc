@@ -61,7 +61,11 @@ extern "C" {
 #ifndef JWPLC_SPI_SD_HZ
 #define JWPLC_SPI_SD_HZ    20000000UL
 #endif
+#if defined(JWPLC_BASIC_V3)
+#define JWPLC_SPI_FRAM_HZ  40000000UL // FM25V02A: tope de 40 MHz; probado en placa sin errores
+#else
 #define JWPLC_SPI_FRAM_HZ  10000000UL
+#endif
 
 // Inicialización base de pines CS y mutex.
 // No llama a SPI.begin() porque este archivo pertenece al core.

@@ -6,9 +6,9 @@
   En cada vuelta corren todas las versiones con las mismas entradas y se comparan contra C++.
 
   Versiones
-    BLOQUES        motor del Runtime ensanchado a 800 (ancho.mjs), un solo programa, tablas en RAM interna
+    BLOQUES        motor del Runtime de la v3 (800 bloques, por columnas y grupos), tablas en RAM interna
     BLOQUES_PSRAM  el mismo, con las tablas en PSRAM
-    BLOQUES_HOY    el motor publicado, que llega a 64
+    BLOQUES_ANTES  el motor anterior, bloque por bloque (125f34b7), ensanchado a 800 (AnchoEngine)
     LADDER         generado por la cadena del OpenPLC Editor (ladder/); el de 400 corre desde la RAM interna (en_ram.h)
     CPP            escrito a mano, con bucles
 
@@ -19,6 +19,7 @@
 */
 #include <JWPLC_Runtime.h>
 #include <esp_cpu.h>
+#include <esp_heap_caps.h>
 #include "programas.h"
 #include "en_ram.h"
 
@@ -26,7 +27,7 @@
 #define MEDIR_MS 5000UL
 #endif
 
-static const char *VERSIONES[V_TOTAL] = {"BLOQUES", "BLOQUES_PSRAM", "LADDER", "CPP", "BLOQUES_HOY"};
+static const char *VERSIONES[V_TOTAL] = {"BLOQUES", "BLOQUES_PSRAM", "LADDER", "CPP", "BLOQUES_ANTES"};
 struct Medida { uint64_t suma; uint32_t min, max, dif; };
 static Medida g_med[V_TOTAL];
 static uint32_t g_inicioMs, g_vueltas, g_cambios, g_anterior;

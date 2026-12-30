@@ -1,4 +1,4 @@
-// GENERADO por ancho.mjs desde JWPLC_Runtime/src/rt/RtProgram.h: no editar.
+// Motor anterior del Runtime (125f34b7), solo para comparar tiempos; viene de rt/RtProgram.h: no editar.
 // Modelo de programa del Runtime de panel (motor v2: entradas variables y
 // negación por pin, al estilo de las funciones del LOGO!).
 //

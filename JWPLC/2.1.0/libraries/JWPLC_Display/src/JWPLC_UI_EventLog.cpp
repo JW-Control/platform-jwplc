@@ -395,7 +395,7 @@ namespace JWPLCUIEventLog
         return d != nullptr ? d->label : nullptr;
     }
 
-    void addRecord(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint8_t arg, const char *customText)
+    void addRecord(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint16_t arg, const char *customText)
     {
         if (!g_configured)
         {
@@ -418,7 +418,8 @@ namespace JWPLCUIEventLog
         rec.transition = transition;
         rec.source = JWPLC_EVENT_SRC_USER;
         rec.severity = severity;
-        rec.arg = arg;
+        rec.arg = (uint8_t)arg;
+        rec.argHigh = (uint8_t)(arg >> 8);
 
         // Inserción en buffer circular RAM
         g_records[g_head] = rec;
@@ -446,7 +447,7 @@ namespace JWPLCUIEventLog
         addRecord(code, transition, category, severity, 0, customText);
     }
 
-    void logEventArg(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint8_t arg)
+    void logEventArg(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint16_t arg)
     {
         addRecord(code, transition, category, severity, arg, nullptr);
     }

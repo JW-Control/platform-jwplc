@@ -11,7 +11,12 @@ namespace jwrt
 {
 
 // ---------------------------------------------------------------- límites
-static const uint8_t MAX_BLOCKS = 64;  // B01..B64
+#if defined(JWPLC_BASIC_V3)
+static const uint16_t MAX_BLOCKS = 800; // B01..B800
+#else
+static const uint16_t MAX_BLOCKS = 64;  // B01..B64
+#endif
+static const uint16_t NO_BLOCK = 0xFFFF;
 static const uint8_t MAX_PINS = 4;     // entradas por bloque
 static const uint8_t NUM_I = 8;        // I1..I8 (I0_0..I0_7)
 static const uint8_t NUM_Q = 8;        // Q1..Q8 (Q0_0..Q0_7)
@@ -24,20 +29,20 @@ static const uint8_t X_IO = 8;         // entradas y salidas por módulo
 static const uint8_t NUM_OUT = NUM_Q + NUM_X * X_IO; // salidas del programa: Q1..Q8 y 1.Q1..7.Q8
 
 // ---------------------------------------------------------------- fuentes
-// Una entrada de bloque, Q o M lee una "fuente" de un byte.
-static const uint8_t SRC_OPEN = 0x00; // x: entrada sin conectar
-static const uint8_t SRC_HI = 0x01;   // constante 1
-static const uint8_t SRC_LO = 0x02;   // constante 0
-static const uint8_t SRC_I = 0x10;    // 0x10..0x17 = I1..I8
-static const uint8_t SRC_Q = 0x20;    // 0x20..0x27 = Q1..Q8 (valor del scan anterior)
-static const uint8_t SRC_M = 0x30;    // 0x30..0x37 = M1..M8 (valor del scan anterior)
-static const uint8_t SRC_XI = 0x40;   // 0x40..0x77 = 1.I1..7.I8 (módulo = (s - 0x40) / 8 + 1)
-static const uint8_t SRC_B = 0x80;    // 0x80..0xBF = salida del bloque B01..B64
+// Una entrada de bloque, Q o M lee una "fuente" de dos bytes; los bloques van al final para que la tabla pueda crecer.
+static const uint16_t SRC_OPEN = 0x00; // x: entrada sin conectar
+static const uint16_t SRC_HI = 0x01;   // constante 1
+static const uint16_t SRC_LO = 0x02;   // constante 0
+static const uint16_t SRC_I = 0x10;    // 0x10..0x17 = I1..I8
+static const uint16_t SRC_Q = 0x20;    // 0x20..0x27 = Q1..Q8 (valor del scan anterior)
+static const uint16_t SRC_M = 0x30;    // 0x30..0x37 = M1..M8 (valor del scan anterior)
+static const uint16_t SRC_XI = 0x40;   // 0x40..0x77 = 1.I1..7.I8 (módulo = (s - 0x40) / 8 + 1)
+static const uint16_t SRC_B = 0x80;    // 0x80.. = salida del bloque B01..
 
-inline bool srcIsBlock(uint8_t s) { return s >= SRC_B && s < SRC_B + MAX_BLOCKS; }
-inline uint8_t srcBlock(uint8_t s) { return (uint8_t)(s - SRC_B); }
-inline bool srcIsRemote(uint8_t s) { return s >= SRC_XI && s < SRC_XI + NUM_X * X_IO; }
-inline uint8_t srcModule(uint8_t s) { return (uint8_t)((s - SRC_XI) / X_IO); } // 0..6
+inline bool srcIsBlock(uint16_t s) { return s >= SRC_B && s < SRC_B + MAX_BLOCKS; }
+inline uint16_t srcBlock(uint16_t s) { return (uint16_t)(s - SRC_B); }
+inline bool srcIsRemote(uint16_t s) { return s >= SRC_XI && s < SRC_XI + NUM_X * X_IO; }
+inline uint8_t srcModule(uint16_t s) { return (uint8_t)((s - SRC_XI) / X_IO); } // 0..6
 
 // ---------------------------------------------------------------- tipos
 enum BlockType : uint8_t
@@ -75,43 +80,52 @@ static const uint8_t BF_PARAM = 0x02;     // aparece en el menú Parámetros ("+
 static const uint8_t BF_BASE_MASK = 0x0C; // base de tiempo: 0 = s, 1 = m, 2 = h
 static const uint8_t BF_BASE_SHIFT = 2;
 
-// Un bloque ocupa 16 bytes en RAM y en la imagen de FRAM.
+// Bloque en RAM. En la FRAM y la SD va con largo variable (encodeProgram).
 struct Block
 {
     uint8_t type;          // BlockType
     uint8_t flags;         // BF_*
-    uint8_t in[MAX_PINS];  // fuentes de las entradas
+    uint16_t in[MAX_PINS]; // fuentes de las entradas
     uint8_t neg;           // bit i = entrada i negada
     uint8_t aux;           // WEEK: días (bit0 = lunes); ALARM: texto y severidad
     int32_t p1;            // parámetro 1 (tiempo, umbral, hora de conexión)
     int32_t p2;            // parámetro 2 (tiempo de pausa, hora de desconexión)
 };
-static_assert(sizeof(Block) == 16, "Block debe ocupar 16 bytes");
 
-// Programa completo. Se guarda tal cual en FRAM y en la SD.
+// Programa completo, tal como se usa en RAM.
 struct Program
 {
     char name[NAME_LEN];
-    uint8_t count;            // bloques usados (B01..Bcount)
-    uint8_t reserved[3];
-    uint8_t q[NUM_Q];         // fuente de cada salida
-    uint8_t m[NUM_M];         // fuente de cada marca
+    uint16_t count;           // bloques usados (B01..Bcount)
+    uint16_t q[NUM_Q];        // fuente de cada salida
+    uint16_t m[NUM_M];        // fuente de cada marca
     uint8_t qNeg;             // bit i = Q(i+1) negada
     uint8_t mNeg;
-    uint8_t reserved2[2];
     Block blocks[MAX_BLOCKS];
     char texts[NUM_TEXTS][TEXT_LEN];
-    // Imagen v2: salidas de los módulos de expansión (1.Q1..7.Q8).
-    uint8_t xq[NUM_X][X_IO];  // fuente de cada salida remota
+    // Salidas de los módulos de expansión (1.Q1..7.Q8).
+    uint16_t xq[NUM_X][X_IO]; // fuente de cada salida remota
     uint8_t xqNeg[NUM_X];     // bit i = salida i+1 del módulo negada
-    uint8_t reserved3;
 };
 
-// Tamaño de la imagen v1 (sin las salidas remotas): se sigue leyendo.
-static const uint16_t PROGRAM_V1_SIZE = (uint16_t)offsetof(Program, xq);
+// Memoria para tablas grandes: PSRAM si hay, si no RAM interna. Devuelve la zona en cero, o nullptr.
+void *bigAlloc(size_t bytes);
+
+// Imagen para FRAM y SD, con largo variable: cada bloque ocupa solo lo que usa (una AND de 2 entradas, 5 a 7 bytes).
+// encodeProgram() devuelve los bytes escritos, o 0 si no entra; con out = nullptr solo los cuenta. decodeProgram() devuelve false si la imagen no es válida.
+size_t encodeProgram(const Program &p, uint8_t out[], size_t size);
+bool decodeProgram(const uint8_t data[], size_t len, Program &p);
+// Imágenes v1 y v2 (hasta alpha.21: 64 bloques de 16 bytes fijos).
+bool decodeLegacyProgram(const uint8_t data[], size_t len, Program &p);
+static const uint16_t LEGACY_V1_SIZE = 1224;
+static const uint16_t LEGACY_V2_SIZE = 1288;
+
+// Orden de evaluación: cada bloque después de sus fuentes; en un lazo, la entrada que lo cierra lee la vuelta anterior.
+// order y state son de MAX_BLOCKS. Devuelve la cantidad de bloques.
+uint16_t evalOrder(const Program &p, uint16_t order[], uint8_t state[]);
 
 // Salida o del programa: 0..7 = Q1..Q8, 8.. = 1.Q1..7.Q8.
-inline uint8_t outSource(const Program &p, uint8_t o)
+inline uint16_t outSource(const Program &p, uint8_t o)
 {
     return o < NUM_Q ? p.q[o] : p.xq[(o - NUM_Q) / X_IO][(o - NUM_Q) % X_IO];
 }
@@ -119,7 +133,7 @@ inline bool outNeg(const Program &p, uint8_t o)
 {
     return o < NUM_Q ? ((p.qNeg >> o) & 1) : ((p.xqNeg[(o - NUM_Q) / X_IO] >> ((o - NUM_Q) % X_IO)) & 1);
 }
-void setOutSource(Program &p, uint8_t o, uint8_t src);
+void setOutSource(Program &p, uint8_t o, uint16_t src);
 void setOutNeg(Program &p, uint8_t o, bool neg);
 // "Q3" o "1.Q3"
 void outName(uint8_t o, char out[], size_t size);
@@ -180,7 +194,7 @@ uint8_t typesInCategory(uint8_t category, uint8_t out[], uint8_t max);
 const char *categoryName(uint8_t category);
 
 // Texto corto de una fuente: "I1", "Q3", "M2", "B05", "hi", "lo", "x".
-void sourceName(uint8_t src, char out[], size_t size);
+void sourceName(uint16_t src, char out[], size_t size);
 
 // Tiempo en ms a partir del valor y la base del bloque.
 uint32_t timeMs(int32_t value, uint8_t base);
@@ -203,10 +217,10 @@ void initBlock(Block &b, uint8_t type);
 
 // Borra el bloque idx y renumera las referencias (las que apuntaban a él
 // quedan abiertas). Devuelve false si idx no existe.
-bool deleteBlock(Program &p, uint8_t idx);
+bool deleteBlock(Program &p, uint16_t idx);
 
-// Agrega un bloque al final. Devuelve su índice o 0xFF si no hay lugar.
-uint8_t addBlock(Program &p, uint8_t type);
+// Agrega un bloque al final. Devuelve su índice o NO_BLOCK si no hay lugar.
+uint16_t addBlock(Program &p, uint8_t type);
 
 // CRC32 (para FRAM y SD).
 uint32_t crc32(const uint8_t *data, size_t len, uint32_t crc = 0);

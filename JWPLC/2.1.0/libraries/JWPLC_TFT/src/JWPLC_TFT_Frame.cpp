@@ -25,13 +25,12 @@
 #include <soc/gdma_channel.h>
 #endif
 
-// Núcleo 1, junto al resto de la pantalla (regla del propietario, 29/12/2026): el 0 queda para el WiFi y su pila de red.
-// Prioridad 1, la misma del loop(): se turnan en vez de que la pantalla lo detenga. Medido en placa cambiando de página con
-// FRAM en el loop(): paro máximo de 17,4 ms con prioridad 2 y 12,7 ms con 1 (A22_9). Mientras el GDMA envía, la tarea
-// duerme. Modbus TCP (3) y el JW-Bus (4) pasan antes.
+// Núcleo 0 (propietario, 29/12/2026, a condición de que el WiFi conserve la prioridad; medido en placa el 30/12): así la
+// pantalla no compite con loop(). Prioridad 1: la pila WiFi y TCP/IP pasan antes; se turna con las tareas de
+// HTTP, MQTT, web y microSD, que también son de prioridad 1. Mientras el GDMA envía, la tarea duerme.
 // Los tres valores se pueden cambiar al compilar, para el banco.
 #ifndef JWPLC_TFT_FRAME_CORE
-#define JWPLC_TFT_FRAME_CORE 1
+#define JWPLC_TFT_FRAME_CORE 0
 #endif
 #ifndef JWPLC_TFT_FRAME_PRIO
 #define JWPLC_TFT_FRAME_PRIO 1

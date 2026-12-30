@@ -2,7 +2,7 @@
 #pragma once
 #include <Arduino.h>
 
-enum : uint8_t { V_BLOQUES, V_BLOQUES_PSRAM, V_LADDER, V_CPP, V_BLOQUES_HOY, V_TOTAL };
+enum : uint8_t { V_BLOQUES, V_BLOQUES_PSRAM, V_LADDER, V_CPP, V_BLOQUES_ANTES, V_TOTAL };
 extern const uint16_t TAMANOS[];
 extern const uint8_t TAMANOS_TOTAL;
 bool versionHay(uint8_t version, uint8_t t);

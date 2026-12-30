@@ -48,7 +48,7 @@ límite puede ser menor.
 
 `jwplcTFT` tiene más prioridad que `loop()` y volvía a tomar el bus antes de que `loop()` corriera [inferido del código].
 `jwplcPanelSPI_yield()` le da el turno a quien espera entre un trozo de imagen y el siguiente. Además, `jwplcTFT` baja de
-prioridad 2 a 1, la del `loop()`, y sigue en el núcleo 1.
+prioridad 2 a 1, la del `loop()`. Desde el 30/12 va en el núcleo 0 (A22_3).
 
 Medido en placa: los paros de `loop()` al cambiar de página bajaron, sin errores de DMA ni de FRAM.
 

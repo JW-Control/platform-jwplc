@@ -34,11 +34,21 @@ TaskHandle_t g_task = nullptr;
 volatile uint32_t g_postSeq = 0;
 portMUX_TYPE g_seqMux = portMUX_INITIALIZER_UNLOCKED;
 
-const uint32_t SCAN_PERIOD_MS = 10;
+#if defined(JWPLC_BASIC_V3)
+const uint32_t FREE_CYCLE_MS = 1; // ciclo libre: pausa entre scans, para que corran loop() y la pantalla
+#else
+const uint32_t FREE_CYCLE_MS = 10; // v2: leer las entradas por I2C toma más
+#endif
+const uint32_t STOP_PERIOD_MS = 10;
 const uint32_t RETAIN_PERIOD_MS = 500;
 
 uint8_t g_lastQ = 0xFF;
-uint64_t g_lastAlarms = 0;
+uint32_t g_alarmSeq = 0;              // último core.engine.alarmSeq() revisado
+uint8_t g_alarmOn[MAX_BLOCKS / 8];     // avisos ya registrados como activos
+uint32_t g_lastScanMs = 0;
+uint32_t g_lastScanUs = 0;
+bool g_scanned = false; // hubo un scan desde que está en RUN
+Retained *g_retained = nullptr;
 char g_alarmCode[5] = ""; // primer aviso activo
 char g_lastErr[6] = "";   // ERR mostrado
 uint32_t g_lastRetainSave = 0;
@@ -56,7 +66,7 @@ uint8_t weekday(uint16_t y, uint8_t m, uint8_t d)
     return (uint8_t)((sunday0 + 6) % 7);
 }
 
-void logEvent(uint8_t code, uint8_t arg)
+void logEvent(uint8_t code, uint16_t arg)
 {
     // Historial común con el HMI (JWPLC_UI_EventLog); la hora la pone el historial.
     core.store.addEvent(code, arg);
@@ -78,27 +88,38 @@ void writeOutputs(uint8_t q)
     }
 }
 
+bool isRetained(const Block &b) { return b.flags & BF_RETAIN; }
+
 void saveRetainedNow()
 {
-    uint32_t values[MAX_BLOCKS];
-    for (uint8_t b = 0; b < MAX_BLOCKS; b++)
+    const Program &p = core.engine.program();
+    memset(g_retained->mask, 0, sizeof(g_retained->mask));
+    uint16_t n = 0;
+    for (uint16_t b = 0; b < p.count && n < RETAIN_MAX; b++)
     {
-        values[b] = core.engine.retained(b);
+        if (isRetained(p.blocks[b]))
+        {
+            g_retained->mask[b >> 3] |= (uint8_t)(1 << (b & 7));
+            g_retained->value[n++] = core.engine.retained(b);
+        }
     }
-    core.store.saveRetained(values);
     core.engine.clearRetainedDirty();
+    core.store.saveRetained(*g_retained);
     g_retainPending = false;
     g_lastRetainSave = millis();
 }
 
 void restoreRetained()
 {
-    uint32_t values[MAX_BLOCKS];
-    if (core.store.loadRetained(values))
+    if (core.store.loadRetained(*g_retained))
     {
-        for (uint8_t b = 0; b < MAX_BLOCKS; b++)
+        uint16_t n = 0;
+        for (uint16_t b = 0; b < MAX_BLOCKS; b++)
         {
-            core.engine.setRetained(b, values[b]);
+            if ((g_retained->mask[b >> 3] >> (b & 7)) & 1)
+            {
+                core.engine.setRetained(b, g_retained->value[n++]);
+            }
         }
     }
 }
@@ -108,6 +129,7 @@ void enterRun()
     core.engine.reset();
     restoreRetained();
     core.testMode = false;
+    g_scanned = false;
     core.mode = MODE_RUN;
     JWPLC_Display.setRunLed(true);
     if (!core.store.config().lastRun)
@@ -128,7 +150,7 @@ void enterStop()
     writeOutputs(0);
     JWPLC_Display.setRunLed(false);
     g_alarmCode[0] = 0;
-    g_lastAlarms = 0;
+    memset(g_alarmOn, 0, sizeof(g_alarmOn));
     if (core.store.config().lastRun)
     {
         core.store.config().lastRun = 0;
@@ -145,8 +167,10 @@ bool validate(const Program &p, char why[], size_t size)
         snprintf(why, size, "Demasiados bloques");
         return false;
     }
-    for (uint8_t b = 0; b < p.count; b++)
+    uint16_t retained = 0;
+    for (uint16_t b = 0; b < p.count; b++)
     {
+        retained += isRetained(p.blocks[b]);
         if (!typeInfo(p.blocks[b].type))
         {
             snprintf(why, size, "B%02u: tipo desconocido", b + 1);
@@ -154,7 +178,7 @@ bool validate(const Program &p, char why[], size_t size)
         }
         for (uint8_t k = 0; k < MAX_PINS; k++)
         {
-            const uint8_t s = p.blocks[b].in[k];
+            const uint16_t s = p.blocks[b].in[k];
             if (srcIsBlock(s) && srcBlock(s) >= p.count)
             {
                 snprintf(why, size, "B%02u: fuente invalida", b + 1);
@@ -164,7 +188,7 @@ bool validate(const Program &p, char why[], size_t size)
     }
     for (uint8_t o = 0; o < NUM_OUT; o++)
     {
-        const uint8_t s = outSource(p, o);
+        const uint16_t s = outSource(p, o);
         if (srcIsBlock(s) && srcBlock(s) >= p.count)
         {
             char n[8];
@@ -172,6 +196,16 @@ bool validate(const Program &p, char why[], size_t size)
             snprintf(why, size, "%s: fuente invalida", n);
             return false;
         }
+    }
+    if (retained > RETAIN_MAX)
+    {
+        snprintf(why, size, "Maximo %u retentivos", (unsigned)RETAIN_MAX);
+        return false;
+    }
+    if (encodeProgram(p, nullptr, 0) > Store::programCapacity())
+    {
+        snprintf(why, size, "El programa no entra en la FRAM");
+        return false;
     }
     return true;
 }
@@ -270,35 +304,35 @@ void doCommand(const QueuedCommand &qc)
     case CMD_APPLY_DRAFT:
     {
         char why[40];
-        if (!validate(core.draft, why, sizeof(why)))
+        if (!validate(core.draft(), why, sizeof(why)))
         {
             setResult(false, why);
             break;
         }
         const bool wasRun = core.mode == MODE_RUN;
-        if (wasRun)
-        {
-            saveRetainedNow();
-        }
-        if (!core.store.saveProgram(core.draft))
+        if (!core.store.saveProgram(core.draft()))
         {
             setResult(false, "No se pudo escribir la FRAM");
             break;
         }
-        core.engine.load(core.draft);
+        if (wasRun)
+        {
+            saveRetainedNow();
+        }
+        core.engine.load(core.draft());
         restoreRetained();
-        logEvent(EV_PROGRAM_SAVED, core.draft.count);
+        logEvent(EV_PROGRAM_SAVED, core.draft().count);
         setResult(true, "Programa guardado en FRAM");
         break;
     }
     case CMD_SET_PARAM:
     {
         core.engine.setParam(a.block, a.p1, a.p2, a.aux);
-        Program &p = core.draft;
+        Program &p = core.draft();
         p = core.engine.program();
         if (core.store.saveProgram(p))
         {
-            logEvent(EV_PARAM, a.block + 1);
+            logEvent(EV_PARAM, (uint16_t)(a.block + 1));
             setResult(true, "Parametro guardado");
         }
         else
@@ -308,23 +342,23 @@ void doCommand(const QueuedCommand &qc)
         break;
     }
     case CMD_ERASE_PROGRAM:
-        clearProgram(core.draft, "Sin nombre");
+        clearProgram(core.draft(), "Sin nombre");
         if (core.mode == MODE_RUN)
         {
             enterStop();
         }
-        core.store.saveProgram(core.draft);
+        core.store.saveProgram(core.draft());
         core.store.clearRetained();
-        core.engine.load(core.draft);
+        core.engine.load(core.draft());
         logEvent(EV_PROGRAM_ERASED, 0);
         setResult(true, "Programa borrado");
         break;
     case CMD_LOAD_DEMO:
-        demoProgram(core.draft, core.demo);
-        core.store.saveProgram(core.draft);
+        demoProgram(core.draft(), core.demo);
+        core.store.saveProgram(core.draft());
         core.store.clearRetained();
-        core.engine.load(core.draft);
-        logEvent(EV_PROGRAM_SAVED, core.draft.count);
+        core.engine.load(core.draft());
+        logEvent(EV_PROGRAM_SAVED, core.draft().count);
         setResult(true, "Programa de ejemplo cargado");
         break;
     case CMD_SD_SAVE:
@@ -347,17 +381,21 @@ void doCommand(const QueuedCommand &qc)
         break;
     case CMD_SD_LOAD:
     {
-        Program p;
-        if (!core.store.sdLoad(a.text, p))
+        Program *loaded = (Program *)bigAlloc(sizeof(Program));
+        char why[40] = "Archivo invalido";
+        if (loaded == nullptr || !core.store.sdLoad(a.text, *loaded) || !validate(*loaded, why, sizeof(why)))
         {
-            setResult(false, "Archivo invalido");
+            free(loaded);
+            setResult(false, why);
             break;
         }
         if (core.mode == MODE_RUN)
         {
             enterStop();
         }
-        core.draft = p;
+        core.draft() = *loaded;
+        free(loaded);
+        const Program &p = core.draft();
         core.store.saveProgram(p);
         core.store.clearRetained();
         core.engine.load(p);
@@ -481,32 +519,79 @@ void updateAlarms()
     {
         logEvent(xs == XS_ONLINE ? EV_X_ONLINE : (xs == XS_WRONG ? EV_X_WRONG : EV_X_OFFLINE), (uint8_t)(xm + 1));
     }
-    const uint64_t a = core.mode == MODE_RUN ? core.engine.alarms() : 0;
-    if (a == g_lastAlarms)
+    const bool run = core.mode == MODE_RUN;
+    if (!run || core.engine.alarmSeq() == g_alarmSeq)
     {
         showErr(g_alarmCode);
         return;
     }
-    const uint64_t changed = a ^ g_lastAlarms;
-    for (uint8_t b = 0; b < MAX_BLOCKS; b++)
-    {
-        if ((changed >> b) & 1)
-        {
-            logEvent(((a >> b) & 1) ? EV_ALARM_ON : EV_ALARM_OFF, b + 1);
-        }
-    }
-    g_lastAlarms = a;
-    // "A" + número del primer aviso activo.
+    g_alarmSeq = core.engine.alarmSeq();
+    // Aviso de la pantalla: "A" + número del primer aviso activo.
     g_alarmCode[0] = 0;
-    for (uint8_t b = 0; b < MAX_BLOCKS; b++)
+    for (uint16_t b = 0; b < MAX_BLOCKS; b++)
     {
-        if ((a >> b) & 1)
+        const bool on = core.engine.alarm(b);
+        const uint8_t bit = (uint8_t)(1 << (b & 7));
+        if (on != (bool)(g_alarmOn[b >> 3] & bit))
         {
-            snprintf(g_alarmCode, sizeof(g_alarmCode), "A%02u", b + 1);
-            break;
+            g_alarmOn[b >> 3] ^= bit;
+            logEvent(on ? EV_ALARM_ON : EV_ALARM_OFF, (uint16_t)(b + 1));
+        }
+        if (on && !g_alarmCode[0])
+        {
+            snprintf(g_alarmCode, sizeof(g_alarmCode), "A%02u", (unsigned)(b + 1));
         }
     }
     showErr(g_alarmCode);
+}
+
+uint32_t cyclePeriod()
+{
+    const uint8_t ms = core.store.config().cycleMs;
+    return ms ? ms : FREE_CYCLE_MS;
+}
+
+void scanOnce()
+{
+    g_lastScanMs = millis();
+    const uint32_t t0 = micros();
+    if (g_scanned && t0 - g_lastScanUs > core.scanGapUsMax)
+    {
+        core.scanGapUsMax = t0 - g_lastScanUs;
+    }
+    g_lastScanUs = t0;
+    g_scanned = true;
+    for (uint8_t x = 0; x < NUM_X; x++)
+    {
+        core.engine.setRemoteInputs(x, core.expansion.inputs(x));
+    }
+    const uint8_t fm = core.forceMask;
+    const uint8_t raw = JWPLC_readInputs();
+    core.rawIn = raw;
+    const uint8_t in = (uint8_t)((raw & ~fm) | (core.forceVal & fm));
+    core.engine.scan(in, millis(), clockNow());
+    writeOutputs(core.engine.outputs());
+    for (uint8_t x = 0; x < NUM_X; x++)
+    {
+        core.expansion.setOutputs(x, core.engine.remoteOutputs(x));
+    }
+    const uint32_t us = micros() - t0;
+    core.scanUsLast = us;
+    if (us > core.scanUsMax)
+    {
+        core.scanUsMax = us;
+    }
+    core.scanUsAvg = core.scanCount == 0 ? us : (core.scanUsAvg * 15 + us) / 16;
+    core.scanCount = core.scanCount + 1;
+}
+
+// Entre los trozos de una escritura larga en la FRAM, para que guardar un programa grande no atrase el scan.
+void scanIfDue()
+{
+    if (g_task != nullptr && core.mode == MODE_RUN && millis() - g_lastScanMs >= cyclePeriod())
+    {
+        scanOnce();
+    }
 }
 
 void task(void *)
@@ -522,30 +607,7 @@ void task(void *)
 
         if (core.mode == MODE_RUN)
         {
-            const uint32_t t0 = micros();
-            for (uint8_t x = 0; x < NUM_X; x++)
-            {
-                core.engine.setRemoteInputs(x, core.expansion.inputs(x));
-            }
-            const uint8_t fm = core.forceMask;
-            const uint8_t raw = JWPLC_readInputs();
-            core.rawIn = raw;
-            const uint8_t in = (uint8_t)((raw & ~fm) | (core.forceVal & fm));
-            core.engine.scan(in, millis(), clockNow());
-            writeOutputs(core.engine.outputs());
-            for (uint8_t x = 0; x < NUM_X; x++)
-            {
-                core.expansion.setOutputs(x, core.engine.remoteOutputs(x));
-            }
-            const uint32_t us = micros() - t0;
-            core.scanUsLast = us;
-            if (us > core.scanUsMax)
-            {
-                core.scanUsMax = us;
-            }
-            core.scanUsAvg = core.scanCount == 0 ? us : (core.scanUsAvg * 15 + us) / 16;
-            core.scanCount = core.scanCount + 1;
-
+            scanOnce();
             if (core.engine.retainedDirty())
             {
                 g_retainPending = true;
@@ -580,7 +642,19 @@ void task(void *)
         {
             JWPLC_Display.goIdle();
         }
-        vTaskDelayUntil(&last, pdMS_TO_TICKS(SCAN_PERIOD_MS));
+        const bool run = core.mode == MODE_RUN;
+        if (run && core.store.config().cycleMs == 0 && FREE_CYCLE_MS == 1)
+        {
+            vTaskDelay(1);
+            last = xTaskGetTickCount();
+        }
+        else if (xTaskDelayUntil(&last, pdMS_TO_TICKS(run ? cyclePeriod() : STOP_PERIOD_MS)) == pdFALSE)
+        {
+            // El scan tardó más que el ciclo: esa vuelta sale más larga y el ciclo sigue desde aquí, sin ráfagas para
+            // recuperar. La pausa deja correr a loop() y la pantalla.
+            vTaskDelay(1);
+            last = xTaskGetTickCount();
+        }
     }
 }
 } // namespace
@@ -679,17 +753,28 @@ bool JWPLC_RuntimeClass::begin()
     }
     core.framOk = core.store.begin();
 
-    Program p;
-    bool have = core.framOk && core.store.loadProgram(p);
-    if (have && _demoReplace)
+    core.draftMem = (Program *)bigAlloc(sizeof(Program));
+    g_retained = (Retained *)bigAlloc(sizeof(Retained));
+    if (core.draftMem == nullptr || g_retained == nullptr || !core.engine.begin())
     {
-        // loadDemo(): la FRAM tiene otro programa -> se reemplaza por el ejemplo.
-        Program d;
-        demoProgram(d, core.demo);
-        have = strncmp(p.name, d.name, NAME_LEN) == 0;
+        free(core.draftMem);
+        free(g_retained);
+        core.draftMem = nullptr;
+        g_retained = nullptr;
+        return false; // sin memoria
     }
-    if (!have)
+    core.store.between = scanIfDue;
+
+    Program &p = core.draft();
+    bool have = core.framOk && core.store.loadProgram(p);
+    char name[NAME_LEN] = "";
+    if (_demoReplace || !have)
     {
+        // loadDemo(): si la FRAM tiene otro programa, se reemplaza por el ejemplo.
+        if (have)
+        {
+            memcpy(name, p.name, sizeof(name));
+        }
         if (_demoIfEmpty)
         {
             demoProgram(p, core.demo);
@@ -698,14 +783,17 @@ bool JWPLC_RuntimeClass::begin()
         {
             clearProgram(p, "Sin nombre");
         }
-        if (core.framOk)
+        if (have && strncmp(p.name, name, NAME_LEN) == 0)
+        {
+            core.store.loadProgram(p); // ya era ese: se conserva tal cual
+        }
+        else if (core.framOk)
         {
             core.store.saveProgram(p);
             core.store.clearRetained();
         }
     }
     core.engine.load(p);
-    core.draft = p;
     logEvent(EV_POWER_ON, 0);
     core.expansion.begin(core.store);
 
@@ -745,6 +833,20 @@ void JWPLC_RuntimeClass::stop()
     post(CMD_STOP);
 }
 
+void JWPLC_RuntimeClass::setCycle(uint8_t ms)
+{
+    if (core.store.config().cycleMs != ms)
+    {
+        core.store.config().cycleMs = ms > 100 ? 100 : ms;
+        post(CMD_SAVE_CONFIG);
+    }
+}
+
+uint8_t JWPLC_RuntimeClass::cycle() const
+{
+    return core.store.config().cycleMs;
+}
+
 bool JWPLC_RuntimeClass::isRunning() const
 {
     return core.mode == MODE_RUN;
@@ -755,23 +857,23 @@ bool JWPLC_RuntimeClass::input(uint8_t number) const
     return number >= 1 && number <= NUM_I && ((core.engine.inputs() >> (number - 1)) & 1);
 }
 
-bool JWPLC_RuntimeClass::block(uint8_t number) const
+bool JWPLC_RuntimeClass::block(uint16_t number) const
 {
-    return number >= 1 && core.engine.blockOut((uint8_t)(number - 1));
+    return number >= 1 && core.engine.blockOut((uint16_t)(number - 1));
 }
 
-float JWPLC_RuntimeClass::blockSeconds(uint8_t number) const
+float JWPLC_RuntimeClass::blockSeconds(uint16_t number) const
 {
     if (number < 1)
     {
         return 0.0f;
     }
-    return core.engine.elapsedMs((uint8_t)(number - 1), millis()) / 1000.0f;
+    return core.engine.elapsedMs((uint16_t)(number - 1), millis()) / 1000.0f;
 }
 
-int32_t JWPLC_RuntimeClass::counter(uint8_t number) const
+int32_t JWPLC_RuntimeClass::counter(uint16_t number) const
 {
-    return number >= 1 ? core.engine.count((uint8_t)(number - 1)) : 0;
+    return number >= 1 ? core.engine.count((uint16_t)(number - 1)) : 0;
 }
 
 void JWPLC_RuntimeClass::setHMI(const JWPLC_UIField fields[], uint8_t count, uint8_t pages)
@@ -794,7 +896,7 @@ bool JWPLC_RuntimeClass::marker(uint8_t number) const
     return number >= 1 && number <= NUM_M && ((core.engine.markers() >> (number - 1)) & 1);
 }
 
-uint8_t JWPLC_RuntimeClass::blockCount() const
+uint16_t JWPLC_RuntimeClass::blockCount() const
 {
-    return core.engine.program().count;
+    return core.engine.blockCount();
 }

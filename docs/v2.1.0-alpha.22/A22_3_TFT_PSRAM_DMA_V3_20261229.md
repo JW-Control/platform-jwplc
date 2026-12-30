@@ -20,7 +20,7 @@ igual. Eso lo resuelve la comparación del punto 2.
 ## 2. Cómo funciona (`JWPLC_TFT_Frame.h/.cpp`)
 
 1. TFT_eSPI dibuja en un búfer RGB565 de 320×240 en PSRAM. Ninguna escritura toca el bus.
-2. Una segunda copia guarda lo que el panel ya muestra. La tarea `jwplcTFT` (núcleo 1, prioridad 1) compara las filas
+2. Una segunda copia guarda lo que el panel ya muestra. La tarea `jwplcTFT` (núcleo 0, prioridad 1) compara las filas
    tocadas y arma rectángulos solo con lo distinto.
 3. Cada rectángulo pasa a un búfer de RAM interna de 8 KB y sale por GDMA a 80 MHz: 0,82 ms de bus como máximo. La
    CPU queda libre y entre rectángulos entra la FRAM, que comparte el SPI3.
@@ -57,7 +57,7 @@ en su período. Un dibujo hecho desde el propio `loop()` no se parte.
 
 ## Núcleo y prioridades
 
-La tarea de pantalla `jwplcTFT` va en el núcleo 1 por decisión del propietario, con la misma prioridad que `loop()` (1).
+La tarea de pantalla `jwplcTFT` va en el núcleo 0 desde el 30/12 (antes en el 1), con prioridad 1: por debajo de la pila WiFi y TCP/IP, y sin competir con `loop()`.
 
 En la v3 el DataLog y el montaje de la microSD van en la tarea `jwplcSD` (núcleo 0, prioridad 1, pila de 6 KB): el driver SDMMC
 consulta la tarjeta sin dormir mientras esta graba, y dentro de la tarea del sistema eso detenía `loop()`. Las operaciones del

@@ -3,8 +3,6 @@
 #include "src/generated.hpp"
 #include <JWPLC_Runtime.h>
 #include <rt/RtEngine.h>
-#include <esp_heap_caps.h>
-#include <new>
 
 const uint16_t TAMANOS[] = {32, 64, 128, 256, 400, 512, 800};
 const uint8_t TAMANOS_TOTAL = sizeof(TAMANOS) / sizeof(TAMANOS[0]);
@@ -12,9 +10,9 @@ static constexpr uint16_t CELDAS = 200;
 static constexpr uint8_t MARCHA[4] = {0, 3, 4, 5}; // I1, I4, I5, I6: cada grupo de 16 celdas arranca con la suya
 
 // ------------------------------------------------------------------------------------------------ bloques
-static jwancho::Engine g_interna;
-static jwancho::Engine *g_psram = nullptr;
-static jwrt::Engine g_hoy; // el motor publicado, hasta 64
+static jwrt::Engine g_interna, g_psram;
+static bool g_hayPsram = false;
+static jwancho::Engine g_antes; // el motor de antes (bloque por bloque), ensanchado a 800 para comparar
 
 namespace jwancho
 {
@@ -117,29 +115,21 @@ static uint32_t cpp(uint16_t bloques, uint8_t in, uint32_t ms)
 // ------------------------------------------------------------------------------------------------
 bool versionHay(uint8_t version, uint8_t t)
 {
-    if (version == V_BLOQUES_PSRAM) return g_psram != nullptr;
-    return version != V_BLOQUES_HOY || TAMANOS[t] <= 64;
+    if (version == V_BLOQUES_PSRAM) return g_hayPsram;
+    return true;
 }
 
 void programaIniciar(uint8_t t)
 {
-    if (g_psram == nullptr)
-    {
-        void *m = heap_caps_malloc(sizeof(jwancho::Engine), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (m != nullptr) g_psram = new (m) jwancho::Engine();
-    }
-    auto *ancho = (jwancho::Program *)heap_caps_malloc(sizeof(jwancho::Program), MALLOC_CAP_8BIT);
-    if (ancho == nullptr) { Serial.println("ERROR: sin memoria"); return; }
-    armar<jwancho::Program, jwancho::Block, uint16_t>(*ancho, TAMANOS[t], jwancho::SRC_I, jwancho::SRC_B, jwancho::SRC_HI);
-    g_interna.load(*ancho);
-    if (g_psram != nullptr) g_psram->load(*ancho);
-    free(ancho);
-    if (TAMANOS[t] <= 64)
-    {
-        static jwrt::Program hoy;
-        armar<jwrt::Program, jwrt::Block, uint8_t>(hoy, TAMANOS[t], jwrt::SRC_I, jwrt::SRC_B, jwrt::SRC_HI);
-        g_hoy.load(hoy);
-    }
+    if (!g_hayPsram) g_hayPsram = psramFound() && g_psram.begin(true);
+    static jwancho::Program *antes = (jwancho::Program *)jwrt::bigAlloc(sizeof(jwancho::Program));
+    static jwrt::Program *nuevo = (jwrt::Program *)jwrt::bigAlloc(sizeof(jwrt::Program));
+    if (antes == nullptr || nuevo == nullptr) { Serial.println("ERROR: sin memoria"); return; }
+    armar<jwancho::Program, jwancho::Block, uint16_t>(*antes, TAMANOS[t], jwancho::SRC_I, jwancho::SRC_B, jwancho::SRC_HI);
+    armar<jwrt::Program, jwrt::Block, uint16_t>(*nuevo, TAMANOS[t], jwrt::SRC_I, jwrt::SRC_B, jwrt::SRC_HI);
+    g_antes.load(*antes);
+    if (!g_interna.load(*nuevo)) Serial.println("ERROR: sin memoria interna");
+    if (g_hayPsram) g_psram.load(*nuevo);
     ladderIniciar(t);
     memset(g_t, 0, sizeof(g_t));
     memset(g_s, 0, sizeof(g_s));
@@ -149,11 +139,11 @@ uint32_t programaCorrer(uint8_t t, uint8_t version, uint8_t in, uint32_t ms)
 {
     switch (version)
     {
-    case V_BLOQUES: return correrBloques(g_interna, jwancho::SRC_B, TAMANOS[t], in, ms);
-    case V_BLOQUES_PSRAM: return correrBloques(*g_psram, jwancho::SRC_B, TAMANOS[t], in, ms);
+    case V_BLOQUES: return correrBloques(g_interna, jwrt::SRC_B, TAMANOS[t], in, ms);
+    case V_BLOQUES_PSRAM: return correrBloques(g_psram, jwrt::SRC_B, TAMANOS[t], in, ms);
     case V_LADDER: return ladder(t, in, ms);
     case V_CPP: return cpp(TAMANOS[t], in, ms);
-    default: return correrBloques(g_hoy, jwrt::SRC_B, TAMANOS[t], in, ms);
+    default: return correrBloques(g_antes, jwancho::SRC_B, TAMANOS[t], in, ms);
     }
 }
 
@@ -162,9 +152,8 @@ static bool enInterna(const void *p) { return (uintptr_t)p >= 0x3F000000UL; }
 
 void programaMemoria()
 {
-    Serial.printf("MEMORIA | BLOQUES %s %u B | BLOQUES_PSRAM %s %u B | LADDER %s %u B (los 7) | CPP %s %u B\n",
-                  enInterna(&g_interna) ? "interna" : "PSRAM", (unsigned)sizeof(g_interna),
-                  g_psram == nullptr ? "no hay" : enInterna(g_psram) ? "interna" : "PSRAM", (unsigned)sizeof(g_interna),
-                  enInterna(&g_plc) ? "interna" : "PSRAM", (unsigned)sizeof(g_plc),
+    Serial.printf("MEMORIA | BLOQUES interna %u B | BLOQUES_PSRAM %s | BLOQUES_ANTES %s %u B | LADDER %s %u B (los 7) | CPP %s %u B\n",
+                  (unsigned)jwrt::Engine::memoryBytes(), g_hayPsram ? "PSRAM" : "no hay", enInterna(&g_antes) ? "interna" : "PSRAM",
+                  (unsigned)sizeof(g_antes), enInterna(&g_plc) ? "interna" : "PSRAM", (unsigned)sizeof(g_plc),
                   enInterna(g_t) ? "interna" : "PSRAM", (unsigned)(sizeof(g_t) + sizeof(g_s)));
 }

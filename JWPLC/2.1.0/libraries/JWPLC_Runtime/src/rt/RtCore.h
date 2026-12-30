@@ -51,7 +51,7 @@ enum Command : uint8_t
 
 struct CommandArgs
 {
-    uint8_t block;
+    uint16_t block;
     uint8_t aux;
     uint8_t flags;
     int32_t p1;
@@ -70,7 +70,8 @@ struct Core
     XFound xFound[X_FOUND_MAX];
     volatile uint8_t xFoundCount = 0;
     volatile int8_t xLastModule = -1; // módulo agregado o vinculado por la última orden
-    Program draft;          // copia de trabajo del editor (solo la UI)
+    Program *draftMem = nullptr; // la reserva JWPLC_Runtime.begin(), en PSRAM si hay
+    Program &draft() { return *draftMem; } // copia de trabajo del editor (solo la UI)
 
     volatile uint8_t mode = MODE_STOP;
     volatile bool framOk = false;
@@ -85,6 +86,7 @@ struct Core
     volatile uint32_t scanCount = 0;
     volatile uint32_t scanUsLast = 0;
     volatile uint32_t scanUsMax = 0;
+    volatile uint32_t scanGapUsMax = 0; // mayor tiempo entre el inicio de dos scans
     volatile uint32_t scanUsAvg = 0; // media móvil
 
     // Resultado de la última orden.

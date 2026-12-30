@@ -70,7 +70,7 @@ las salidas.
 | `I1`…`I8` | entradas I0.0…I0.7 del equipo |
 | `Q1`…`Q8` | salidas Q0.0…Q0.7 del equipo |
 | `M1`…`M8` | marcas: memorias internas para unir partes del programa |
-| `B01`…`B64` | salida de cada bloque |
+| `B01`…`B800` | salida de cada bloque (hasta `B64` en el v2) |
 | `1.I1`…, `1.Q1`… | E/S de un módulo de expansión con ID 1 (ver `JWPLC_Expansion`) |
 
 ### Bloques disponibles
@@ -249,6 +249,8 @@ void loop()
 | Función | Qué hace |
 |---|---|
 | `begin()` | arranca el Runtime: la pantalla USER y las salidas Q pasan a ser suyas |
+| `setCycle(ms)` | ciclo fijo de 1 a 100 ms; `0` (de fábrica) = libre, cada vuelta empieza al terminar la anterior |
+| `cycle()` | ciclo guardado; `0` = libre |
 | `loadDemoIfEmpty(true)` | carga la «Demo feria» si la FRAM no tiene programa |
 | `loadDemoIfEmpty(true, demo)` | lo mismo con otro programa de ejemplo |
 | `loadDemo(demo)` | reemplaza el programa por un ejemplo (si ya es ese, no hace nada) |

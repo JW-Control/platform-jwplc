@@ -1,4 +1,4 @@
-// GENERADO por ancho.mjs desde JWPLC_Runtime/src/rt/RtEngine.h: no editar.
+// Motor anterior del Runtime (125f34b7), solo para comparar tiempos; viene de rt/RtEngine.h: no editar.
 // Motor del Runtime: evalúa el programa una vez por scan.
 //
 // - Orden de evaluación topológico, calculado al cargar. Un lazo (salida que

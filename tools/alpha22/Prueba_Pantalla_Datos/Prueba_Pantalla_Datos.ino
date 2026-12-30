@@ -20,7 +20,7 @@
   Linea: DATOS | caso | vueltas por segundo | costo % frente a QUIETA | us de CPU por actualizacion | paro maximo us |
          vueltas > 1 ms | envios | pixeles
 
-  Nucleo de la pantalla: compilar con -DJWPLC_TFT_FRAME_CORE=0 o 1.
+  Nucleo de la pantalla: 0 de fabrica; para comparar, compilar con -DJWPLC_TFT_FRAME_CORE=1.
   WiFi: con prueba_wifi_cred.h (git lo ignora; PRUEBA_WIFI_RED y PRUEBA_WIFI_CLAVE), RED_LENTA va por WiFi y durante todos
   los casos hay un servidor de eco UDP en el puerto 5005. Solo en placas con la antena puesta.
 */
@@ -39,7 +39,7 @@ static WiFiUDP g_udp;
 #endif
 
 #ifndef JWPLC_TFT_FRAME_CORE
-#define JWPLC_TFT_FRAME_CORE 1
+#define JWPLC_TFT_FRAME_CORE 0
 #endif
 
 static const uint32_t CASO_MS = 10000;
