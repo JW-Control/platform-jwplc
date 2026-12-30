@@ -7,7 +7,8 @@
 
   Líneas (115200), tiempos en microsegundos:
     TARJETA | MHz pedidos | MHz reales | bits | tamaño
-    CRUDO   | lectura de sectores sin sistema de archivos: la velocidad del bus
+    FAT     | MHz | KB por bloque (cluster) con que se formateó la tarjeta: ninguna transferencia de archivo pasa de ahí
+    CRUDO   | KB por lectura | lectura de sectores sin sistema de archivos: la velocidad del bus
     VEL     | MHz | acción | KB | parte KB | memoria | abrir | transferir | cerrar | total | KB/s   (promedio)
     MAX     | igual que VEL, con la ronda más lenta
   Acción: NUEVO crea el archivo; ENCIMA reescribe uno existente (no reserva espacio); LEE lo lee.
@@ -15,6 +16,7 @@
 */
 #include <SD_MMC.h>
 #include <esp_heap_caps.h>
+#include <ff.h>
 #include <sdmmc_cmd.h>
 
 #ifndef RONDAS
@@ -99,16 +101,31 @@ static void caso(int mhz, Accion a, size_t bytes, size_t parte, bool psram)
 
 static void crudo(int mhz, sdmmc_card_t *c)
 {
-    const size_t sectores = PARTE_MAX / 512;
-    uint32_t us = 0;
-    uint8_t fallas = 0;
-    for (uint8_t i = 0; i < 32; i++)
+    static const uint8_t KB[] = {4, 8, 16, 32};
+    for (uint8_t kb : KB)
     {
-        const uint32_t t0 = micros();
-        if (sdmmc_read_sectors(c, g_ram, 65536 + i * sectores, sectores) != ESP_OK) fallas++;
-        us += micros() - t0;
+        const size_t sectores = kb * 2;
+        const uint16_t veces = 1024 / kb;
+        uint32_t us = 0;
+        uint16_t fallas = 0;
+        for (uint16_t i = 0; i < veces; i++)
+        {
+            const uint32_t t0 = micros();
+            if (sdmmc_read_sectors(c, g_ram, 65536 + i * sectores, sectores) != ESP_OK) fallas++;
+            us += micros() - t0;
+        }
+        Serial.printf("CRUDO | %d | %u | %lu KB/s | fallas=%u\n", mhz, kb, (unsigned long)(1024ULL * 1000000ULL / us), fallas);
     }
-    Serial.printf("CRUDO | %d | %lu KB/s | fallas=%u\n", mhz, (unsigned long)((uint64_t)PARTE_MAX * 32 * 1000000ULL / 1024 / us), fallas);
+}
+
+static void bloque(int mhz)
+{
+    FATFS *fs = nullptr;
+    DWORD libres = 0;
+    if (f_getfree("0:", &libres, &fs) == FR_OK && fs != nullptr)
+        Serial.printf("FAT | %d | %u KB por bloque\n", mhz, (unsigned)(fs->csize / 2));
+    else
+        Serial.printf("FAT | %d | ERROR\n", mhz);
 }
 
 // Cada byte se compara después de escribir a esta velocidad: subir los MHz no sirve si llegan datos malos.
@@ -136,6 +153,7 @@ static void velocidad(int mhz)
     sdmmc_card_t *c = Mirar::tarjeta();
     Serial.printf("TARJETA | %d | %.2f | %u | %llu MB | %s\n", mhz, c->real_freq_khz / 1000.0f, 1u << c->log_bus_width,
                   SD_MMC.cardSize() / 1048576ULL, c->cid.name);
+    bloque(mhz);
     crudo(mhz, c);
     static const size_t TAM[] = {1024, 16384, MAXIMO};
     for (size_t bytes : TAM)
