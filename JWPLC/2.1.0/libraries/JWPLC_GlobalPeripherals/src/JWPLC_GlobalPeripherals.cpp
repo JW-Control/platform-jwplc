@@ -551,9 +551,17 @@ namespace JWPLCSD
     }
 }
 
+#if JWPLC_HAS_SD && JWPLC_SD_USES_SDMMC
+static bool startSdTask();
+#endif
+
 extern "C" bool jwplcSDBeginCallback(void)
 {
-    return initSD();
+    const bool ready = initSD();
+#if JWPLC_HAS_SD && JWPLC_SD_USES_SDMMC && !defined(JWPLC_RECOVERY_BUILD) // la recuperación graba directo
+    startSdTask(); // antes de setup(): asi ya la primera escritura del sketch se graba por detras
+#endif
+    return ready;
 }
 
 #if JWPLC_HAS_SD
@@ -571,21 +579,22 @@ static void sdServiceTask(void *)
     }
 }
 
-extern "C" void jwplcDataLogTickCallback(void)
+static bool startSdTask()
 {
     static bool started = false;
     static bool failed = false;
 
-    if (started)
-    {
-        return;
-    }
-    if (!failed)
+    if (!started && !failed)
     {
         started = xTaskCreatePinnedToCore(sdServiceTask, "jwplcSD", 6144, nullptr, 1, nullptr, 0) == pdPASS;
         failed = !started;
     }
-    if (!started)
+    return started;
+}
+
+extern "C" void jwplcDataLogTickCallback(void)
+{
+    if (!startSdTask())
     {
         JWPLC_SD.serviceDataLogs(); // sin RAM para la tarea: se atiende aqui, como en la v2
     }

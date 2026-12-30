@@ -25,6 +25,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include <esp_system.h>
 
 extern TaskHandle_t loopTaskHandle; // main.cpp del core
 #endif
@@ -2990,12 +2991,29 @@ uint32_t JW_SD::failedWrites() const
 
 bool JW_SD::canWriteBehind() const
 {
-    // Solo loop(), y solo si otra tarea ya atiende esta tarjeta (empieza después de setup()): si no, nadie grabaría.
+    // Solo setup() y loop(), y solo si otra tarea ya atiende esta tarjeta (v2: empieza después de setup()): si no, nadie grabaría.
     return _serviceTask != nullptr && loopTaskHandle != nullptr && xTaskGetCurrentTaskHandle() == loopTaskHandle;
+}
+
+// Reinicio por programa (ESP.restart(), OTA): antes se graba lo pendiente, con un límite por si la tarjeta falla.
+static JW_SD *s_writeBehindCard = nullptr;
+
+static void finishWritesBeforeRestart()
+{
+    for (uint16_t ms = 0; ms < 3000 && s_writeBehindCard->writesPending(); ++ms)
+    {
+        vTaskDelay(1);
+    }
 }
 
 std::shared_ptr<JW_SDWriter> JW_SD::startWriter(const char *path, bool append)
 {
+    if (s_writeBehindCard == nullptr)
+    {
+        s_writeBehindCard = this;
+        esp_register_shutdown_handler(finishWritesBeforeRestart);
+    }
+
     auto writer = std::make_shared<JW_SDWriter>();
     if (!writer->allocate())
     {

@@ -353,13 +353,14 @@ archivo.close();
 ```
 
 En el JWPLC Basic, `open()`, `print()`, `write()` y `close()` llamados desde `loop()` dejan los datos en RAM y vuelven
-enseguida; el package los graba en la tarjeta por detrás. En `setup()` se graba directo.
+enseguida; el package los graba en la tarjeta por detrás. En la v3 también dentro de `setup()`; en la v2, `setup()`
+graba directo.
 
 - `flush()` espera hasta que los datos estén grabados. Úsalo si tu programa necesita esa confirmación:
   `archivo.getWriteError()` es distinto de 0 si no se pudieron grabar.
 - `JWPLC_SD.writesPending()` dice si aún falta grabar algo y `JWPLC_SD.failedWrites()` cuenta los archivos que no se
   pudieron grabar desde el arranque. Sin tarjeta, `open()` falla como siempre.
-- Si se corta la energía antes de grabar, se pierde lo que estaba en RAM.
+- Si se corta la energía antes de grabar, se pierde lo que estaba en RAM. Con `ESP.restart()` o una OTA, primero se graba.
 - Al abrir un archivo para leer, o al usar `exists()`, `remove()` o `rename()`, primero se graba lo pendiente.
 - Si la carpeta no existe, se crea.
 - En RAM caben 256 KB por archivo en la v3 y 4 KB en la v2. Si no caben, `write()` espera a la tarjeta.
