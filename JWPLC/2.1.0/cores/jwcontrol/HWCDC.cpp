@@ -78,7 +78,7 @@ static esp_err_t
 }
 
 // JWPLC: a veces una respuesta por USB no salía hasta que el sketch escribía otra: el dato quedaba en el búfer sin
-// ninguna interrupción pendiente que lo sacara. Dos caminos llevan a eso, y cada uno se cuenta al recuperarlo:
+// ninguna interrupción pendiente que lo sacara (la otra causa eran los paquetes de 64, ver abajo). Dos caminos llevan a eso, y cada uno se cuenta al recuperarlo:
 //  - jwplcUsbAvisos: la PC recoge el paquete justo entre mirar el FIFO y borrar el aviso IN_EMPTY; se borraba el nuevo.
 //  - jwplcUsbCortes: isPlugged() da false por un instante (cuenta los SOF por tick y se atrasa con la flash ocupada).
 extern "C" {
@@ -123,7 +123,9 @@ static void hw_cdc_isr_handler(void *arg) {
       usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
       portEXIT_CRITICAL_ISR(&tx_mux);
       size_t queued_size = 0;
-      uint8_t *queued_buff = (uint8_t *)xRingbufferReceiveUpToFromISR(tx_ring_buf, &queued_size, 64);
+      // JWPLC: 63 y no 64. Un paquete de 64 bytes justos no cierra la transferencia: si es el último, la PC no lo entrega
+      // hasta que llega otro (ver txfifo_flush() en usb_serial_jtag_ll.h). Medido en placa.
+      uint8_t *queued_buff = (uint8_t *)xRingbufferReceiveUpToFromISR(tx_ring_buf, &queued_size, 63);
       // If the hardware fifo is available, write in it. Otherwise, do nothing.
       if (queued_buff != NULL) {  //Although tx_queued_bytes may be larger than 0. We may have interrupt before xRingbufferSend() was called.
         //Copy the queued buffer into the TX FIFO
