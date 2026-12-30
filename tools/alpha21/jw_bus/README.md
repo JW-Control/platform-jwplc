@@ -90,7 +90,7 @@ A 500 kbps, JW-Bus gana entre 1,35 y 4 veces. La ganancia sale de una sola trama
 | DIDO | 11,211 ms | 4,640 ms (×2,42) | 2,461 ms (×4,56) |
 
 Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del ESP32 en cada pregunta-respuesta
-(~250 µs), no los bytes. Detalle en `docs/v2.1.0-alpha.21/A21_JW_BUS_BANCO_Y_PLAN_20261214.md` §4.4 y reporte en
+(~250 µs), no los bytes. Detalle en `jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.21/jw-bus/A21_JW_BUS_BANCO_Y_PLAN_20261214.md` §4.4 y reporte en
 `A21_JW_BUS_REPORTE_JEFE_20261214.md`.
 
 ## Cambios del 2026-12-15
@@ -181,7 +181,7 @@ Con un solo esclavo, CHAIN es el mejor caso. El límite real es la latencia del 
 Opciones: `-DJWB_ISR=1` (esclavo), `-DJWB_TRAMA=1` (trama v1, requiere `JWB_ISR=1` en el esclavo),
 `-DJWB_MASTER_ISR=1` (maestro). Script del último lote: `pc/jwb_maestro_isr.sh`.
 
-Qué es cada lote, qué cuenta cada contador y dónde están los logs: `docs/v2.1.0-alpha.21/A21_JW_BUS_REPORTE_JEFE_20261214.md`
+Qué es cada lote, qué cuenta cada contador y dónde están los logs: `jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.21/jw-bus/A21_JW_BUS_REPORTE_JEFE_20261214.md`
 §9.1. Detalle técnico: plan §6.
 
 ## JWC17: servidor Modbus TCP en tarea propia (rama `v2.1.0-alpha.21/JWPLC-Sim/feature/modbus-tcp-tarea`)
@@ -192,4 +192,4 @@ fuente en esa rama. Opciones del maestro (con `JWB_FULL=1`): `JWB_TCP_TAREA=1`, 
 `JWB_TCP_TAREA_PRIO` (2), `JWB_COHERENCIA=1|2` (FC16/FC03 sobre HR1000..1015, con o sin candado) y
 `JWB_LOOP_BLOQUEO_MS` / `JWB_LOOP_BLOQUEO_CADA_MS` (loop() pesado a propósito). PC: `pc/jwb_tcp_coherencia.py` y
 `pc/jwb_jwc17.sh <prefijo>` (pasos a–h de 120 s, `JWB_PASOS=l` para los 30 min), que compila `JWPLC_ModbusTCP` desde
-el repo en todos los pasos. Plan y resultados: `docs/v2.1.0-alpha.21/A21_JWC17_MODBUS_TCP_TAREA_20261216.md`.
+el repo en todos los pasos. Plan y resultados: `jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.21/jw-bus/A21_JWC17_MODBUS_TCP_TAREA_20261216.md`.

@@ -2,7 +2,7 @@
 // Hace de JWPLC_Recovery hasta la F1: se graba con esptool en la factory (0x2F0000 en la tabla de F0; hoy 0x390000) y sirve para comprobar
 // que el bootloader cae aquí cuando app0 no es válido o un programa nuevo no se valida.
 // Monitor serie 115200. Órdenes: i = info, a = arrancar app0 como lo hará la recuperación,
-// r = reiniciar. Guía: docs/v2.1.0-alpha.21/A21_TCP_F0_PARTICIONES_20261208.md
+// r = reiniciar. Guía: jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.21/modbus-tcp/A21_TCP_F0_PARTICIONES_20261208.md
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_ota_ops.h>

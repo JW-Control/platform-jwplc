@@ -82,10 +82,10 @@ existentes) e incluya MENU integrado con la botonera.
 
 1. **Bus SPI compartido.** Todo acceso TFT/W5500/SD/FRAM pasa por el mutex
    JWPLC. Nada de dibujar en cada tick lo que es estático; nada de leer SD
-   desde callbacks de dibujo. Ver evidencia en `docs/v2.1.0-alpha.14/A14_3_*`.
+   desde callbacks de dibujo. Ver evidencia en `jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.14/` (A14_3_*).
 2. **Dirty refresh.** La TFT sólo redibuja lo que cambió. Marcos, títulos y
    gráfica estática se dibujan al entrar a la página (dirty refresh de
-   `JWPLC_Display`, ver `docs/v2.1.0-alpha.14/A14_3_HMI_DIRTY_ON_DEMAND_STRONG_PASS_20260913.md`).
+   `JWPLC_Display`, ver `jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.14/pantalla-tft-hmi/A14_3_HMI_DIRTY_ON_DEMAND_STRONG_PASS_20260913.md`).
 3. **No exponer TFT_eSPI al usuario.** La API pública es `JWPLC_TFT`,
    `JWPLC_Display` y `JWPLC_UI`.
 4. **Librerías `precompiled=full`.** Cambiar `.h/.cpp` de una librería
@@ -122,6 +122,11 @@ existentes) e incluya MENU integrado con la botonera.
 - Archivos fijos por alpha: `ALPHA<N>_PLAN.md` y `ALPHA<N>_STATUS.md`
   (plantilla `knowledge/global/templates/LIVING_STATUS_TEMPLATE.md`).
 - Gates: `A<N>_<id>_<TEMA>_<YYYYMMDD>.md` (ej. `A15_1_CODEGEN_COMPILE_20261020.md`).
+- **Resultados de pruebas: solo en el repo privado (regla del propietario, 29/12/2026).** Mediciones, benchmarks,
+  logs, CSV, gates con números y traspasos van a `jwplc-dev-mcp`, `knowledge/projects/platform-jwplc/banco/`
+  (carpeta del alpha y grupo; la v3 en `banco/v3/`). Aquí sólo quedan el manual, `PRE_RELEASE.md`, `releases/`,
+  `ALPHA<N>_PLAN.md`, `ALPHA<N>_STATUS.md` (con la conclusión y un enlace, sin tablas de medición) y los
+  documentos de diseño o protocolo que citan las librerías. Ver `docs/HISTORIAL_DE_PRUEBAS.md`.
 - Estados como bloques de flags:
 
   ```text
