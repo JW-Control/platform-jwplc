@@ -3,7 +3,7 @@
 // pero con una ventana de 15 s y la orden «c» para caerse antes de validarse.
 // Monitor serie 115200. Órdenes: i = info, c = abort() (sólo antes de validar),
 // f = volver a la factory (anticipo de la entrada a recuperación de la F2), r = reiniciar.
-// Guía: docs/v2.1.0-alpha.21/A21_TCP_F0_PARTICIONES_20261208.md
+// Guía: jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.21/modbus-tcp/A21_TCP_F0_PARTICIONES_20261208.md
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_ota_ops.h>

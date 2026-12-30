@@ -3,7 +3,7 @@
 //   TS_NODE_PROJECT=tsconfig.json TS_NODE_TRANSPILE_ONLY=1 TS_NODE_COMPILER_OPTIONS='{"module":"commonjs"}' \
 //     npx ts-node -r tsconfig-paths/register <platform>/tools/alpha21/rtu_sensores/s0-editor-harness.ts \
 //     <platform>/openplc-editor-installers/v4.2.7/vpp
-// Resultado esperado: docs/v2.1.0-alpha.21/A21_RTU_S0_EDITOR_MANIFEST_20261210.md
+// Resultado esperado: jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.21/modbus-rtu-rs485/A21_RTU_S0_EDITOR_MANIFEST_20261210.md
 import { readFileSync } from 'fs'
 import { join } from 'path'
 

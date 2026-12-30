@@ -495,11 +495,11 @@ tools/jwplc-hmi-designer/
 
 ```text
 docs/v2.1.0-alpha.11/ALPHA11_STATUS.md
-docs/v2.1.0-alpha.11/ALPHA11_CLOSURE_CHECKLIST.md
-docs/v2.1.0-alpha.11/ALPHA11_BUILD_BENCHMARK.md
+jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.11/cierre-y-traspasos/ALPHA11_CLOSURE_CHECKLIST.md
+jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.11/compilacion-y-package/ALPHA11_BUILD_BENCHMARK.md
 docs/v2.1.0-alpha.11/ALPHA11_HMI_DESIGNER_ARCHITECTURE.md
-docs/v2.1.0-alpha.11/A11_6_DESKTOP_INTEGRATION_GATE.md
-docs/v2.1.0-alpha.11/A11_6_ICON_TASKBAR_GATE.md
+jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.11/pantalla-tft-hmi/A11_6_DESKTOP_INTEGRATION_GATE.md
+jwplc-dev-mcp (privado) knowledge/projects/platform-jwplc/banco/alpha.11/pantalla-tft-hmi/A11_6_ICON_TASKBAR_GATE.md
 ```
 
 ## Estado final Alpha11

@@ -5,6 +5,8 @@
 # preservados localmente durante las mediciones y no deben entrar al repositorio.
 /tools/build-speed-benchmark/*-work/
 /tools/build-speed-benchmark/results/
+/tools/mblock-poc/results/
+/tools/modbus-tcp-benchmark/results/
 
 # Overlay local generado durante los pilotos de core precompilado P2.
 # La configuracion definitiva debe vivir en boards.txt, no en boards.local.txt.
