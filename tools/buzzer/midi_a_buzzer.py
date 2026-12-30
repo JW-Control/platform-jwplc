@@ -162,7 +162,13 @@ def repartir(notas, melodia=None, rejilla=10):
             sonando.append(por_inicio[p])
             p += 1
         sonando = [n for n in sonando if n["b"] > a]
-        activas = sonando
+        # Misma nota dos veces (p. ej. tras --subir-graves): queda la más fuerte.
+        unicas = {}
+        for x in sonando:
+            if x["nota"] not in unicas or x["vel"] > unicas[x["nota"]]["vel"] or (
+                    x["vel"] == unicas[x["nota"]]["vel"] and x["id"] in previo):
+                unicas[x["nota"]] = x
+        activas = list(unicas.values())
         voz = [None] * VOCES
         if activas:
             es_mel = melodia if melodia else (lambda n: True)

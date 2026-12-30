@@ -271,6 +271,25 @@ namespace
             g.mixKey[i] = 0;
     }
 
+    // Ecualización para el buzzer magnético (QMB-09B-03: 74 a 77 dB entre 200 Hz
+    // y 2 kHz, con picos en ~560 Hz, ~950 Hz y 2,7 kHz). Ganancia Q8 (256 = 1):
+    // baja las notas que caen en un pico y sube un poco las graves, que el
+    // buzzer apenas mueve. Sin flotantes: se usa fuera de la interrupción.
+    uint32_t eqGain(uint16_t f)
+    {
+        if (f < 200)
+            return 360;
+        if (f < 260)
+            return 300;
+        if (f >= 500 && f <= 630)
+            return 180; // pico de ~560 Hz
+        if (f >= 850 && f <= 1060)
+            return 180; // pico de ~950 Hz
+        if (f >= 2200)
+            return 130; // resonancia de 2,7 kHz
+        return 256;
+    }
+
     // Amplitud por voz: la misma fundamental que tone() con ese volumen
     // (onda de duty v/1024), sin pasarse del 100 % al sumar las voces.
     void mixSet(const uint16_t *freqs, uint8_t n)
@@ -285,15 +304,40 @@ namespace
             g.mixKey[i] = i < n ? freqs[i] : 0;
 
         const float a = sinf((float)M_PI * (float)(g.volume > 255 ? 255 : g.volume) / 1024.0f) * (float)MIX_FULL;
-        uint32_t amp = (uint32_t)(a + 0.5f);
-        if (n > 0 && amp * n > MIX_FULL)
-            amp = MIX_FULL / n;
+        const uint32_t amp = (uint32_t)(a + 0.5f);
+        uint32_t per[NV] = {0, 0, 0, 0};
+        uint32_t sum = 0;
+        // Dos voces con la misma nota sumarían el doble de fuerza: cuenta una sola.
+        uint8_t distintas = 0;
+        for (uint8_t i = 0; i < n && i < NV; i++)
+        {
+            bool repetida = false;
+            for (uint8_t j = 0; j < i; j++)
+                repetida = repetida || freqs[j] == freqs[i];
+            if (!repetida)
+                distintas++;
+        }
+        // Compensa cuántas notas suenan juntas para que una nota sola no se oiga
+        // mucho más débil que un acorde de 4 (ni el acorde, de golpe, más fuerte).
+        static const uint16_t POR_NOTAS[NV + 1] = {256, 440, 315, 256, 230};
+        const uint32_t k = POR_NOTAS[distintas > NV ? NV : distintas];
+        for (uint8_t i = 0; i < n && i < NV; i++)
+        {
+            bool repetida = false;
+            for (uint8_t j = 0; j < i; j++)
+                repetida = repetida || freqs[j] == freqs[i];
+            per[i] = repetida ? 0 : (((amp * eqGain(freqs[i])) >> 8) * k) >> 8;
+            sum += per[i];
+        }
+        if (sum > MIX_FULL) // la suma no pasa del 100 %: se escalan todas igual
+            for (uint8_t i = 0; i < NV; i++)
+                per[i] = (per[i] * MIX_FULL) / sum;
         for (uint8_t i = 0; i < NV; i++)
         {
             if (i < n && freqs[i] > 0)
             {
                 g_mix.inc[i] = (uint32_t)(((uint64_t)freqs[i] << 32) / MIX_SAMPLE_HZ);
-                g_mix.amp[i] = amp;
+                g_mix.amp[i] = per[i];
             }
             else
             {
@@ -471,8 +515,15 @@ namespace
                 next = t;
         };
 
-        // ¿Mezcla? Solo con dos o más notas: una sola sale como tone(), igual que siempre.
-        bool useMix = g.mode == JWPLC_BUZZER_MIX && n >= 2;
+        // ¿Mezcla? Con dos o más notas, y también con una sola si es de una melodía:
+        // así la melodía no cambia de timbre ni de fuerza al pasar de acorde a nota
+        // sola (tone() es un pulso angosto, mucho más rico en armónicos que la
+        // cuadrada de la mezcla). tone()/beep() sueltos siguen saliendo como siempre.
+        // En los silencios de la melodía la mezcla sigue encendida con todo en 0
+        // (no se reconfigura el LEDC en cada nota).
+        bool useMix = g.mode == JWPLC_BUZZER_MIX && (n >= 2 || (g.melody && !g.fx));
+        if (n == 0 && !g.mixOn)
+            useMix = false;
 #if !JWPLC_BUZZER_MIX_HW && !defined(JWSIM_HAS_PWM_VOICES)
         useMix = false; // simulador sin mezcla: arpegio
 #endif
