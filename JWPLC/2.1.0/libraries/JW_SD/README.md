@@ -342,10 +342,36 @@ Advertencia:
 
 ---
 
-## Leer o guardar un archivo completo sin detener `loop()` — alpha.22
+## Guardar sin detener `loop()` — alpha.22
 
-`open()`, `print()` y `read()` esperan a la tarjeta en esa misma línea. Para que `loop()` siga trabajando usa
-`JWPLCFileJob`: deja el pedido y el package lo hace por partes.
+Se usan las funciones de siempre:
+
+```cpp
+JWPLCFile archivo = JWPLC_SD.open("/produccion.csv", FILE_APPEND);
+archivo.println("lote 15,ok");
+archivo.close();
+```
+
+En el JWPLC Basic, `open()`, `print()`, `write()` y `close()` llamados desde `loop()` dejan los datos en RAM y vuelven
+enseguida; el package los graba en la tarjeta por detrás. En `setup()` se graba directo.
+
+- `flush()` espera hasta que los datos estén grabados. Úsalo si tu programa necesita esa confirmación:
+  `archivo.getWriteError()` es distinto de 0 si no se pudieron grabar.
+- `JWPLC_SD.writesPending()` dice si aún falta grabar algo y `JWPLC_SD.failedWrites()` cuenta los archivos que no se
+  pudieron grabar desde el arranque. Sin tarjeta, `open()` falla como siempre.
+- Si se corta la energía antes de grabar, se pierde lo que estaba en RAM.
+- Al abrir un archivo para leer, o al usar `exists()`, `remove()` o `rename()`, primero se graba lo pendiente.
+- Si la carpeta no existe, se crea.
+- En RAM caben 256 KB por archivo en la v3 y 4 KB en la v2. Si no caben, `write()` espera a la tarjeta.
+- Hasta 4 archivos a la vez se guardan así. Desde otras tareas, o con un objeto `JW_SD` propio, se guarda directo.
+
+Leer con `open()` y `read()` espera a la tarjeta en esa línea: unos 3,5 ms para 1 KB y 9 ms para 16 KB en la v3. Mientras
+espera siguen las entradas, la pantalla y las comunicaciones internas.
+
+## Archivos muy grandes: `JWPLCFileJob` — alpha.22
+
+Opcional. Para leer un archivo grande sin que `loop()` espere, `JWPLCFileJob` deja el pedido y avisa cuando terminó.
+También guarda y reemplaza un archivo completo de forma más segura ante un corte.
 
 ```cpp
 JWPLCFileJob receta;

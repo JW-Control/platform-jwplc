@@ -76,7 +76,9 @@ Simulados pasan, pero el simulador no cobra tiempo de CPU: los tiempos válidos 
   (`jwplcSetLoopService()`, cada 1 ms). Lo demás ya va en tareas propias. El Modbus TCP copia sus tablas solo en el borde de
   cada vuelta, para no cambiar variables a mitad del programa.
 - `JWPLC_Cycle.setMinimum(ms)`: ciclo mínimo de `loop()`, apagado de fábrica.
-- `JWPLCFileJob` (JW_SD): lee, guarda o agrega a un archivo completo por partes. v3: 4 KB por vuelta en la tarea `jwplcSD`
+- microSD con las funciones de siempre: desde `loop()`, `JWPLCFile` guarda por detrás (cola circular en RAM y la
+  tarea de la microSD). Se eligió no aplazar la lectura: devolver vacío mientras carga haría creer que el archivo está vacío.
+- `JWPLCFileJob` (JW_SD), opcional para archivos grandes: lee, guarda o agrega a un archivo completo por partes. v3: 4 KB por vuelta en la tarea `jwplcSD`
   (núcleo 0, prioridad 1); v2: 1 KB por vuelta en la tarea del sistema, porque comparte el SPI.
 - En la v2 los dos primeros se activan al regenerar el core precompilado, en el cierre de la alpha.
 - Banco: `tools/alpha22/Prueba_microSD_Pedidos`. Estado: simulado y compilado en v2 y v3; falta la placa.

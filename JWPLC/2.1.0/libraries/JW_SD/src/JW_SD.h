@@ -4,11 +4,13 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <SD.h>
+#include <memory>
 #if defined(JWPLC_BASIC_V3)
 #include <SD_MMC.h> // v3: microSD por SDMMC (A22)
 #endif
 
 class JW_SD;
+struct JW_SDWriter; // archivo que se guarda por detrás (JW_SD.cpp)
 
 // =====================================================
 // Resultado / error interno
@@ -83,6 +85,10 @@ struct JW_SDDataLogStatus
 // JWPLCFile envuelve un File nativo y ejecuta lock/unlock del bus
 // alrededor de operaciones comunes. Esto permite usar microSD en un
 // bus SPI compartido con TFT, FRAM, Ethernet, etc.
+//
+// En loop(), un archivo abierto con FILE_WRITE o FILE_APPEND se guarda por detrás: write(), print() y close()
+// dejan los datos en RAM y la tarea de la microSD los graba. flush() espera a que estén en la tarjeta. Leer, y cualquier
+// otra función del archivo, primero espera lo pendiente.
 
 class JWPLCFile : public Stream
 {
@@ -130,9 +136,15 @@ public:
     File &native();
 
 private:
+    friend class JW_SD;
+    friend class JWPLCDataLog;
+
     File _file;
     JW_SD *_owner;
+    std::shared_ptr<JW_SDWriter> _writer;
 
+    size_t writeDirect(const uint8_t *buffer, size_t size);
+    void settle(); // espera lo pendiente y sigue con el archivo nativo
     bool lock();
     void unlock();
 };
@@ -452,6 +464,10 @@ public:
     void serviceFileJobs();
     bool fileJobsPending() const;
 
+    // Archivos que print(), write() y close() dejaron pendientes, y cuántos no se pudieron grabar desde el arranque.
+    bool writesPending() const;
+    uint32_t failedWrites() const;
+
     // Herramientas avanzadas de bloqueo manual.
     // Normalmente no son necesarias si se usa JWPLCFile.
     bool lock(uint32_t timeoutMs);
@@ -520,6 +536,21 @@ private:
     JWPLCFileJob *volatile _jobActive = nullptr;
     JWPLCFileJob *volatile _jobFirst = nullptr;
 
+    static constexpr uint8_t MAX_WRITERS = 4; // el siguiente archivo abierto a la vez se guarda directo
+    std::shared_ptr<JW_SDWriter> _writers[MAX_WRITERS];
+    void *volatile _serviceTask = nullptr;
+    volatile bool _servicing = false;
+    volatile uint32_t _failedWrites = 0;
+    uint32_t _writerOrder = 0;
+
+    bool canWriteBehind() const;
+    std::shared_ptr<JW_SDWriter> startWriter(const char *path, bool append);
+    void serviceWriters();
+    bool stepWriter(JW_SDWriter &writer);
+    void waitWriters();
+    JWPLCFile openDirect(const char *path, const char *mode);
+
+    void stepFileJob();
     void enqueueFileJob(JWPLCFileJob &job);
     void cancelFileJob(JWPLCFileJob &job);
 

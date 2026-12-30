@@ -567,7 +567,7 @@ static void sdServiceTask(void *)
     for (;;)
     {
         JWPLC_SD.serviceDataLogs();
-        vTaskDelay(JWPLC_SD.fileJobsPending() ? 1 : pdMS_TO_TICKS(10));
+        vTaskDelay((JWPLC_SD.fileJobsPending() || JWPLC_SD.writesPending()) ? 1 : pdMS_TO_TICKS(10));
     }
 }
 

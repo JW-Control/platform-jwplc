@@ -2,6 +2,7 @@
 
 ## 2.1.0-alpha.22
 
+- `print()`, `write()` y `close()` desde `loop()` graban por detrás, sin detener el programa. `flush()` confirma.
 - Agrega `JWPLCFileJob`: leer, guardar o agregar a un archivo completo sin detener `loop()`.
 
 ## 1.0.2

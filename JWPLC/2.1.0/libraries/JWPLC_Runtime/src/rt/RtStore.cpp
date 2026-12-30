@@ -465,8 +465,10 @@ bool Store::sdSave(const Program &p, char path[], size_t size)
                      crc32((const uint8_t *)&p, sizeof(p)), 0};
     const bool ok = f.write((const uint8_t *)&h, sizeof(h)) == sizeof(h) &&
                     f.write((const uint8_t *)&p, sizeof(p)) == sizeof(p);
+    f.flush(); // confirma que quedó en la tarjeta antes de avisar «guardado»
+    const bool stored = ok && f.getWriteError() == 0;
     f.close();
-    return ok;
+    return stored;
 }
 
 uint8_t Store::sdList(char names[][NAME_LEN + 4], uint8_t max)
@@ -563,8 +565,10 @@ bool Store::sdExportEvents(char path[], size_t size)
                  eventText(e), e.arg, (unsigned long)e.uptimeS);
         f.println(line);
     }
+    f.flush();
+    const bool stored = f.getWriteError() == 0;
     f.close();
-    return true;
+    return stored;
 }
 
 } // namespace jwrt

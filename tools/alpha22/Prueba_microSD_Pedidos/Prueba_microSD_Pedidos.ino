@@ -2,7 +2,8 @@
   Prueba_microSD_Pedidos (banco, JWPLC Basic v2 y v3)
 
   Guarda y lee archivos de 1, 16 y 256 KB de tres formas, con un DataLog activo:
-    DIRECTO  JWPLC_SD.open() + write()/read() dentro de loop()
+    DIRECTO  JWPLC_SD.open() + write()/read() + close() dentro de loop(). GUARDA es lo que espera el sketch, y GRABADO,
+             lo que tarda la tarjeta por detras mientras loop() sigue
     PEDIDO   JWPLCFileJob: loop() sigue dando vueltas
     SINCOPIA JWPLCFileJob.writeFrom(): igual, sin copiar el arreglo al pedir
   No mueve salidas. Usa solo /p_dir.bin, /p_ped.bin y /p_log.txt.
@@ -91,9 +92,16 @@ void loop()
         const bool ok = f && f.write(g_datos, tam) == tam;
         f.close();
         informe("DIRECTO", "GUARDA", ok, -1);
+        g_paso = 7;
+        break;
+    }
+    case 7:
+    {
+        if (JWPLC_SD.writesPending()) break; // la tarjeta termina por detras
+        informe("DIRECTO", "GRABADO", JWPLC_SD.failedWrites() == 0, -1);
         memset(g_datos, 0, tam);
         empezar();
-        f = JWPLC_SD.open("/p_dir.bin", FILE_READ);
+        JWPLCFile f = JWPLC_SD.open("/p_dir.bin", FILE_READ);
         const bool leido = f && f.read(g_datos, tam) == tam;
         f.close();
         medirVuelta();

@@ -11,6 +11,8 @@
   1. comprueba tarjeta/estado;
   2. agrega una línea a /taller.txt;
   3. vuelve a leer el archivo por Serial.
+
+  Guardar no detiene loop(): print() y close() dejan los datos en RAM y el package los graba por detrás.
 */
 
 

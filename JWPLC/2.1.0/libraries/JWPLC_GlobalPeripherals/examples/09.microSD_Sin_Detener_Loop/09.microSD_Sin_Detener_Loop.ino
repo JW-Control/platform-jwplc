@@ -3,8 +3,8 @@
 
   Lee y guarda archivos completos en la microSD mientras loop() sigue trabajando.
 
-  JWPLC_SD.open() y print() esperan a la tarjeta en esa misma línea. JWPLCFileJob solo deja el
-  pedido: el package lo hace por partes y done() avisa cuando terminó.
+  Opción avanzada. Para guardar bastan open(), print() y close(), que ya no detienen loop(). Leer con
+  open() sí espera a la tarjeta: con archivos grandes, JWPLCFileJob deja el pedido y done() avisa.
 
   Este ejemplo:
   1. al arrancar pide leer /receta.txt; si no existe, la crea;

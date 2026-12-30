@@ -19,10 +19,112 @@
 #define JW_SD_FS SD
 #endif
 
+#include <atomic>
+
 #if defined(ESP32)
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
+
+extern TaskHandle_t loopTaskHandle; // main.cpp del core
 #endif
+
+// =====================================================
+// Guardado por detrás
+// =====================================================
+
+static portMUX_TYPE s_fileJobMux = portMUX_INITIALIZER_UNLOCKED;
+#define JW_SD_JOBS_ENTER() portENTER_CRITICAL(&s_fileJobMux)
+#define JW_SD_JOBS_EXIT() portEXIT_CRITICAL(&s_fileJobMux)
+
+#if defined(JWPLC_BASIC_V3)
+static constexpr size_t WRITER_CHUNK = 4096;
+static constexpr size_t WRITER_SIZES[] = {262144, 65536}; // PSRAM
+#else
+static constexpr size_t WRITER_CHUNK = 1024; // va en la tarea del sistema y toma el SPI compartido
+#endif
+static constexpr size_t WRITER_MIN_SIZE = 4096;
+
+// Cola circular de un productor (la tarea de loop()) y un consumidor (la tarea de la microSD): sin mutex.
+struct JW_SDWriter
+{
+    String path;
+    bool append = false;
+    uint32_t order = 0;
+
+    File file;
+    uint32_t generation = 0;
+    bool opened = false;
+
+    uint8_t *data = nullptr;
+    uint8_t *chunk = nullptr;
+    size_t capacity = 0;
+    size_t head = 0;
+    size_t tail = 0;
+    std::atomic<size_t> count{0};
+
+    std::atomic<bool> flushing{false};  // pedido de flush(); la tarea lo borra al cumplirlo
+    std::atomic<bool> closing{false};
+    std::atomic<bool> releasing{false}; // grabar lo pendiente y dejar el archivo abierto a quien lo pidió
+    std::atomic<bool> failed{false};
+    std::atomic<bool> finished{false};  // la tarea ya no lo toca
+
+    ~JW_SDWriter()
+    {
+        free(data);
+        free(chunk);
+    }
+
+    bool allocate()
+    {
+#if defined(JWPLC_BASIC_V3)
+        chunk = static_cast<uint8_t *>(heap_caps_malloc(WRITER_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        if (chunk == nullptr)
+        {
+            return false;
+        }
+        for (size_t size : WRITER_SIZES)
+        {
+            data = static_cast<uint8_t *>(ps_malloc(size));
+            if (data != nullptr)
+            {
+                capacity = size;
+                return true;
+            }
+        }
+#endif
+        data = static_cast<uint8_t *>(malloc(WRITER_MIN_SIZE));
+        capacity = data != nullptr ? WRITER_MIN_SIZE : 0;
+        return data != nullptr;
+    }
+
+    size_t push(const uint8_t *buffer, size_t size)
+    {
+        size_t accepted = 0;
+        while (accepted < size && !failed && !finished)
+        {
+            const size_t space = capacity - count;
+            if (space == 0)
+            {
+                delay(1); // cola llena: se espera a la tarjeta
+                continue;
+            }
+            size_t part = size - accepted;
+            part = part < space ? part : space;
+            part = part < capacity - head ? part : capacity - head;
+            memcpy(data + head, buffer + accepted, part);
+            head = (head + part) % capacity;
+            count += part;
+            accepted += part;
+        }
+        return accepted;
+    }
+
+    bool pending() const
+    {
+        return !finished && (!opened || count > 0 || flushing || closing || releasing);
+    }
+};
 
 // =====================================================
 // JWPLCFile
@@ -40,6 +142,10 @@ JWPLCFile::JWPLCFile(File file, JW_SD *owner)
 
 JWPLCFile::operator bool() const
 {
+    if (_writer)
+    {
+        return !_writer->failed;
+    }
     return (bool)_file;
 }
 
@@ -61,25 +167,57 @@ void JWPLCFile::unlock()
     }
 }
 
+void JWPLCFile::settle()
+{
+    if (!_writer)
+    {
+        return;
+    }
+    _writer->releasing = true;
+    while (!_writer->finished)
+    {
+        delay(1);
+    }
+    _file = _writer->file;
+    if (_writer.use_count() <= 2)
+    {
+        _writer->file = File(); // nadie más lo usa: así se cierra al soltar este objeto
+    }
+    _writer.reset();
+}
+
 size_t JWPLCFile::write(uint8_t value)
 {
-    if (!_file)
-    {
-        return 0;
-    }
-
-    if (!lock())
-    {
-        return 0;
-    }
-
-    size_t written = _file.write(value);
-    unlock();
-
-    return written;
+    return write(&value, 1);
 }
 
 size_t JWPLCFile::write(const uint8_t *buffer, size_t size)
+{
+    if (!_writer)
+    {
+        return writeDirect(buffer, size);
+    }
+    if (buffer == nullptr || size == 0)
+    {
+        return 0;
+    }
+    const bool released = _writer->finished && !_writer->failed; // otra copia de este archivo ya pasó al modo directo
+    // Con la cola chica (v2) y más datos de los que caben, esperar por partes tardaría más que grabar directo.
+    const bool tooBig = _writer->capacity <= WRITER_MIN_SIZE && size > _writer->capacity - _writer->count;
+    if (released || (tooBig && !_writer->failed))
+    {
+        settle();
+        return writeDirect(buffer, size);
+    }
+    const size_t written = _writer->push(buffer, size);
+    if (written != size)
+    {
+        setWriteError();
+    }
+    return written;
+}
+
+size_t JWPLCFile::writeDirect(const uint8_t *buffer, size_t size)
 {
     if (!_file || buffer == nullptr || size == 0)
     {
@@ -125,6 +263,7 @@ size_t JWPLCFile::write(const uint8_t *buffer, size_t size)
 
 int JWPLCFile::available()
 {
+    settle();
     if (!_file)
     {
         return 0;
@@ -143,6 +282,7 @@ int JWPLCFile::available()
 
 int JWPLCFile::read()
 {
+    settle();
     if (!_file)
     {
         return -1;
@@ -161,6 +301,7 @@ int JWPLCFile::read()
 
 size_t JWPLCFile::read(uint8_t *buffer, size_t size)
 {
+    settle();
     if (!_file || buffer == nullptr || size == 0)
     {
         return 0;
@@ -181,6 +322,7 @@ size_t JWPLCFile::read(uint8_t *buffer, size_t size)
 
 int JWPLCFile::peek()
 {
+    settle();
     if (!_file)
     {
         return -1;
@@ -199,6 +341,20 @@ int JWPLCFile::peek()
 
 void JWPLCFile::flush()
 {
+    if (_writer && !_writer->finished)
+    {
+        _writer->flushing = true;
+        while (_writer->flushing && !_writer->finished)
+        {
+            delay(1);
+        }
+        if (_writer->failed)
+        {
+            setWriteError();
+        }
+        return;
+    }
+    settle();
     if (!_file)
     {
         return;
@@ -215,6 +371,16 @@ void JWPLCFile::flush()
 
 void JWPLCFile::close()
 {
+    if (_writer)
+    {
+        if (!_writer->finished)
+        {
+            _writer->closing = true;
+            _writer.reset();
+            return;
+        }
+        settle();
+    }
     if (!_file)
     {
         return;
@@ -231,6 +397,7 @@ void JWPLCFile::close()
 
 bool JWPLCFile::seek(uint32_t pos)
 {
+    settle();
     if (!_file)
     {
         return false;
@@ -249,6 +416,7 @@ bool JWPLCFile::seek(uint32_t pos)
 
 uint32_t JWPLCFile::position()
 {
+    settle();
     if (!_file)
     {
         return 0;
@@ -267,6 +435,7 @@ uint32_t JWPLCFile::position()
 
 uint32_t JWPLCFile::size()
 {
+    settle();
     if (!_file)
     {
         return 0;
@@ -285,6 +454,7 @@ uint32_t JWPLCFile::size()
 
 bool JWPLCFile::isDirectory()
 {
+    settle();
     if (!_file)
     {
         return false;
@@ -303,6 +473,7 @@ bool JWPLCFile::isDirectory()
 
 const char *JWPLCFile::name()
 {
+    settle();
     if (!_file)
     {
         return "";
@@ -352,6 +523,7 @@ JWPLCFile JWPLCFile::openNextFile(uint8_t mode)
 
 void JWPLCFile::rewindDirectory()
 {
+    settle();
     if (!_file)
     {
         return;
@@ -368,6 +540,7 @@ void JWPLCFile::rewindDirectory()
 
 File &JWPLCFile::native()
 {
+    settle();
     return _file;
 }
 
@@ -906,6 +1079,8 @@ uint64_t JW_SD::cardSize()
 
 bool JW_SD::exists(const char *path)
 {
+    waitWriters();
+
     if (!_ready || path == nullptr)
     {
         setError(JW_SD_ERR_NOT_READY);
@@ -926,6 +1101,8 @@ bool JW_SD::exists(const char *path)
 
 bool JW_SD::mkdir(const char *path)
 {
+    waitWriters();
+
     if (!_ready || path == nullptr)
     {
         setError(JW_SD_ERR_NOT_READY);
@@ -946,6 +1123,8 @@ bool JW_SD::mkdir(const char *path)
 
 bool JW_SD::rmdir(const char *path)
 {
+    waitWriters();
+
     if (!_ready || path == nullptr)
     {
         setError(JW_SD_ERR_NOT_READY);
@@ -966,6 +1145,8 @@ bool JW_SD::rmdir(const char *path)
 
 bool JW_SD::remove(const char *path)
 {
+    waitWriters();
+
     if (!_ready || path == nullptr)
     {
         setError(JW_SD_ERR_NOT_READY);
@@ -986,6 +1167,8 @@ bool JW_SD::remove(const char *path)
 
 bool JW_SD::rename(const char *pathFrom, const char *pathTo)
 {
+    waitWriters();
+
     if (!_ready || pathFrom == nullptr || pathTo == nullptr)
     {
         setError(JW_SD_ERR_NOT_READY);
@@ -1009,11 +1192,24 @@ bool JW_SD::rename(const char *pathFrom, const char *pathTo)
     return ok;
 }
 
-#if defined(ESP32)
 JWPLCFile JW_SD::open(const char *path, const char *mode)
-#else
-JWPLCFile JW_SD::open(const char *path, uint8_t mode)
-#endif
+{
+    if (_ready && path != nullptr && path[0] == '/' && path[1] != '\0' && mode != nullptr && canWriteBehind() &&
+        (strcmp(mode, FILE_WRITE) == 0 || strcmp(mode, FILE_APPEND) == 0))
+    {
+        JWPLCFile file(File(), this);
+        file._writer = startWriter(path, mode[0] == 'a');
+        if (file._writer)
+        {
+            setError(JW_SD_OK);
+            return file;
+        }
+    }
+    waitWriters();
+    return openDirect(path, mode);
+}
+
+JWPLCFile JW_SD::openDirect(const char *path, const char *mode)
 {
     if (!_ready || path == nullptr)
     {
@@ -1045,6 +1241,8 @@ File JW_SD::openNative(const char *path, const char *mode)
 File JW_SD::openNative(const char *path, uint8_t mode)
 #endif
 {
+    waitWriters();
+
     if (!_ready || path == nullptr)
     {
         setError(JW_SD_ERR_NOT_READY);
@@ -1889,7 +2087,7 @@ bool JWPLCDataLog::openFile()
 
 #if defined(ESP32)
     _file =
-        _storage->open(
+        _storage->openDirect(
             _path,
             FILE_APPEND);
 #else
@@ -2698,15 +2896,6 @@ void JWPLCDataLog::setError(
 // JWPLCFileJob
 // =====================================================
 
-#if defined(ESP32)
-static portMUX_TYPE s_fileJobMux = portMUX_INITIALIZER_UNLOCKED;
-#define JW_SD_JOBS_ENTER() portENTER_CRITICAL(&s_fileJobMux)
-#define JW_SD_JOBS_EXIT() portEXIT_CRITICAL(&s_fileJobMux)
-#else
-#define JW_SD_JOBS_ENTER() noInterrupts()
-#define JW_SD_JOBS_EXIT() interrupts()
-#endif
-
 // Bytes por vuelta de servicio. v3: tarea propia y tarjeta sin bus compartido.
 // v2: va en la tarea del sistema y toma el SPI compartido, por eso la parte es más chica.
 #if defined(JWPLC_BASIC_V3)
@@ -2782,7 +2971,223 @@ bool JW_SD::fileJobsPending() const
     return _jobActive != nullptr || _jobFirst != nullptr;
 }
 
+bool JW_SD::writesPending() const
+{
+    bool pending = false;
+    JW_SD_JOBS_ENTER();
+    for (const auto &writer : _writers)
+    {
+        pending = pending || (writer && writer->pending());
+    }
+    JW_SD_JOBS_EXIT();
+    return pending;
+}
+
+uint32_t JW_SD::failedWrites() const
+{
+    return _failedWrites;
+}
+
+bool JW_SD::canWriteBehind() const
+{
+    // Solo loop(), y solo si otra tarea ya atiende esta tarjeta (empieza después de setup()): si no, nadie grabaría.
+    return _serviceTask != nullptr && loopTaskHandle != nullptr && xTaskGetCurrentTaskHandle() == loopTaskHandle;
+}
+
+std::shared_ptr<JW_SDWriter> JW_SD::startWriter(const char *path, bool append)
+{
+    auto writer = std::make_shared<JW_SDWriter>();
+    if (!writer->allocate())
+    {
+        return nullptr;
+    }
+    writer->path = path;
+    writer->append = append;
+    writer->order = ++_writerOrder;
+
+    std::shared_ptr<JW_SDWriter> previous; // se libera fuera de la sección crítica
+    bool placed = false;
+    JW_SD_JOBS_ENTER();
+    for (auto &slot : _writers)
+    {
+        if (!slot || slot->finished)
+        {
+            previous.swap(slot);
+            slot = writer;
+            placed = true;
+            break;
+        }
+    }
+    JW_SD_JOBS_EXIT();
+    return placed ? writer : nullptr;
+}
+
+void JW_SD::waitWriters()
+{
+    if (xTaskGetCurrentTaskHandle() == _serviceTask)
+    {
+        return;
+    }
+    while (writesPending())
+    {
+        delay(1);
+    }
+}
+
+void JW_SD::serviceWriters()
+{
+    std::shared_ptr<JW_SDWriter> writers[MAX_WRITERS]; // lo que se suelte se libera al salir, fuera de la sección crítica
+    JW_SD_JOBS_ENTER();
+    for (uint8_t i = 0; i < MAX_WRITERS; ++i)
+    {
+        writers[i] = _writers[i];
+        if (!writers[i] || writers[i].use_count() > 2)
+        {
+            continue;
+        }
+        // Solo la lista y esta función: el sketch ya lo soltó, con close() o sin él.
+        if (writers[i]->finished)
+        {
+            _writers[i].reset();
+        }
+        else
+        {
+            writers[i]->closing = true;
+        }
+    }
+    JW_SD_JOBS_EXIT();
+
+    for (const auto &writer : writers)
+    {
+        if (!writer || !writer->pending())
+        {
+            continue;
+        }
+        // El mismo archivo pedido dos veces: el segundo se abre cuando el primero ya se cerró.
+        bool wait = false;
+        for (const auto &other : writers)
+        {
+            wait = wait || (!writer->opened && other && other != writer && other->closing && !other->finished &&
+                            (int32_t)(other->order - writer->order) < 0 && other->path == writer->path);
+        }
+        if (!wait && stepWriter(*writer))
+        {
+            writer->finished = true;
+        }
+    }
+}
+
+bool JW_SD::stepWriter(JW_SDWriter &writer)
+{
+    JW_SDError error = JW_SD_OK;
+
+    // Antes de mirar count: quien pide cerrar ya dejó todos sus datos.
+    const bool close = writer.closing;
+    const bool finish = close || writer.releasing;
+    const bool flush = writer.flushing;
+
+    if (!_ready || !isCardPresent() || (writer.opened && writer.generation != _mountGeneration))
+    {
+        error = JW_SD_ERR_NO_CARD;
+    }
+    else if (!lockForOperation())
+    {
+        return false; // bus ocupado: se intenta en la siguiente vuelta
+    }
+    else
+    {
+        if (!writer.opened)
+        {
+            // La carpeta que falte se crea: el sketch ya no puede enterarse por open().
+            for (int slash = writer.path.indexOf('/', 1); slash > 0; slash = writer.path.indexOf('/', slash + 1))
+            {
+                const String folder = writer.path.substring(0, slash);
+                if (!JW_SD_FS.exists(folder))
+                {
+                    JW_SD_FS.mkdir(folder);
+                }
+            }
+            writer.file = JW_SD_FS.open(writer.path, writer.append ? FILE_APPEND : FILE_WRITE);
+            writer.generation = _mountGeneration;
+            writer.opened = true;
+            if (!writer.file)
+            {
+                error = JW_SD_ERR_OPEN_FAILED;
+            }
+        }
+        else if (writer.count > 0)
+        {
+            size_t part = writer.count;
+            part = part < WRITER_CHUNK ? part : WRITER_CHUNK;
+            part = part < writer.capacity - writer.tail ? part : writer.capacity - writer.tail;
+            const uint8_t *data = writer.data + writer.tail;
+            if (writer.chunk != nullptr)
+            {
+                memcpy(writer.chunk, data, part);
+                data = writer.chunk;
+            }
+            if (writer.file.write(data, part) == part)
+            {
+                writer.tail = (writer.tail + part) % writer.capacity;
+                writer.count -= part;
+            }
+            else
+            {
+                error = JW_SD_ERR_OPERATION_FAILED;
+            }
+        }
+        else
+        {
+            if (flush || finish)
+            {
+                writer.file.flush();
+            }
+            if (flush)
+            {
+                writer.flushing = false;
+            }
+            if (close)
+            {
+                writer.file.close();
+            }
+            unlockForOperation();
+            return finish;
+        }
+        unlockForOperation();
+    }
+
+    if (error == JW_SD_OK)
+    {
+        return false;
+    }
+    writer.file = File();
+    writer.failed = true;
+    _failedWrites = _failedWrites + 1;
+    setError(error);
+    return true;
+}
+
 void JW_SD::serviceFileJobs()
+{
+    // serviceDataLogs() también la puede llamar el sketch: la tarjeta la atiende uno a la vez.
+    JW_SD_JOBS_ENTER();
+    const bool busy = _servicing;
+    _servicing = true;
+    JW_SD_JOBS_EXIT();
+    if (busy)
+    {
+        return;
+    }
+    if (xTaskGetCurrentTaskHandle() != loopTaskHandle)
+    {
+        _serviceTask = xTaskGetCurrentTaskHandle();
+    }
+    serviceWriters();
+    stepFileJob();
+    _servicing = false;
+}
+
+void JW_SD::stepFileJob()
 {
     JW_SD_JOBS_ENTER();
     if (_jobActive == nullptr && _jobFirst != nullptr)
