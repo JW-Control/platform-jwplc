@@ -9,10 +9,23 @@
 // =====================================================
 // JWPLC_Buzzer: buzzer integrado sin delay() ni service()
 // =====================================================
-// Misma técnica que los ejemplos 16.Display_Tetris/15.Display_FlappyBird:
-// ledcWriteTone() fija la frecuencia y ledcWrite() el duty (volumen). La
-// diferencia es que aquí el paso de nota lo da un esp_timer de una sola
-// vez, así que no depende de que el sketch llame a nada en loop().
+// Una nota sola usa la misma técnica que los ejemplos 16.Display_Tetris y
+// 15.Display_FlappyBird: ledcWriteTone() fija la frecuencia y ledcWrite() el
+// duty (volumen). El paso de nota lo da un esp_timer de una sola vez que se
+// reprograma para el próximo cambio (fin de nota, corte o cambio de arpegio),
+// así que no depende de que el sketch llame a nada en loop().
+//
+// Varias voces (hasta 4) llevan cada una su propio reloj de notas, medido
+// desde el final de la nota anterior y no desde "ahora", para que no se
+// desfasen entre sí. Lo que suena sale de dos formas:
+//
+//   Arpegio: la salida rota entre las notas presentes cada arpMs (20 ms).
+//   Mezcla:  un gptimer a 16 kHz suma las ondas cuadradas de las voces y
+//            escribe el duty de un PWM de 78,125 kHz y 10 bits directo en los
+//            registros del LEDC. La bobina del buzzer filtra el PWM. La
+//            interrupción solo corre mientras suena y se crea desde la tarea
+//            del esp_timer (núcleo 0), así que su interrupción vive en el
+//            núcleo 0 y no roba tiempo a loop().
 //
 // El GPIO se toma con LEDC en el primer uso (no en el arranque), para no
 // configurar el pin si la aplicación nunca usa el buzzer.
@@ -21,47 +34,126 @@ JWPLC_BuzzerClass JWPLC_Buzzer;
 
 #if JWPLC_HAS_BUZZER
 
+#if !defined(JWSIM)
+#define JWPLC_BUZZER_MIX_HW 1
+#include "driver/gptimer.h"
+#include "esp32-hal-ledc.h"
+#include "esp32-hal-periman.h"
+#include "hal/ledc_ll.h"
+#include "soc/ledc_struct.h"
+#include <math.h>
+#elif defined(JWSIM_HAS_PWM_VOICES)
+// El simulador del JWPLC IDE reproduce la mezcla con un oscilador por voz.
+extern "C" void jwsim_pwm_voices(uint8_t pin, uint8_t count, const uint32_t *freqs, double level);
+#endif
+
 namespace
 {
-    enum Phase : uint8_t
-    {
-        PHASE_IDLE = 0,
-        PHASE_TONE,     // tone()/beep() en curso
-        PHASE_NOTE_ON,  // nota de melodía sonando
-        PHASE_NOTE_GAP  // corte entre notas
-    };
-
+    constexpr uint8_t NV = JWPLC_BUZZER_VOICES;
     constexpr uint8_t PWM_RES_BITS = 8;
     constexpr uint32_t PWM_BASE_HZ = 2000;
+
+    // Mezcla
+    constexpr uint32_t MIX_SAMPLE_HZ = 16000;   // muestras por segundo
+    constexpr uint32_t MIX_PWM_HZ = 78125;      // 80 MHz / 1024: inaudible, lo filtra la bobina
+    constexpr uint8_t MIX_PWM_BITS = 10;
+    constexpr uint32_t MIX_FULL = (1u << MIX_PWM_BITS) - 1u;
+
+    struct Voice
+    {
+        const JWPLC_BuzzerNote *notes = nullptr;
+        size_t count = 0;
+        size_t index = 0;
+        int64_t gateUs = 0; // fin del sonido de la nota en curso
+        int64_t endUs = 0;  // fin de la nota en curso (incluye el corte)
+        uint16_t freq = 0;  // lo que suena ahora (0 = callada)
+        bool active = false;
+    };
 
     struct State
     {
         SemaphoreHandle_t lock = nullptr;
         esp_timer_handle_t timer = nullptr;
         bool attached = false;
-        bool outputOn = false;
 
         uint8_t volume = 32;
         bool enabled = true;
+        JWPLC_BuzzerMode mode = JWPLC_BUZZER_ARPEGGIO;
+        uint8_t arpMs = 20;
 
-        Phase phase = PHASE_IDLE;
-        int64_t dueUs = 0;
-
-        // Melodía
-        const JWPLC_BuzzerNote *notes = nullptr;
-        size_t count = 0;
-        size_t index = 0;
+        // Melodía (1 a 4 voces)
+        Voice v[NV];
+        bool melody = false;
         bool loop = false;
-        bool melody = false;    // hay una melodía (activa o suspendida por tone)
         uint16_t speed = 100;
-        uint32_t noteDurMs = 0;
-        uint32_t noteGateMs = 0;
+
+        // tone()/beep()/chord(): tapa la melodía mientras dura
+        bool fx = false;
+        uint16_t fxFreq[NV] = {0, 0, 0, 0};
+        int64_t fxEndUs = 0; // 0 = hasta stop()
+
+        // Salida de una nota (tone/arpegio)
+        bool toneOn = false;
+        uint16_t toneFreq = 0;
+        uint8_t arpIdx = 0;
+        int64_t arpNextUs = 0;
+
+        // Salida de mezcla
+        bool mixOn = false;
+        bool mixWanted = false;
+        uint16_t mixKey[NV] = {0, 0, 0, 0};
+        uint8_t mixKeyVol = 0;
+        bool sounding = false;
     };
 
     State g;
     portMUX_TYPE g_createMux = portMUX_INITIALIZER_UNLOCKED;
 
     void onTimer(void *);
+
+#if JWPLC_BUZZER_MIX_HW
+    // Datos que lee la interrupción: en DRAM, sin flotantes ni flash.
+    struct MixIsr
+    {
+        volatile uint32_t inc[NV];
+        volatile uint32_t amp[NV];
+        uint32_t phase[NV];
+        volatile uint8_t group;
+        volatile uint8_t channel;
+    };
+    DRAM_ATTR MixIsr g_mix = {};
+    gptimer_handle_t g_mixTimer = nullptr;
+
+    bool IRAM_ATTR mixIsr(gptimer_handle_t, const gptimer_alarm_event_data_t *, void *)
+    {
+        uint32_t s = 0;
+        for (uint8_t i = 0; i < NV; i++)
+        {
+            g_mix.phase[i] += g_mix.inc[i];
+            if (g_mix.phase[i] & 0x80000000u)
+                s += g_mix.amp[i];
+        }
+        if (s > MIX_FULL)
+            s = MIX_FULL;
+
+        const ledc_mode_t grp = (ledc_mode_t)g_mix.group;
+        const ledc_channel_t ch = (ledc_channel_t)g_mix.channel;
+        volatile auto &reg = LEDC.channel_group[grp].channel[ch];
+#if CONFIG_IDF_TARGET_ESP32
+        // En el ESP32 no se toca el duty mientras se aplica el anterior (un
+        // periodo de 12,8 us); a 16 kHz casi nunca pasa: se salta la muestra.
+        if (reg.conf1.duty_start)
+            return false;
+#endif
+        reg.duty.duty = s << 4;
+        reg.conf1.duty_start = 1;
+#if SOC_LEDC_SUPPORT_HS_MODE
+        if (grp == LEDC_LOW_SPEED_MODE)
+#endif
+            reg.conf0.low_speed_update = 1;
+        return false;
+    }
+#endif
 
     // Crea el mutex y el timer una sola vez (seguro ante dos tareas a la vez).
     bool ensureCreated()
@@ -109,80 +201,368 @@ namespace
         g.attached = true;
     }
 
-    void outputOff()
+    // ---------------------------------------------------------------- mezcla
+
+#if JWPLC_BUZZER_MIX_HW
+    // Solo desde la tarea del esp_timer (núcleo 0): la interrupción del
+    // gptimer queda en el núcleo donde se registra.
+    bool mixStart()
     {
-        if (g.attached && g.outputOn)
-            ledcWrite(JWPLC_BUZZER_PIN, 0);
-        g.outputOn = false;
+        if (g.mixOn)
+            return true;
+        ensureAttached();
+        ledc_channel_handle_t *bus = (ledc_channel_handle_t *)perimanGetPinBus(JWPLC_BUZZER_PIN, ESP32_BUS_TYPE_LEDC);
+        if (bus == nullptr)
+            return false;
+        if (ledcChangeFrequency(JWPLC_BUZZER_PIN, MIX_PWM_HZ, MIX_PWM_BITS) == 0)
+            return false;
+        ledcWrite(JWPLC_BUZZER_PIN, 0); // deja num/cycle/scale del duty como los quiere el ISR
+        g_mix.group = bus->channel / SOC_LEDC_CHANNEL_NUM;
+        g_mix.channel = bus->channel % SOC_LEDC_CHANNEL_NUM;
+
+        if (g_mixTimer == nullptr)
+        {
+            gptimer_config_t cfg = {};
+            cfg.clk_src = GPTIMER_CLK_SRC_DEFAULT;
+            cfg.direction = GPTIMER_COUNT_UP;
+            cfg.resolution_hz = 16000000; // 80 MHz / 5
+            if (gptimer_new_timer(&cfg, &g_mixTimer) != ESP_OK)
+            {
+                g_mixTimer = nullptr;
+                return false;
+            }
+            gptimer_event_callbacks_t cbs = {};
+            cbs.on_alarm = &mixIsr;
+            gptimer_register_event_callbacks(g_mixTimer, &cbs, nullptr);
+            gptimer_alarm_config_t alarm = {};
+            alarm.alarm_count = 16000000 / MIX_SAMPLE_HZ;
+            alarm.reload_count = 0;
+            alarm.flags.auto_reload_on_alarm = true;
+            gptimer_set_alarm_action(g_mixTimer, &alarm);
+            gptimer_enable(g_mixTimer);
+        }
+        gptimer_set_raw_count(g_mixTimer, 0);
+        gptimer_start(g_mixTimer);
+        g.mixOn = true;
+        g.toneOn = false;
+        g.toneFreq = 0;
+        return true;
     }
 
-    void outputTone(uint16_t freq)
+    void mixStop()
+    {
+        if (!g.mixOn)
+            return;
+        gptimer_stop(g_mixTimer);
+        for (uint8_t i = 0; i < NV; i++)
+        {
+            g_mix.amp[i] = 0;
+            g_mix.inc[i] = 0;
+        }
+        ledcWrite(JWPLC_BUZZER_PIN, 0);
+        g.mixOn = false;
+        for (uint8_t i = 0; i < NV; i++)
+            g.mixKey[i] = 0;
+    }
+
+    // Amplitud por voz: la misma fundamental que tone() con ese volumen
+    // (onda de duty v/1024), sin pasarse del 100 % al sumar las voces.
+    void mixSet(const uint16_t *freqs, uint8_t n)
+    {
+        bool same = g.mixKeyVol == g.volume;
+        for (uint8_t i = 0; i < NV; i++)
+            same = same && g.mixKey[i] == (i < n ? freqs[i] : 0);
+        if (same)
+            return;
+        g.mixKeyVol = g.volume;
+        for (uint8_t i = 0; i < NV; i++)
+            g.mixKey[i] = i < n ? freqs[i] : 0;
+
+        const float a = sinf((float)M_PI * (float)(g.volume > 255 ? 255 : g.volume) / 1024.0f) * (float)MIX_FULL;
+        uint32_t amp = (uint32_t)(a + 0.5f);
+        if (n > 0 && amp * n > MIX_FULL)
+            amp = MIX_FULL / n;
+        for (uint8_t i = 0; i < NV; i++)
+        {
+            if (i < n && freqs[i] > 0)
+            {
+                g_mix.inc[i] = (uint32_t)(((uint64_t)freqs[i] << 32) / MIX_SAMPLE_HZ);
+                g_mix.amp[i] = amp;
+            }
+            else
+            {
+                g_mix.amp[i] = 0;
+                g_mix.inc[i] = 0;
+            }
+        }
+    }
+#else
+    void mixStop()
+    {
+#if defined(JWSIM_HAS_PWM_VOICES)
+        if (g.mixOn)
+            jwsim_pwm_voices(JWPLC_BUZZER_PIN, 0, nullptr, 0.0);
+#endif
+        g.mixOn = false;
+        for (uint8_t i = 0; i < NV; i++)
+            g.mixKey[i] = 0;
+    }
+#endif
+
+    // ---------------------------------------------------------------- una nota
+
+    void toneOff()
+    {
+        if (g.attached && g.toneOn)
+            ledcWrite(JWPLC_BUZZER_PIN, 0);
+        g.toneOn = false;
+        g.toneFreq = 0;
+    }
+
+    void toneOut(uint16_t freq)
     {
         if (freq == 0 || !g.enabled || g.volume == 0)
         {
-            outputOff();
+            toneOff();
             return;
         }
+        if (g.toneOn && g.toneFreq == freq)
+            return;
         ensureAttached();
         ledcWriteTone(JWPLC_BUZZER_PIN, freq); // fija la frecuencia (duty 50 %)
         ledcWrite(JWPLC_BUZZER_PIN, g.volume); // y el duty = volumen
-        g.outputOn = true;
+        g.toneOn = true;
+        g.toneFreq = freq;
     }
 
-    // Con el mutex tomado.
-    void schedule(uint32_t ms)
+    void allOff()
     {
-        esp_timer_stop(g.timer);
-        const uint64_t us = (uint64_t)(ms == 0 ? 1 : ms) * 1000ULL;
-        g.dueUs = esp_timer_get_time() + (int64_t)us;
-        esp_timer_start_once(g.timer, us);
+        mixStop();
+        toneOff();
+        g.sounding = false;
     }
 
-    void cancelTimer()
-    {
-        esp_timer_stop(g.timer);
-        g.dueUs = 0;
-    }
+    // ---------------------------------------------------------------- voces
 
-    // Con el mutex tomado: arranca la nota g.index de la melodía.
-    void startNote()
+    uint32_t scaledUs(uint16_t durMs)
     {
-        const JWPLC_BuzzerNote &n = g.notes[g.index];
-        uint32_t dur = ((uint32_t)n.durMs * 100UL) / (g.speed ? g.speed : 100);
+        uint32_t dur = ((uint32_t)durMs * 100UL) / (g.speed ? g.speed : 100);
         if (dur < 20)
             dur = 20;
-        g.noteDurMs = dur;
-        g.noteGateMs = (dur * 90UL) / 100UL;
-
-        if (n.freq == 0)
-        {
-            outputOff();
-            g.phase = PHASE_NOTE_GAP;
-            g.noteGateMs = 0;
-            schedule(dur);
-            return;
-        }
-        outputTone(n.freq);
-        g.phase = PHASE_NOTE_ON;
-        schedule(g.noteGateMs);
+        return dur * 1000UL;
     }
 
-    // Con el mutex tomado: pasa a la nota siguiente o termina.
-    void nextNote()
+    // Arranca la nota v.index en t0 (fin de la nota anterior).
+    void startNote(Voice &v, int64_t t0)
     {
-        g.index++;
-        if (g.index >= g.count)
+        const JWPLC_BuzzerNote &n = v.notes[v.index];
+        const uint32_t dur = scaledUs(n.durMs);
+        v.endUs = t0 + dur;
+        if (n.freq == 0)
         {
+            v.freq = 0;
+            v.gateUs = t0;
+        }
+        else
+        {
+            v.freq = n.freq;
+            v.gateUs = t0 + (int64_t)((dur * 9UL) / 10UL);
+        }
+    }
+
+    void startVoices(int64_t t0)
+    {
+        for (uint8_t i = 0; i < NV; i++)
+        {
+            Voice &v = g.v[i];
+            v.active = v.notes != nullptr && v.count > 0;
+            v.index = 0;
+            v.freq = 0;
+            v.endUs = t0;
+            if (v.active)
+                startNote(v, t0);
+        }
+    }
+
+    // Avanza las voces hasta "now" (sin perder notas si el timer se atrasó).
+    void advanceVoices(int64_t now)
+    {
+        if (!g.melody)
+            return;
+        for (int guard = 0; guard < 4; guard++)
+        {
+            bool any = false;
+            int64_t songEnd = 0;
+            for (uint8_t i = 0; i < NV; i++)
+            {
+                Voice &v = g.v[i];
+                if (v.notes == nullptr || v.count == 0)
+                    continue;
+                while (v.active)
+                {
+                    if (v.freq != 0 && now >= v.gateUs)
+                        v.freq = 0;
+                    if (now < v.endUs)
+                        break;
+                    v.index++;
+                    if (v.index >= v.count)
+                    {
+                        v.active = false;
+                        v.freq = 0;
+                        break;
+                    }
+                    startNote(v, v.endUs);
+                }
+                any = any || v.active;
+                if (v.endUs > songEnd)
+                    songEnd = v.endUs;
+            }
+            if (any)
+                return;
             if (!g.loop)
             {
                 g.melody = false;
-                g.phase = PHASE_IDLE;
-                outputOff();
                 return;
             }
-            g.index = 0;
+            // Bucle: todas las voces vuelven a empezar cuando acaba la más larga.
+            startVoices(songEnd);
         }
-        startNote();
+    }
+
+    // ---------------------------------------------------------------- salida
+
+    // Recalcula qué suena y programa el próximo cambio. Con el mutex tomado.
+    void update(bool fromTimer)
+    {
+        const int64_t now = esp_timer_get_time();
+        esp_timer_stop(g.timer);
+
+        if (g.fx && g.fxEndUs != 0 && now + 200 >= g.fxEndUs)
+            g.fx = false;
+        advanceVoices(now + 200);
+
+        uint16_t freqs[NV];
+        uint8_t n = 0;
+        if (g.fx)
+        {
+            for (uint8_t i = 0; i < NV; i++)
+                if (g.fxFreq[i] != 0)
+                    freqs[n++] = g.fxFreq[i];
+        }
+        else if (g.melody)
+        {
+            for (uint8_t i = 0; i < NV; i++)
+                if (g.v[i].active && g.v[i].freq != 0)
+                    freqs[n++] = g.v[i].freq;
+        }
+        if (!g.enabled || g.volume == 0)
+            n = 0;
+
+        int64_t next = 0;
+        auto earliest = [&](int64_t t)
+        {
+            if (t > 0 && (next == 0 || t < next))
+                next = t;
+        };
+
+        // ¿Mezcla? Solo con dos o más notas: una sola sale como tone(), igual que siempre.
+        bool useMix = g.mode == JWPLC_BUZZER_MIX && n >= 2;
+#if !JWPLC_BUZZER_MIX_HW && !defined(JWSIM_HAS_PWM_VOICES)
+        useMix = false; // simulador sin mezcla: arpegio
+#endif
+
+        if (useMix)
+        {
+#if JWPLC_BUZZER_MIX_HW
+            if (!g.mixOn)
+            {
+                if (fromTimer)
+                {
+                    toneOff();
+                    if (!mixStart())
+                        useMix = false; // sin gptimer libre: arpegio
+                }
+                else
+                {
+                    // La interrupción se crea desde el núcleo 0: lo hace el
+                    // esp_timer enseguida; mientras, suena la primera nota.
+                    g.mixWanted = true;
+                    earliest(now + 50);
+                }
+            }
+            if (g.mixOn)
+                mixSet(freqs, n);
+#elif defined(JWSIM_HAS_PWM_VOICES)
+            toneOff();
+            bool same = g.mixOn && g.mixKeyVol == g.volume;
+            for (uint8_t i = 0; i < NV; i++)
+                same = same && g.mixKey[i] == (i < n ? freqs[i] : 0);
+            if (!same)
+            {
+                uint32_t f[NV];
+                for (uint8_t i = 0; i < NV; i++)
+                {
+                    f[i] = i < n ? freqs[i] : 0;
+                    g.mixKey[i] = (uint16_t)f[i];
+                }
+                g.mixKeyVol = g.volume;
+                jwsim_pwm_voices(JWPLC_BUZZER_PIN, n, f, (double)g.volume / 1024.0);
+            }
+            g.mixOn = true;
+#endif
+        }
+        if (!useMix || !g.mixOn)
+        {
+            if (g.mixOn)
+                mixStop();
+            if (n == 0)
+            {
+                toneOff();
+            }
+            else if (n == 1)
+            {
+                toneOut(freqs[0]);
+            }
+            else
+            {
+                if (now + 200 >= g.arpNextUs || g.arpNextUs == 0)
+                {
+                    g.arpIdx = (uint8_t)((g.arpIdx + 1) % n);
+                    g.arpNextUs = now + (int64_t)g.arpMs * 1000;
+                }
+                toneOut(freqs[g.arpIdx % n]);
+                earliest(g.arpNextUs);
+            }
+        }
+        if (n < 2)
+            g.arpNextUs = 0;
+        g.sounding = n > 0;
+
+        // Próximo cambio de las voces o del efecto.
+        if (g.fx && g.fxEndUs != 0)
+            earliest(g.fxEndUs);
+        if (g.melody)
+        {
+            for (uint8_t i = 0; i < NV; i++)
+            {
+                const Voice &v = g.v[i];
+                if (!v.active)
+                    continue;
+                earliest(v.freq != 0 ? v.gateUs : v.endUs);
+            }
+        }
+
+        if (next != 0)
+        {
+            int64_t us = next - now;
+            if (us < 50)
+                us = 50;
+            esp_timer_start_once(g.timer, (uint64_t)us);
+        }
+        else if (!g.fx && !g.melody)
+        {
+            allOff();
+        }
     }
 
     void onTimer(void *)
@@ -190,42 +570,8 @@ namespace
         if (g.lock == nullptr)
             return;
         xSemaphoreTake(g.lock, portMAX_DELAY);
-
-        // Un tone()/stop() posterior reprogramó o canceló: este disparo quedó viejo.
-        if (g.dueUs == 0 || esp_timer_get_time() + 200 < g.dueUs)
-        {
-            xSemaphoreGive(g.lock);
-            return;
-        }
-        g.dueUs = 0;
-
-        switch (g.phase)
-        {
-        case PHASE_TONE:
-            outputOff();
-            if (g.melody && g.count > 0)
-                startNote(); // retoma la melodía desde la nota en curso
-            else
-                g.phase = PHASE_IDLE;
-            break;
-
-        case PHASE_NOTE_ON:
-            outputOff();
-            g.phase = PHASE_NOTE_GAP;
-            if (g.noteDurMs > g.noteGateMs)
-                schedule(g.noteDurMs - g.noteGateMs);
-            else
-                nextNote();
-            break;
-
-        case PHASE_NOTE_GAP:
-            nextNote();
-            break;
-
-        default:
-            break;
-        }
-
+        g.mixWanted = false;
+        update(true);
         xSemaphoreGive(g.lock);
     }
 
@@ -241,6 +587,17 @@ namespace
     {
         xSemaphoreGive(g.lock);
     }
+
+    void startFx(const uint16_t *freqs, uint8_t n, uint16_t durMs)
+    {
+        g.fx = true;
+        for (uint8_t i = 0; i < NV; i++)
+            g.fxFreq[i] = i < n ? freqs[i] : 0;
+        g.fxEndUs = durMs > 0 ? esp_timer_get_time() + (int64_t)durMs * 1000 : 0;
+        g.arpIdx = 0;
+        g.arpNextUs = 0;
+        update(false);
+    }
 }
 
 void JWPLC_BuzzerClass::setVolume(uint8_t level)
@@ -248,13 +605,15 @@ void JWPLC_BuzzerClass::setVolume(uint8_t level)
     if (!lock())
         return;
     g.volume = level;
-    if (g.outputOn)
+    if (g.toneOn)
     {
         if (level == 0 || !g.enabled)
-            outputOff();
+            toneOff();
         else
             ledcWrite(JWPLC_BUZZER_PIN, level);
     }
+    if (g.fx || g.melody)
+        update(false);
     unlock();
 }
 
@@ -269,7 +628,9 @@ void JWPLC_BuzzerClass::setEnabled(bool enabled)
         return;
     g.enabled = enabled;
     if (!enabled)
-        outputOff();
+        allOff();
+    if (g.fx || g.melody)
+        update(false);
     unlock();
 }
 
@@ -278,15 +639,40 @@ bool JWPLC_BuzzerClass::enabled() const
     return g.enabled;
 }
 
+void JWPLC_BuzzerClass::setMode(JWPLC_BuzzerMode mode)
+{
+    if (!lock())
+        return;
+    g.mode = mode == JWPLC_BUZZER_MIX ? JWPLC_BUZZER_MIX : JWPLC_BUZZER_ARPEGGIO;
+    if (g.fx || g.melody)
+        update(false);
+    unlock();
+}
+
+JWPLC_BuzzerMode JWPLC_BuzzerClass::mode() const
+{
+    return g.mode;
+}
+
+void JWPLC_BuzzerClass::setArpeggioMs(uint8_t ms)
+{
+    if (ms < 10)
+        ms = 10;
+    if (ms > 60)
+        ms = 60;
+    g.arpMs = ms;
+}
+
+uint8_t JWPLC_BuzzerClass::arpeggioMs() const
+{
+    return g.arpMs;
+}
+
 bool JWPLC_BuzzerClass::tone(uint16_t freq, uint16_t durMs)
 {
     if (!lock())
         return false;
-    cancelTimer();
-    outputTone(freq);
-    g.phase = PHASE_TONE;
-    if (durMs > 0)
-        schedule(durMs);
+    startFx(&freq, 1, durMs);
     unlock();
     return true;
 }
@@ -296,20 +682,47 @@ bool JWPLC_BuzzerClass::beep(uint16_t durMs, uint16_t freq)
     return tone(freq, durMs == 0 ? 60 : durMs);
 }
 
+bool JWPLC_BuzzerClass::chord(uint16_t durMs, uint16_t freq1, uint16_t freq2, uint16_t freq3, uint16_t freq4)
+{
+    const uint16_t f[NV] = {freq1, freq2, freq3, freq4};
+    if (!lock())
+        return false;
+    startFx(f, NV, durMs);
+    unlock();
+    return true;
+}
+
 bool JWPLC_BuzzerClass::play(const JWPLC_BuzzerNote *notes, size_t count, bool loop, uint16_t speedPercent)
 {
-    if (notes == nullptr || count == 0)
+    const JWPLC_BuzzerNote *v[NV] = {notes, nullptr, nullptr, nullptr};
+    const size_t n[NV] = {count, 0, 0, 0};
+    return playVoices(v, n, loop, speedPercent);
+}
+
+bool JWPLC_BuzzerClass::playVoices(const JWPLC_BuzzerNote *const voices[JWPLC_BUZZER_VOICES],
+                                   const size_t counts[JWPLC_BUZZER_VOICES], bool loop, uint16_t speedPercent)
+{
+    bool any = false;
+    for (uint8_t i = 0; i < NV; i++)
+        any = any || (voices[i] != nullptr && counts[i] > 0);
+    if (!any)
         return false;
     if (!lock())
         return false;
-    cancelTimer();
-    g.notes = notes;
-    g.count = count;
-    g.index = 0;
+    for (uint8_t i = 0; i < NV; i++)
+    {
+        g.v[i] = Voice();
+        g.v[i].notes = voices[i];
+        g.v[i].count = voices[i] != nullptr ? counts[i] : 0;
+    }
     g.loop = loop;
     g.speed = speedPercent == 0 ? 100 : speedPercent;
     g.melody = true;
-    startNote();
+    g.fx = false; // como antes: play() corta el tone() en curso
+    g.arpIdx = 0;
+    g.arpNextUs = 0;
+    startVoices(esp_timer_get_time());
+    update(false);
     unlock();
     return true;
 }
@@ -318,10 +731,10 @@ void JWPLC_BuzzerClass::stop()
 {
     if (!lock())
         return;
-    cancelTimer();
+    esp_timer_stop(g.timer);
     g.melody = false;
-    g.phase = PHASE_IDLE;
-    outputOff();
+    g.fx = false;
+    allOff();
     unlock();
 }
 
@@ -332,7 +745,7 @@ bool JWPLC_BuzzerClass::isPlaying() const
 
 bool JWPLC_BuzzerClass::isBusy() const
 {
-    return g.phase != PHASE_IDLE;
+    return g.fx || g.melody;
 }
 
 #else // !JWPLC_HAS_BUZZER: variante sin buzzer, la API compila y no hace nada.
@@ -341,9 +754,15 @@ void JWPLC_BuzzerClass::setVolume(uint8_t) {}
 uint8_t JWPLC_BuzzerClass::volume() const { return 0; }
 void JWPLC_BuzzerClass::setEnabled(bool) {}
 bool JWPLC_BuzzerClass::enabled() const { return false; }
+void JWPLC_BuzzerClass::setMode(JWPLC_BuzzerMode) {}
+JWPLC_BuzzerMode JWPLC_BuzzerClass::mode() const { return JWPLC_BUZZER_ARPEGGIO; }
+void JWPLC_BuzzerClass::setArpeggioMs(uint8_t) {}
+uint8_t JWPLC_BuzzerClass::arpeggioMs() const { return 0; }
 bool JWPLC_BuzzerClass::tone(uint16_t, uint16_t) { return false; }
 bool JWPLC_BuzzerClass::beep(uint16_t, uint16_t) { return false; }
+bool JWPLC_BuzzerClass::chord(uint16_t, uint16_t, uint16_t, uint16_t, uint16_t) { return false; }
 bool JWPLC_BuzzerClass::play(const JWPLC_BuzzerNote *, size_t, bool, uint16_t) { return false; }
+bool JWPLC_BuzzerClass::playVoices(const JWPLC_BuzzerNote *const[JWPLC_BUZZER_VOICES], const size_t[JWPLC_BUZZER_VOICES], bool, uint16_t) { return false; }
 void JWPLC_BuzzerClass::stop() {}
 bool JWPLC_BuzzerClass::isPlaying() const { return false; }
 bool JWPLC_BuzzerClass::isBusy() const { return false; }

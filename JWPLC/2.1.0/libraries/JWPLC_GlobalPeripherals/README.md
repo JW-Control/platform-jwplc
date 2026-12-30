@@ -147,6 +147,7 @@ En Arduino IDE: *Archivo → Ejemplos → JWPLC_GlobalPeripherals*.
 - `05.microSD_Basic`: escribir y leer un archivo en la microSD.
 - `06.IO_Estado_Escaneo`: vistas ligeras de E/S y hora sin nuevas transacciones SPI/I2C.
 - `07.Buzzer_Basic`: avisos sonoros con `JWPLC_Buzzer`.
+- `11.Buzzer_Varias_Notas`: varias notas a la vez (hasta 4 voces), en arpegio o en mezcla real.
 
 Todos corren en placa y en JWPLC Sim.
 
@@ -462,7 +463,7 @@ No crees una segunda instancia del mismo hardware.
 
 ### Buzzer integrado — `JWPLC_Buzzer`
 
-El JWPLC Basic tiene un buzzer piezo en el GPIO26. El objeto global `JWPLC_Buzzer` ya está
+El JWPLC Basic tiene un buzzer en el GPIO26 (v2) o en el IO7 (v3). El objeto global `JWPLC_Buzzer` ya está
 disponible: no hay que declarar el pin. **Todo es no bloqueante**: el sonido avanza solo, sin
 `delay()` ni llamadas en `loop()`. El pin se configura en el primer uso.
 
@@ -492,9 +493,31 @@ void loop()
 | `tone(freq, ms)` | Nota única; `ms = 0` suena hasta `stop()`. |
 | `beep(ms = 60, freq = 2000)` | Pitido corto. |
 | `play(notas, n, loop = false, velocidad = 100)` | Melodía; cada nota suena el 90 % de su duración. |
+| `play(notas)` / `play(notas, true)` | Igual, sin contar las notas. |
+| `play(voz1, voz2[, voz3[, voz4]], loop = false, velocidad = 100)` | De 2 a 4 voces que arrancan juntas; en bucle vuelven a empezar cuando acaba la más larga. |
+| `chord(ms, f1, f2[, f3[, f4]])` | Acorde de 2 a 4 notas a la vez. |
+| `setMode(JWPLC_BUZZER_ARPEGGIO / JWPLC_BUZZER_MIX)` / `mode()` | Cómo suenan varias notas a la vez (abajo). |
+| `setArpeggioMs(10..60)` / `arpeggioMs()` | Arpegio: ms por nota (20 por defecto). |
 | `stop()` / `isPlaying()` / `isBusy()` | Detener y consultar. |
 
-Un `beep()` durante una melodía la interrumpe y al terminar la melodía sigue. Las notas deben
+**Varias notas a la vez.** Un buzzer mueve una sola onda. Con `JWPLC_BUZZER_ARPEGGIO` (por defecto)
+la salida rota entre las notas cada 20 ms y suena "a consola de 8 bits"; no gasta CPU. Con
+`JWPLC_BUZZER_MIX` las ondas se suman 16 000 veces por segundo y salen como PWM de 78 kHz que la
+bobina del buzzer filtra: las notas suenan juntas de verdad. La mezcla usa un temporizador y una
+interrupción corta en el núcleo 0 solo mientras suenan dos o más notas (una nota sola sale como
+`tone()`). Ejemplo: `11.Buzzer_Varias_Notas`.
+
+```cpp
+static const JWPLC_BuzzerNote MELODIA[] = {{784, 990}, {659, 990}, {523, 990}};
+static const JWPLC_BuzzerNote BAJO[]    = {{131, 330}, {0, 660}, {131, 330}, {0, 660}, {131, 330}, {0, 660}};
+
+JWPLC_Buzzer.setMode(JWPLC_BUZZER_MIX);   // o JWPLC_BUZZER_ARPEGGIO
+JWPLC_Buzzer.play(MELODIA, BAJO);         // dos voces juntas
+JWPLC_Buzzer.chord(500, 262, 330, 392);   // Do mayor, 500 ms
+```
+
+Un `beep()`, `tone()` o `chord()` durante una melodía la tapa mientras dura; la melodía sigue su
+curso por debajo, sin perder el compás. Las notas deben
 ser `static`/globales (se leen mientras suenan). Ejemplo: `07.Buzzer_Basic`. Los ejemplos
 `16.Display_Tetris` y `15.Display_FlappyBird` manejan el buzzer por su cuenta: no mezclar ambos en un
 mismo sketch.
