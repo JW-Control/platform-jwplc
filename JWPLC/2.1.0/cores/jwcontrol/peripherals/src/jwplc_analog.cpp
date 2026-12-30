@@ -98,10 +98,17 @@ namespace
         c.suma = 0;
     }
 
+    // La bornera va al revés que el ADS1115 (medido borne por borne el 30/12): la primera entrada, AI0_0, es AIN3.
+    // Solo aquí se usa el número del chip; canal, calibración, CONFIG, IDLE y API usan el de la entrada.
+    constexpr uint8_t ainDe(uint8_t ch)
+    {
+        return (uint8_t)(JWPLC_AI_CHANNELS - 1u - ch);
+    }
+
     bool startConversion(uint8_t ch)
     {
         g_convPga = pgaDe(g_ch[ch]);
-        const uint16_t cfg = CFG_BASE | (uint16_t)((4u + ch) << 12) | (uint16_t)(g_convPga << 9);
+        const uint16_t cfg = CFG_BASE | (uint16_t)((4u + ainDe(ch)) << 12) | (uint16_t)(g_convPga << 9);
         const uint8_t data[2] = {(uint8_t)(cfg >> 8), (uint8_t)(cfg & 0xFF)};
         return jwplcI2C_writeRegs(ADS_ADDR, REG_CONFIG, 2, data) == 0;
     }

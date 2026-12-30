@@ -191,6 +191,7 @@ namespace JWPLCIdleScreen
     static constexpr uint16_t C_IN_ACTIVE = ALTO_240 ? 0x572E : 0x867D;  // v3: IN y OUT en verde #56E676
     static constexpr uint16_t C_OK_GREEN = ALTO_240 ? 0x572E : 0x5FE0;
     static constexpr uint16_t C_ERR_RED = ALTO_240 ? 0xFB0C : JWPLC_TFT_RED; // v3: #FF6262
+    static constexpr uint16_t C_WARN_YELLOW = 0xFEE9; // #FFDF4A: aviso, todavía no es falla
     static constexpr uint16_t C_DISABLED_GRAY = 0xCE59;
 
     // Separación (px) del rayado de una entrada forzada en ON.
@@ -573,8 +574,21 @@ namespace JWPLCIdleScreen
     // Valor con coma decimal y la unidad aparte (V o mA, según el modo del canal). Distingue:
     //   lectura ausente (sin Bottom o sin muestras): «---» en gris y sin barra;
     //   error detectado: valor en rojo y «ABR» (lazo abierto) o «ALT» (sobre rango) en lugar de la unidad;
+    //   aviso: por encima del rango nominal (10 V o 20 mA) y aún sin falla: valor en amarillo y unidad con «!»;
     //   cero válido: «0,00» en blanco con la unidad.
     // No existe un modo «deshabilitado» en JWPLC_AI: todos los canales se leen.
+    // El aviso entra al pasar de 10,05 V (20,1 mA) y sale por debajo de 10,00 V (20,0 mA): con la señal justo a
+    // fondo de escala no parpadea.
+    static bool g_aiAviso[JWPLC_AI_CHANNELS] = {};
+    static bool avisoAnalog(uint8_t i, long medida, long entra, long sale)
+    {
+        if (medida > entra)
+            g_aiAviso[i] = true;
+        else if (medida < sale)
+            g_aiAviso[i] = false;
+        return g_aiAviso[i];
+    }
+
     static void formatAnalog(uint8_t i, char *texto, size_t n, char *unidad, size_t nu, uint16_t *color,
                              uint16_t *colorUnidad, int16_t *barra)
     {
@@ -592,17 +606,20 @@ namespace JWPLCIdleScreen
         }
 
         const bool corriente = JWPLC_AI.mode(entrada) != AI_0_10V;
+        bool aviso = false;
         if (corriente)
         {
             const long ca = lroundf(JWPLC_AI.milliamps(entrada) * 100.0f); // centésimas de mA
             snprintf(texto, n, "%ld,%02ld", ca / 100, ca % 100);
-            snprintf(unidad, nu, "mA");
+            aviso = avisoAnalog(i, ca, 2010, 2000);
+            snprintf(unidad, nu, aviso ? "mA!" : "mA");
         }
         else
         {
             const long mv = JWPLC_AI.millivolts(entrada);
             snprintf(texto, n, "%ld,%02ld", mv / 1000, (mv % 1000) / 10);
-            snprintf(unidad, nu, "V");
+            aviso = avisoAnalog(i, mv, 10050, 10000);
+            snprintf(unidad, nu, aviso ? "V!" : "V");
         }
 
         if (falla == AI_OPEN_LOOP || falla == AI_OVERRANGE)
@@ -610,6 +627,11 @@ namespace JWPLCIdleScreen
             snprintf(unidad, nu, falla == AI_OPEN_LOOP ? "ABR" : "ALT");
             *color = C_ERR_RED;
             *colorUnidad = C_ERR_RED;
+        }
+        else if (aviso)
+        {
+            *color = C_WARN_YELLOW;
+            *colorUnidad = C_WARN_YELLOW;
         }
 
         // Barra normalizada al rango del modo (S7: 0..27648 = 0..10 V, 0..20 mA o 4..20 mA).

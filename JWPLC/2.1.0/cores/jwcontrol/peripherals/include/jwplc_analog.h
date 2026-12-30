@@ -6,7 +6,8 @@
 // (500 Ω por defecto, 20 mA = 10 V; con 250 Ω, 5 V). El ADS1115 va siempre en ±2,048 V: la calibración de tensión
 // vale también para corriente.
 //
-// AI0_0..AI0_3 = AIN0..AIN3 del ADS1115 = bornes AI_A1, AI_B1, AI_A2, AI_B2 (pines 5, 4, 3, 2 del borne AI).
+// AI0_0..AI0_3 = primera a cuarta entrada del borne AI = señales AI_B2, AI_A2, AI_B1, AI_A1 = AIN3..AIN0 del
+// ADS1115 (al revés que el chip; medido en placa el 30/12). Con 2 AI: AI0_0 y AI0_1 = AIN3 y AIN2.
 //
 // El core convierte en segundo plano (jwplcSystemTask): un canal cada 5 ms a 250 SPS, o sea cada entrada se
 // muestrea cada 20 ms. Cada muestra pasa por un promedio móvil (filtro por canal, como el S7-1200).
