@@ -65,6 +65,9 @@ al programa. Antes, cada valor limpiaba su región y volvía a escribir todo el 
 - Las demás fuentes, los textos más largos y los que llevan tildes se repintan enteros, como antes.
 - En la v3 cada fila de un carácter se arma en RAM interna y pasa entera a la PSRAM, en vez de ir por tramos o píxel a píxel.
 
+- Lo tocado se anota por trozos de 16 píxeles en cada fila, no como un solo tramo: dos campos de la misma fila salen en dos
+  rectángulos y no se manda lo que hay entre ellos.
+
 Comprobado en el simulador: la imagen es idéntica, píxel a píxel, a la de antes y a la de repintar la página completa.
 Medición: `tools/alpha22/Prueba_Pantalla_Datos` (con `-DPRUEBA_PERFIL=1` separa limpiar, escribir y esperar).
 

@@ -59,12 +59,15 @@ int32_t g_h = 0;
 SemaphoreHandle_t g_lock = nullptr;
 TaskHandle_t g_task = nullptr;
 
-// Tramo [x0, x1) tocado en cada fila desde el último envío; x1 = 0 es fila limpia. Lo protege g_lock.
-uint16_t g_x0[MAX_ROWS];
-uint16_t g_x1[MAX_ROWS];
+// Trozos de 16 píxeles tocados en cada fila desde el último envío (bit 0 = los de la izquierda). Lo protege g_lock.
+// Dos campos lejanos de la misma fila salen en dos rectángulos, sin mandar lo que hay entre ellos.
+constexpr uint8_t TILE_SHIFT = 4;
+constexpr int32_t MAX_WIDTH = 32 << TILE_SHIFT;
+uint32_t g_tiles[MAX_ROWS];
 volatile bool g_dirty = false;
 volatile bool g_sending = false;
 uint16_t g_scan = 0; // siguiente fila que revisa el envío: recorre en círculo para no dejar filas atrás
+uint8_t g_stay = 0;  // rectángulos seguidos que empezaron en la misma fila
 
 JWPLC_FrameStats g_stats = {};
 
@@ -101,6 +104,12 @@ inline void drawn(uint32_t pixels)
     }
 }
 
+// Bits de los trozos que tocan los píxeles [a, b), con b > a.
+inline uint32_t tileMask(int32_t a, int32_t b)
+{
+    return (0xFFFFFFFFUL << (a >> TILE_SHIFT)) & (0xFFFFFFFFUL >> (31 - ((b - 1) >> TILE_SHIFT)));
+}
+
 inline uint16_t swap16(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
 
 // Tramo de la ventana que sigue en la fila actual: destino, píxeles visibles y salto de los que quedan fuera.
@@ -135,22 +144,7 @@ uint32_t nextRun(uint32_t n, Run *run)
         run->dst = g_frame + s_y * g_w + a;
         run->skip = (uint32_t)(a - s_x);
         run->visible = (uint32_t)(b - a);
-        if (g_x1[s_y] == 0)
-        {
-            g_x0[s_y] = (uint16_t)a;
-            g_x1[s_y] = (uint16_t)b;
-        }
-        else
-        {
-            if (a < g_x0[s_y])
-            {
-                g_x0[s_y] = (uint16_t)a;
-            }
-            if (b > g_x1[s_y])
-            {
-                g_x1[s_y] = (uint16_t)b;
-            }
-        }
+        g_tiles[s_y] |= tileMask(a, b);
         g_dirty = true;
         g_stats.drawn += run->visible;
     }
@@ -251,33 +245,69 @@ struct Rect
     uint16_t x, y, w, h;
 };
 
-// Recorta el tramo tocado de la fila a lo que de verdad cambió. false = nada que enviar.
-bool trimRow(uint16_t y)
+// Olvida los trozos de la fila que quedaron igual a lo que muestra el panel. Devuelve los que sí cambiaron.
+uint32_t checkRow(uint16_t y)
 {
-    if (g_x1[y] == 0)
+    uint32_t left = g_tiles[y];
+    if (left == 0)
     {
-        return false;
+        return 0;
     }
     const uint16_t *f = g_frame + (uint32_t)y * (uint32_t)g_w;
     const uint16_t *s = g_shown + (uint32_t)y * (uint32_t)g_w;
-    uint16_t a = g_x0[y];
-    uint16_t b = g_x1[y];
-    while (a < b && f[a] == s[a])
+    uint32_t changed = 0;
+    while (left)
+    {
+        const uint32_t t = (uint32_t)__builtin_ctz(left);
+        left &= left - 1;
+        const int32_t from = (int32_t)(t << TILE_SHIFT);
+        const int32_t n = g_w - from < (1 << TILE_SHIFT) ? g_w - from : (1 << TILE_SHIFT);
+        if (memcmp(f + from, s + from, (size_t)n * 2) != 0)
+        {
+            changed |= 1UL << t;
+        }
+    }
+    g_tiles[y] = changed;
+    return changed;
+}
+
+// Trozos seguidos de mask que incluyen al trozo t.
+uint32_t runAround(uint32_t mask, uint32_t t)
+{
+    uint32_t run = 1UL << t;
+    for (uint32_t b = run << 1; b & mask; b <<= 1)
+    {
+        run |= b;
+    }
+    for (uint32_t b = run >> 1; t > 0 && (b & mask & ~run); b >>= 1)
+    {
+        run |= b;
+        t--;
+    }
+    return run;
+}
+
+// Píxeles [x0, x1) que cambiaron dentro de esos trozos (cada extremo tiene al menos uno).
+void trimRun(uint16_t y, uint32_t run, uint16_t *x0, uint16_t *x1)
+{
+    const uint16_t *f = g_frame + (uint32_t)y * (uint32_t)g_w;
+    const uint16_t *s = g_shown + (uint32_t)y * (uint32_t)g_w;
+    int32_t a = __builtin_ctz(run) << TILE_SHIFT;
+    int32_t b = (32 - __builtin_clz(run)) << TILE_SHIFT;
+    if (b > g_w)
+    {
+        b = g_w;
+    }
+    while (a < b - 1 && f[a] == s[a])
     {
         a++;
     }
-    if (a == b)
-    {
-        g_x1[y] = 0;
-        return false;
-    }
-    while (f[b - 1] == s[b - 1])
+    while (b - 1 > a && f[b - 1] == s[b - 1])
     {
         b--;
     }
-    g_x0[y] = a;
-    g_x1[y] = b;
-    return true;
+    *x0 = (uint16_t)a;
+    *x1 = (uint16_t)b;
 }
 
 // Con g_lock tomado: junta filas seguidas en un rectángulo que quepa en el búfer intermedio y lo copia.
@@ -286,7 +316,7 @@ bool collect(Rect *out)
 {
     uint16_t y = g_scan;
     uint16_t seen = 0;
-    while (seen < SCAN_ROWS && !trimRow(y))
+    while (seen < SCAN_ROWS && checkRow(y) == 0)
     {
         y = (uint16_t)((y + 1) % g_h);
         seen++;
@@ -297,7 +327,7 @@ bool collect(Rect *out)
         g_dirty = false;
         for (int32_t i = 0; i < g_h; i++)
         {
-            if (g_x1[i] != 0)
+            if (g_tiles[i] != 0)
             {
                 g_dirty = true;
                 break;
@@ -306,17 +336,30 @@ bool collect(Rect *out)
         return false;
     }
 
-    uint16_t x0 = g_x0[y];
-    uint16_t x1 = g_x1[y];
+    uint16_t x0;
+    uint16_t x1;
+    uint32_t run = runAround(g_tiles[y], (uint32_t)__builtin_ctz(g_tiles[y]));
+    trimRun(y, run, &x0, &x1);
+    g_tiles[y] &= ~run;
     uint32_t changed = (uint32_t)(x1 - x0);
     uint16_t rows = 1;
-    while (y + rows < g_h && rows < SCAN_ROWS && trimRow((uint16_t)(y + rows)))
+    while (y + rows < g_h && rows < SCAN_ROWS)
     {
         const uint16_t r = (uint16_t)(y + rows);
-        const uint16_t a = g_x0[r] < x0 ? g_x0[r] : x0;
-        const uint16_t b = g_x1[r] > x1 ? g_x1[r] : x1;
+        const uint32_t mask = checkRow(r);
+        const uint32_t under = mask & tileMask(x0, x1); // solo lo que sigue debajo del rectángulo
+        if (under == 0)
+        {
+            break;
+        }
+        run = runAround(mask, (uint32_t)__builtin_ctz(under));
+        uint16_t from;
+        uint16_t to;
+        trimRun(r, run, &from, &to);
+        const uint16_t a = from < x0 ? from : x0;
+        const uint16_t b = to > x1 ? to : x1;
         const uint32_t area = (uint32_t)(b - a) * (uint32_t)(rows + 1);
-        const uint32_t sum = changed + (uint32_t)(g_x1[r] - g_x0[r]);
+        const uint32_t sum = changed + (uint32_t)(to - from);
         // Abrir otra ventana cuesta como ~100 píxeles: se junta mientras no se manden muchos de más.
         if (area > BOUNCE_PIXELS || area > sum + sum / 2 + 100)
         {
@@ -325,6 +368,7 @@ bool collect(Rect *out)
         x0 = a;
         x1 = b;
         changed = sum;
+        g_tiles[r] &= ~run;
         rows++;
     }
 
@@ -335,9 +379,18 @@ bool collect(Rect *out)
         uint16_t *line = g_bounce + (uint32_t)i * w;
         memcpy(line, g_frame + at, w * 2);
         memcpy(g_shown + at, line, w * 2);
-        g_x1[y + i] = 0;
     }
-    g_scan = (uint16_t)((y + rows) % g_h);
+    // Si en la fila queda otro tramo (el campo de al lado), sigue con él; con un tope, para no dejar filas atrás.
+    if (g_tiles[y] != 0 && g_stay < 8)
+    {
+        g_scan = y;
+        g_stay++;
+    }
+    else
+    {
+        g_scan = (uint16_t)((y + rows) % g_h);
+        g_stay = 0;
+    }
     *out = {x0, y, (uint16_t)w, rows};
     return true;
 }
@@ -668,7 +721,7 @@ bool jwplcFrameStart(uint16_t width, uint16_t height)
     {
         return true;
     }
-    if (width == 0 || height == 0 || height > MAX_ROWS)
+    if (width == 0 || height == 0 || height > MAX_ROWS || width > MAX_WIDTH)
     {
         return false;
     }
