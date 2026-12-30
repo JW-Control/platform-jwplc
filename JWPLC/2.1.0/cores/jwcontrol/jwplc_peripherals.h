@@ -65,6 +65,8 @@ void jwplcSystemScanIO(void);
 #if defined(JWPLC_BASIC_V3)
 // v3: el TCA6424A avisa por TCA-INT y una tarea lee las entradas en el momento. La lectura periodica queda de respaldo.
 void jwplcSystemStartInputInterrupt(void);
+// Registra la interrupcion antes de arrancar I2C, TFT y demas (ver el comentario en jwplc_peripherals.cpp).
+void jwplcSystemPrepareInputInterrupt(void);
 // Tiempo que un cambio debe mantenerse para aceptarse (rebote de contactos). 0 = sin filtro. Por defecto 5 ms.
 void jwplcSystemSetInputFilter_ms(uint8_t ms);
 uint8_t jwplcSystemInputFilter_ms(void);

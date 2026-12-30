@@ -63,8 +63,9 @@ static uint8_t jwplcStartExpander(void)
         !TCA6424A_writeBank(TCA6424A_DEFAULT_ADDRESS, 2, 0x00) ||
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 0, 0xFF) ||
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 1, 0x00) ||
-#if defined(JWPLC_BASIC_V3)
-        // v3: P20..P27 no estan conectados. Como entradas al aire darian interrupciones falsas: van de salida en 0.
+#if !defined(ARDUINO_JWPLCBASICCORE)
+        // P20..P27 no estan conectados (PCB v2.0.0, v2.1.0 y v3.0.0): van de salida en 0 para no dejarlos al aire. En la v3,
+        // como entradas, darian ademas interrupciones falsas.
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 2, 0x00))
 #else
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 2, 0xFF))
@@ -154,7 +155,7 @@ void initPeripherals(void)
     vTaskDelay(pdMS_TO_TICKS(1));
     gpio_set_level((gpio_num_t)JWPLC_TCA_RST_PIN, 1);
     // v3: RESET del W5500 una sola vez al arrancar; queda en alto para que el PHY negocie el enlace
-    // mientras se inician RTC, FRAM, microSD y TFT (como en la v2, donde el W5500 no tiene reset).
+    // mientras se inician RTC, FRAM, microSD y TFT (en la v2 el reset esta en GPIO4 y el package no lo usa).
     gpio_set_direction((gpio_num_t)JWPLC_ETH_RST_PIN, GPIO_MODE_OUTPUT);
     gpio_set_level((gpio_num_t)JWPLC_ETH_RST_PIN, 0);
     vTaskDelay(pdMS_TO_TICKS(2));
@@ -172,6 +173,10 @@ void initPeripherals(void)
     (void)jwplcButtonsBeginCallback();
     g_jwplc_peripherals_initialized = true;
     return;
+#endif
+
+#if defined(JWPLC_BASIC_V3)
+    jwplcSystemPrepareInputInterrupt();
 #endif
 
     if (jwplcI2C_begin() != 0)

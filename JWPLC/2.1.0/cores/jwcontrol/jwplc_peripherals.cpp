@@ -458,6 +458,11 @@ static uint8_t jwplc_filterInputs(uint8_t raw)
 
 static void ARDUINO_ISR_ATTR jwplc_onInputInterrupt(void *)
 {
+    if (g_diTask == nullptr)
+    {
+        return; // la tarea arranca mas tarde y hace una lectura inicial
+    }
+
     BaseType_t woken = pdFALSE;
     vTaskNotifyGiveFromISR(g_diTask, &woken);
     if (woken == pdTRUE)
@@ -506,9 +511,21 @@ void jwplcSystemStartInputInterrupt(void)
         return;
     }
 
-    __pinMode(JWPLC_TCA_INT_PIN, INPUT_PULLUP);
-    attachInterruptArg(JWPLC_TCA_INT_PIN, jwplc_onInputInterrupt, nullptr, FALLING);
     xTaskNotifyGive(g_diTask); // si INT ya estaba abajo no habria flanco
+}
+
+void jwplcSystemPrepareInputInterrupt(void)
+{
+    // La primera interrupcion de GPIO hace que ESP-IDF la registre desde la tarea ipc1, que solo tiene 1024 B de pila y
+    // corre con la prioridad de quien llama. Con el I2C, el DMA de la TFT y las tareas del runtime ya activos, un cambio
+    // de tarea en ese momento desbordaba la pila («Stack canary watchpoint triggered (ipc1)») y la placa se reiniciaba.
+    // Por eso se registra al inicio del arranque, justo despues de un tick y con la prioridad maxima.
+    __pinMode(JWPLC_TCA_INT_PIN, INPUT_PULLUP);
+    const UBaseType_t priority = uxTaskPriorityGet(nullptr);
+    vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
+    vTaskDelay(1);
+    attachInterruptArg(JWPLC_TCA_INT_PIN, jwplc_onInputInterrupt, nullptr, FALLING);
+    vTaskPrioritySet(nullptr, priority);
 }
 #endif
 

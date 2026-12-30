@@ -25,14 +25,15 @@
 #endif
 
 // Núcleo 1, junto al resto de la pantalla (regla del propietario, 29/12/2026): el 0 queda para el WiFi y su pila de red.
-// Prioridad 2: al terminar cada envío sigue sin esperar el turno del loop() (1), así suelta pronto el bus que comparte con
-// la FRAM. Mientras el GDMA envía, la tarea duerme y el loop() corre. Modbus TCP (3) y el JW-Bus (4) pasan antes.
+// Prioridad 1, la misma del loop(): se turnan en vez de que la pantalla lo detenga. Medido en placa cambiando de página con
+// FRAM en el loop(): paro máximo de 17,4 ms con prioridad 2 y 12,7 ms con 1 (A22_9). Mientras el GDMA envía, la tarea
+// duerme. Modbus TCP (3) y el JW-Bus (4) pasan antes.
 // Los tres valores se pueden cambiar al compilar, para el banco.
 #ifndef JWPLC_TFT_FRAME_CORE
 #define JWPLC_TFT_FRAME_CORE 1
 #endif
 #ifndef JWPLC_TFT_FRAME_PRIO
-#define JWPLC_TFT_FRAME_PRIO 2
+#define JWPLC_TFT_FRAME_PRIO 1
 #endif
 #ifndef JWPLC_TFT_FRAME_DMA
 #define JWPLC_TFT_FRAME_DMA 1 // 0 = la CPU envía los píxeles
