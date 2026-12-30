@@ -9,6 +9,11 @@ remove	KEYWORD2
 rename	KEYWORD2
 rmdir	KEYWORD2
 isReady	KEYWORD2
+format	KEYWORD2
+isFormatting	KEYWORD2
+formatDone	KEYWORD2
+formatOk	KEYWORD2
+needsFormat	KEYWORD2
 isCardPresent	KEYWORD2
 cardSize	KEYWORD2
 cardType	KEYWORD2

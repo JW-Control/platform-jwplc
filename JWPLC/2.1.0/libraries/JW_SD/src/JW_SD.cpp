@@ -15,6 +15,8 @@
 #define JW_SD_MMC_CLK 16
 #define JW_SD_MMC_CMD 17
 #define JW_SD_MMC_D0  18
+bool jwSdNeedsFormat(int clk, int cmd, int d0); // JW_SD_Format.cpp
+bool jwSdFormatFat32(int clk, int cmd, int d0, uint32_t clusterBytes);
 #else
 #define JW_SD_FS SD
 #endif
@@ -661,6 +663,7 @@ bool JW_SD::mountCard(
 
     if (!isCardPresent())
     {
+        _noFat = false;
         setError(
             JW_SD_ERR_NO_CARD);
 
@@ -715,12 +718,16 @@ bool JW_SD::mountCard(
             _csPin);
 #endif
 
+#if defined(JWPLC_BASIC_V3)
+    // Se averigua una vez por tarjeta: el montaje se reintenta cada 500 ms.
+    _noFat = !_ready && (_noFat || jwSdNeedsFormat(JW_SD_MMC_CLK, JW_SD_MMC_CMD, JW_SD_MMC_D0));
+#endif
+
     unlock();
 
     if (!_ready)
     {
-        setError(
-            JW_SD_ERR_BEGIN_FAILED);
+        setError(_noFat ? JW_SD_ERR_NO_FAT : JW_SD_ERR_BEGIN_FAILED);
 
         return false;
     }
@@ -759,6 +766,11 @@ void JW_SD::unmountCard()
 
 void JW_SD::serviceCardLifecycle()
 {
+    if (_formatting)
+    {
+        return; // la tarjeta es de formatTask() hasta que termine
+    }
+
     if (!_enabled)
     {
         _ready = false;
@@ -817,6 +829,7 @@ void JW_SD::serviceCardLifecycle()
         // no se vuelve a escribir hasta completar un remount.
         if (!present)
         {
+            _noFat = false;
             _cardRecoveryRequired =
                 true;
 
@@ -984,6 +997,102 @@ bool JW_SD::isCardPresent() const
     return _detectActiveLow ? (level == LOW) : (level == HIGH);
 }
 
+// =====================================================
+// Formato a pedido (v3)
+// =====================================================
+
+bool JW_SD::format()
+{
+#if defined(JWPLC_BASIC_V3)
+    if (_formatting)
+    {
+        return false;
+    }
+    if (!_enabled || !isCardPresent())
+    {
+        setError(_enabled ? JW_SD_ERR_NO_CARD : JW_SD_ERR_DISABLED);
+        return false;
+    }
+    _formatOk = false;
+    _formatReported = false;
+    _formatting = true;
+    _ready = false; // desde aquí nadie abre ni escribe
+    // Tarea propia: jwplcSD sigue y termina con error los archivos pendientes, así loop() no se queda esperándolos.
+    if (xTaskCreatePinnedToCore(formatTask, "jwplcSDfmt", 6144, this, 1, nullptr, 0) != pdPASS)
+    {
+        _formatReported = true;
+        _cardRecoveryRequired = true;
+        setError(JW_SD_ERR_FILE_NO_MEMORY);
+        _formatting = false;
+        return false;
+    }
+    return true;
+#else
+    setError(JW_SD_ERR_UNSUPPORTED);
+    return false;
+#endif
+}
+
+#if defined(JWPLC_BASIC_V3)
+void JW_SD::formatTask(void *storage)
+{
+    static_cast<JW_SD *>(storage)->runFormat();
+    vTaskDelete(nullptr);
+}
+
+void JW_SD::runFormat()
+{
+    // Espera a la operación en curso, que ya tenía la tarjeta tomada.
+    bool locked = false;
+    for (uint8_t attempt = 0; attempt < 10 && !locked; ++attempt)
+    {
+        locked = lock(500);
+    }
+    bool formatted = false;
+    if (locked)
+    {
+        _ready = false; // un montaje que estaba en curso pudo ponerla en true
+        JW_SD_FS.end();
+        formatted = jwSdFormatFat32(JW_SD_MMC_CLK, JW_SD_MMC_CMD, JW_SD_MMC_D0, 0);
+        unlock();
+    }
+    _noFat = false;
+    const bool mounted = mountCard(true);
+    _cardRecoveryRequired = !mounted;
+    _formatOk = formatted && mounted;
+    if (!_formatOk)
+    {
+        setError(!isCardPresent() ? JW_SD_ERR_NO_CARD : locked ? JW_SD_ERR_FORMAT_FAILED : JW_SD_ERR_LOCK_TIMEOUT);
+    }
+    _formatting = false;
+}
+#endif
+
+bool JW_SD::isFormatting() const
+{
+    return _formatting;
+}
+
+bool JW_SD::formatDone()
+{
+    if (_formatting || _formatReported)
+    {
+        return false;
+    }
+    _formatReported = true;
+    return true;
+}
+
+bool JW_SD::formatOk() const
+{
+    return _formatOk;
+}
+
+bool JW_SD::needsFormat() const
+{
+    return _noFat && !_ready && !_formatting && isCardPresent();
+}
+
 JW_SDError JW_SD::lastError() const
 {
     return _lastError;
@@ -1037,6 +1146,12 @@ const char *JW_SD::errorText(JW_SDError error)
         return "File job busy";
     case JW_SD_ERR_FILE_NO_MEMORY:
         return "Not enough memory for file";
+    case JW_SD_ERR_NO_FAT:
+        return "Card is not FAT32";
+    case JW_SD_ERR_FORMAT_FAILED:
+        return "Format failed";
+    case JW_SD_ERR_UNSUPPORTED:
+        return "Not supported on this board";
     default:
         return "Unknown error";
     }
@@ -1298,6 +1413,12 @@ void JW_SD::unlock()
 
 bool JW_SD::lockForOperation()
 {
+    if (_formatting)
+    {
+        setError(JW_SD_ERR_NOT_READY);
+        return false; // sin esperar: el formato puede tardar decenas de segundos
+    }
+
     if (!lock(_operationTimeoutMs))
     {
         setError(JW_SD_ERR_LOCK_TIMEOUT);

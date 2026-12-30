@@ -36,7 +36,10 @@ enum JW_SDError : uint8_t
     JW_SD_ERR_DATALOG_NO_SLOT,
     JW_SD_ERR_DATALOG_BUSY,
     JW_SD_ERR_FILE_BUSY,
-    JW_SD_ERR_FILE_NO_MEMORY
+    JW_SD_ERR_FILE_NO_MEMORY,
+    JW_SD_ERR_NO_FAT,       // la tarjeta responde, pero no está en FAT32 (exFAT o sin formato)
+    JW_SD_ERR_FORMAT_FAILED,
+    JW_SD_ERR_UNSUPPORTED
 };
 
 // =====================================================
@@ -480,6 +483,15 @@ public:
     bool isReady() const;
     bool isCardPresent() const;
 
+    // Formatea la tarjeta en FAT32 (v3): BORRA TODO lo que tiene. Sirve también si no monta, como las de 64 GB o más,
+    // que vienen en exFAT. Solo deja el pedido: loop() sigue y mientras tanto isReady() es false. Nunca ocurre sin
+    // esta llamada; quien la use debe pedir confirmación antes.
+    bool format();
+    bool isFormatting() const;
+    bool formatDone(); // true una sola vez, cuando termina (bien o mal)
+    bool formatOk() const;
+    bool needsFormat() const; // hay tarjeta y responde, pero no está en FAT32
+
     JW_SDError lastError() const;
     const char *lastErrorString() const;
     static const char *errorText(JW_SDError error);
@@ -581,6 +593,13 @@ private:
     uint32_t _operationTimeoutMs;
 
     JW_SDError _lastError;
+
+    volatile bool _formatting = false;
+    volatile bool _formatOk = false;
+    volatile bool _noFat = false;
+    bool _formatReported = true;
+    static void formatTask(void *storage);
+    void runFormat();
 
     void finishBeforeRestart(); // ESP.restart() y OTA: primero se graba lo pendiente
 

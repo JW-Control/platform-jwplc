@@ -586,11 +586,36 @@ Para JWPLC Basic se recomienda:
 
 - Formato **FAT32**.
 - Para tarjetas grandes, usar partición **MBR**.
-- Evitar exFAT si se quiere máxima compatibilidad Arduino.
+- exFAT no se lee. Las tarjetas de 64 GB o más vienen así: en la v3 se formatean desde el equipo.
 - Cerrar archivos después de escribir.
 - No retirar la microSD durante escritura.
 - Evitar operaciones SD pesadas dentro de callbacks gráficos.
 - Cachear datos en `loop()` y dibujar en pantalla solo variables simples.
+
+---
+
+## Formatear en FAT32 desde el equipo (v3) — alpha.22
+
+**Borra todo lo que tiene la tarjeta.** Nunca ocurre solo: hay que llamar a `format()`, y conviene pedir confirmación antes.
+
+```cpp
+if (JWPLC_SD.needsFormat()) { /* hay tarjeta, pero no está en FAT32 */ }
+
+JWPLC_SD.format(); // solo deja el pedido; loop() sigue
+
+if (JWPLC_SD.formatDone())
+{
+    Serial.println(JWPLC_SD.formatOk() ? "Lista" : JWPLC_SD.lastErrorString());
+}
+```
+
+- Mientras formatea, `isReady()` es `false`: abrir o leer falla enseguida, sin esperar. Un DataLog guarda en su búfer y sigue
+  al terminar; si se llena, cuenta los registros perdidos.
+- El tiempo crece con el tamaño de la tarjeta. Si se corta la energía a la mitad, se vuelve a formatear.
+- `needsFormat()` es `false` si la tarjeta falla al leer: así no se sugiere borrar una tarjeta con datos por un mal contacto.
+- En la v2 `format()` devuelve `false`.
+
+Ejemplo: `JWPLC_GlobalPeripherals/11.microSD_Formatear_v3`.
 
 ---
 

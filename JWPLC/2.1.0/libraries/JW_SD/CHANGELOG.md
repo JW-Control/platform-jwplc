@@ -2,6 +2,8 @@
 
 ## 2.1.0-alpha.22
 
+- v3: `format()` deja la tarjeta en FAT32, también las de 64 GB o más que vienen en exFAT. Solo a pedido.
+  `needsFormat()` avisa si la tarjeta responde pero no está en FAT32.
 - `print()`, `write()` y `close()` desde `loop()` graban por detrás, sin detener el programa. `flush()` confirma.
 - Agrega `JWPLCFileJob`: leer, guardar o agregar a un archivo completo sin detener `loop()`.
 
