@@ -88,11 +88,12 @@ uint8_t s_first = 0;
 constexpr uint32_t SLICE_US = 1500;
 constexpr uint32_t SLICE_WORK = 1024; // píxeles (más un costo fijo por tramo) entre miradas al reloj
 uint32_t g_work = 0;
+constexpr uint32_t OP_WORK = 128;     // lo que cuenta anotar un relleno o un carácter
 uint32_t g_sliceStart = 0;
 
-inline void drawn(uint32_t pixels)
+inline void worked(uint32_t amount)
 {
-    g_work += pixels + 16;
+    g_work += amount;
     if (g_work < SLICE_WORK)
     {
         return;
@@ -104,6 +105,8 @@ inline void drawn(uint32_t pixels)
         g_sliceStart = micros();
     }
 }
+
+inline void drawn(uint32_t pixels) { worked(pixels + 16); }
 
 // Bits de los trozos que tocan los píxeles [a, b), con b > a.
 inline uint32_t tileMask(int32_t a, int32_t b)
@@ -322,17 +325,21 @@ bool drawPending(uint32_t maxUs)
 // Desde quien dibuja: deja la lista vacía, cediendo el paso igual que al dibujar directo.
 void drawAllNow()
 {
-    while (drawPending(SLICE_US))
+    while (g_opCount)
     {
-        jwplcSystemPause();
+        drawPending(0); // un trozo de 512 píxeles o algo más
+        worked(512);
     }
 }
 
 void addOp(const DrawOp &op)
 {
+    // Anotar no pinta, pero preparar una página entera (textos, formatos) también es tiempo que se le quita a loop().
+    worked(OP_WORK);
     if (g_opCount == MAX_OPS)
     {
-        drawAllNow();
+        drawPending(0); // solo hace lugar: el resto lo sigue dibujando el otro núcleo
+        worked(512);
     }
     g_ops[(g_opHead + g_opCount) % MAX_OPS] = op;
     g_opCount = (uint16_t)(g_opCount + 1);
