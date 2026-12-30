@@ -5,9 +5,9 @@
   ni service(): todo es no bloqueante, como en 07.Buzzer_Basic.
 
   Un buzzer genera una sola onda. Hay dos formas de oír varias notas:
-  - JWPLC_BUZZER_ARPEGGIO (por defecto): la salida rota entre las notas cada
+  - JWPLC_BUZZER_ARPEGGIO (de fábrica en la v2): la salida rota entre las notas cada
     20 ms. Suena a consola de 8 bits y no gasta CPU.
-  - JWPLC_BUZZER_MIX: mezcla real. Suma las ondas y las saca como PWM rápido;
+  - JWPLC_BUZZER_MIX (de fábrica en la v3): mezcla real. Suma las ondas y las saca como PWM rápido;
     la bobina del buzzer lo filtra y las notas suenan juntas.
 
   Canción: «Daisy Bell» (Harry Dacre, 1892, dominio público) a 4 voces:
@@ -42,7 +42,6 @@ void setup()
 {
     Serial.begin(115200);
     JWPLC_Buzzer.setVolume(32);
-    JWPLC_Buzzer.setMode(JWPLC_BUZZER_ARPEGGIO);
     JWPLC_Buttons.clearPendingInput();
     Serial.println("JWPLC Basic - Buzzer a varias voces");
     mostrarModo();
