@@ -6,20 +6,31 @@
 
   Cada segundo imprime (115200):
     IO   listo, falla y entradas I0_0..I0_7 en hexadecimal
-    RTC  lecturas, fallidas, tiempo de una lectura y segundos que avanzo frente a los que pasaron
+    RTC  lecturas, fallidas en el bus, tiempo de una lectura, si la hora es valida (sin pila no lo es) y segundos que avanzo
+         frente a los que pasaron
+    BUS  veces que cada chip no contesto a su direccion: TCA6424A 0x22, ADS1115 0x48 y DS3232 0x68
     AI   minimo y maximo de cada canal desde el arranque, en milivoltios, y falla
 */
 
+#include "jwplc_i2c_bridge.h"
+
 static uint32_t g_ops = 0, g_err = 0, g_minUs = UINT32_MAX, g_maxUs = 0, g_sumaUs = 0;
 static uint32_t g_rtcInicio = 0, g_msInicio = 0, g_rtcAhora = 0, g_ioFallas = 0;
+static uint32_t g_sondeos = 0, g_mudo[3] = {0};
+static const uint8_t DIRECCIONES[3] = {0x22, 0x48, 0x68};
+static bool g_horaValida = false;
 static float g_aiMin[4], g_aiMax[4];
 
 static void leerRTC()
 {
-    uint32_t t = 0;
+    JWPLC_RTC.clearError();
     const uint32_t t0 = micros();
-    const bool ok = JWPLC_RTC.readUnix(t);
+    const JW_RTC::DateTime dt = JWPLC_RTC.now();
     const uint32_t us = micros() - t0;
+    const bool ok = JWPLC_RTC.lastError() == JW_RTC::Error::Ok;
+    // Segundos del mes: basta para ver si el reloj avanza, aunque la hora no este puesta.
+    const uint32_t t = ((uint32_t)dt.day * 24 + dt.hour) * 3600UL + (uint32_t)dt.minute * 60 + dt.second + 1;
+    g_horaValida = dt.valid;
     g_ops++;
     g_sumaUs += us;
     if (us < g_minUs) g_minUs = us;
@@ -60,6 +71,11 @@ void loop()
     {
         ultRtc = ms;
         leerRTC();
+        g_sondeos++;
+        for (uint8_t n = 0; n < 3; n++)
+        {
+            if (jwplcI2C_probe(DIRECCIONES[n]) != 0) g_mudo[n]++;
+        }
         if (!JWPLC_IO.ready() || JWPLC_IO.fault() != 0) g_ioFallas++;
         for (uint8_t n = 0; n < 4; n++)
         {
@@ -74,10 +90,12 @@ void loop()
         ultRep = ms;
         Serial.printf("IO  | listo=%d falla=%u revisiones con falla=%lu entradas=%02X\n", JWPLC_IO.ready() ? 1 : 0,
                       JWPLC_IO.fault(), (unsigned long)g_ioFallas, JWPLC_IO.inputs());
-        Serial.printf("RTC | ops=%lu err=%lu us min/prom/max=%lu/%lu/%lu | avanzo=%lu s de %lu s\n", (unsigned long)g_ops,
+        Serial.printf("RTC | ops=%lu err=%lu us min/prom/max=%lu/%lu/%lu | hora valida=%d avanzo=%lu s de %lu s\n", (unsigned long)g_ops,
                       (unsigned long)g_err, (unsigned long)g_minUs, (unsigned long)(g_sumaUs / g_ops),
-                      (unsigned long)g_maxUs, (unsigned long)(g_rtcAhora - g_rtcInicio),
+                      (unsigned long)g_maxUs, g_horaValida ? 1 : 0, (unsigned long)(g_rtcAhora - g_rtcInicio),
                       (unsigned long)((ms - g_msInicio) / 1000));
+        Serial.printf("BUS | sondeos=%lu sin respuesta: TCA=%lu ADS=%lu RTC=%lu\n", (unsigned long)g_sondeos,
+                      (unsigned long)g_mudo[0], (unsigned long)g_mudo[1], (unsigned long)g_mudo[2]);
         for (uint8_t n = 0; n < 4; n++)
         {
             Serial.printf("AI%u | min=%.1f max=%.1f mV falla=%u\n", n, g_aiMin[n], g_aiMax[n], JWPLC_AI.fault(AI0_X[n]));
