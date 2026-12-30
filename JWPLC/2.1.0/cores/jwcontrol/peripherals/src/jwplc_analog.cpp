@@ -23,8 +23,8 @@ namespace
     // OS=1 (convertir), MODE=1 (una conversión), DR=101 (250 SPS, 4 ms), comparador apagado (COMP_QUE=11).
     // MUX (AINx contra GND) y PGA se agregan por canal.
     constexpr uint16_t CFG_BASE       = 0x8000u | (1u << 8) | (5u << 5) | 0x0003u;
-    constexpr uint16_t PGA_2048       = 2u;  // ±2,048 V: tensión o shunt >= 300 Ω
-    constexpr uint16_t PGA_1024       = 3u;  // ±1,024 V: shunt < 300 Ω (250 Ω da 0,83 V a 20 mA)
+    constexpr uint16_t PGA_2048       = 2u;  // ±2,048 V: el que se usa (ver pgaDe)
+    constexpr uint16_t PGA_1024       = 3u;  // ±1,024 V: ya no se usa (otra ganancia que la calibrada)
     constexpr uint32_t CONV_MS        = 5;   // 4 ms de conversión + margen
     constexpr uint32_t RETRY_MS       = 1000;
     constexpr uint8_t  MAX_FAILS      = 5;
@@ -35,7 +35,7 @@ namespace
     {
         uint8_t  modo = AI_0_10V;
         uint8_t  filtro = AI_FILTER_LOW;
-        uint16_t shunt = 500;        // Ω redondeados: casar la tabla de corriente y elegir el PGA
+        uint16_t shunt = 500;        // Ω redondeados: casar la tabla de corriente
         float    shuntOhm = 500.0f;  // Ω exactos (medidos con el multímetro o AI_SHUNT_250/500)
         float    escMin = 0.0f;
         float    escMax = 100.0f;
@@ -82,9 +82,12 @@ namespace
         return -1;
     }
 
-    uint16_t pgaDe(const Canal &c)
+    // Siempre ±2,048 V (30/12, con el propietario): así la calibración de tensión vale tal cual para 4-20 mA con
+    // cualquier shunt. Con ±1,024 V el ADS1115 tiene otra ganancia y otro desvío y habría que calibrar aparte. Con
+    // 250 Ω, 20 mA dan 0,83 V en el ADC: ~13 600 cuentas, 1,5 µA por cuenta, de sobra.
+    uint16_t pgaDe(const Canal &)
     {
-        return (c.modo != AI_0_10V && c.shunt < 300) ? PGA_1024 : PGA_2048;
+        return PGA_2048;
     }
 
     void reiniciarFiltro(Canal &c)

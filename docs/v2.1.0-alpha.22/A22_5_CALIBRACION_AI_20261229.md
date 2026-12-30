@@ -35,6 +35,8 @@ El punto admite ±1 V o ±2 mA: una fuente de 5 V sirve en el de 4 V o en el de 
   `AI_SHUNT_500` o el valor medido con el multímetro, con decimales (`249.6`); las tablas de corriente se casan con el
   valor redondeado (no cambia el formato de «jwcal»). La corriente se calcula con el shunt **en paralelo con el divisor de
   120 kΩ** (antes no se compensaba: con 500 Ω leía 0,4 % de menos). Medir el shunt antes de conectarlo al borne.
+  El ADS1115 queda siempre en ±2,048 V (antes ±1,024 V con shunt < 300 Ω): con otra ganancia la tabla de tensión no
+  valdría para 250 Ω. Con 250 Ω, 20 mA = 0,83 V en el ADC, ~13 600 cuentas (1,5 µA por cuenta).
 
 Se aplica a `volts()`, `milliamps()`, `value()`, `read()`, `fault()` y `analogRead(AI0_x)`. `JWPLC_AI.calibrated(AI0_1)` dice si
 la entrada tiene calibración vigente.

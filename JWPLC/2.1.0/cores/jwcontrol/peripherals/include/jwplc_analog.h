@@ -3,7 +3,8 @@
 
 // Entradas analógicas de la JWPLC Basic v3: ADS1115 aislado (ISO1540) en la Bottom, I2C 0x48.
 // Hoja AI_Cuad (ALTIUM v3.0.0): 4 canales 0–12,3 V (divisor 100k/20k); 4–20 mA con shunt externo
-// (500 Ω por defecto, 20 mA = 10 V; con 250 Ω el PGA pasa a ±1,024 V).
+// (500 Ω por defecto, 20 mA = 10 V; con 250 Ω, 5 V). El ADS1115 va siempre en ±2,048 V: la calibración de tensión
+// vale también para corriente.
 //
 // AI0_0..AI0_3 = AIN0..AIN3 del ADS1115 = bornes AI_A1, AI_B1, AI_A2, AI_B2 (pines 5, 4, 3, 2 del borne AI).
 //
