@@ -413,8 +413,9 @@ Reglas:
   del mismo objeto en curso.
 - El contenido se copia al pedir, así que puedes cambiar tu variable enseguida. El archivo completo ocupa RAM: en la v3 va a
   la PSRAM; en la v2 conviene no pasar de unos 32 KB.
-- Copiar un arreglo muy grande también detiene `loop()` unos milisegundos (se nota desde unos 100 KB). Con `writeFrom()` no
-  hay copia: no cambies el arreglo hasta que `done()` avise.
+- Copiar un arreglo grande también detiene `loop()`: en la v3, unos 0,1 ms por cada KB que va de PSRAM a PSRAM (256 KB, unos
+  27 ms). Para archivos grandes usa `writeFrom()`, que no copia y detiene `loop()` menos de 1 ms: no cambies el arreglo hasta que
+  `done()` avise.
 - `write()` y `writeFrom()` escriben en `<ruta>.tmp` y al final reemplazan el archivo. Si se corta la energía mientras escribe, queda el
   archivo anterior. Entre borrar el anterior y renombrar hay un instante en que solo existe el `.tmp`.
 - Varios objetos se atienden en el orden en que pidieron.
