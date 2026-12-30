@@ -39,15 +39,29 @@ def abrir(com):
 
 
 def pedir(s, orden, espera, plazo):
-    s.reset_input_buffer()
+    """Manda una orden y espera su respuesta. Si no llega, manda una línea vacía: si entonces aparece, la placa sí
+    cumplió la orden y la respuesta estaba retenida en el USB."""
+    pendiente = s.read(s.in_waiting or 0).decode("utf-8", "replace").strip()
+    if pendiente:
+        print("!! LLEGO SIN PEDIR (%s):" % s.port, pendiente, flush=True)
+    t0 = time.time()
     s.write((orden + "\n").encode("utf-8"))
-    fin = time.time() + plazo
-    while time.time() < fin:
-        linea = s.readline().decode("utf-8", "replace").strip()
-        if "Guru" in linea or "rst:" in linea:
-            print("!! REINICIO:", linea, flush=True)
-        if linea.startswith("PAREJA |") and any(e in linea for e in espera):
-            return linea
+    for intento in range(2):
+        fin = time.time() + (plazo if intento == 0 else 3)
+        while time.time() < fin:
+            linea = s.readline().decode("utf-8", "replace").strip()
+            if "Guru" in linea or "rst:" in linea:
+                print("!! REINICIO (%s):" % s.port, linea, flush=True)
+            if linea.startswith("PAREJA |") and any(e in linea for e in espera):
+                if intento:
+                    print("!! RESPUESTA RETENIDA (%s) %s: salio a los %.1f s, tras la linea vacia"
+                          % (s.port, orden.split("\t")[0], time.time() - t0), flush=True)
+                    time.sleep(0.3)
+                    s.reset_input_buffer()
+                return linea
+        if intento == 0:
+            s.write(b"\n")
+    print("!! SIN RESPUESTA (%s) %s" % (s.port, orden.split("\t")[0]), flush=True)
     return None
 
 
@@ -126,7 +140,7 @@ suma = {k: {"env": 0, "ida": [], "sube": [], "baja": []} for k in placas}
 for v in range(VUELTAS):
     for k in (["v3", "v2"] if v % 2 == 0 else ["v2", "v3"]):
         s = placas[k]
-        r = pedir(s, "CONECTAR\t%s\t%s" % (RED, CLAVE), ["CONECTADO", "SIN_RED"], 40)
+        r = pedir(s, "CONECTAR\t%s\t%s" % (RED, CLAVE), ["CONECTADO", "SIN_RED"], 33)
         print("RED |", v + 1, "|", k, "|", r, flush=True)
         if not r or "ip=" not in r:
             pedir(s, "APAGAR", ["APAGADO"], 5)
