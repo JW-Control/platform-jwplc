@@ -6,7 +6,8 @@ A22_9_ENTRADAS_INT_SIMULADO=PASS
 A22_9_ENTRADAS_INT_PLACA=PENDING      (sin señal: 0 Hz y entradas fijas; falta generador de 24 V)
 A22_9_ARRANQUE_IPC1_PLACA=PENDING     (falla vista con 4e9fe5e4; arreglo por medir: 20 arranques por versión)
 A22_9_SPI3_TURNO_FRAM_PLACA=PASS      (falta el banco completo con prioridad 1)
-A22_9_I2C_400K_ADS1115_PLACA=PENDING  (no responde a 400 kHz; falta comparar a 100 kHz)
+A22_9_I2C_400K_ADS1115_PLACA=PENDING  (la Bottom del banco no tiene el ADS1115 soldado: hace falta una que lo tenga)
+A22_9_PRIMERA_IDLE_SIMULADO=PASS      (v2 y v3; falta medir en placa)
 ```
 
 ## Cómo funciona
@@ -68,6 +69,13 @@ Paro máximo de `loop()` en placa, 90 s por corrida, 0 errores de DMA y FRAM [ej
 | USER p0 | 28,4 ms | 17,4 / 15,9 ms | 12,7 / 12,6 ms |
 | USER p1 | 9,5 ms | 11,0 / 12,9 ms | 3,5 / 3,5 ms |
 | CONFIG | 24,2 ms | 7,4 / 7,1 ms | 12,5 / 6,7 ms |
+
+## Primera pantalla al encender (v2 y v3)
+
+La IDLE se dibuja en 4 partes. Antes de `setup()` solo salía la primera (marco y divisiones) y el resto esperaba a que
+`setup()` terminara: con `delay(1500)` se veían solo las líneas ese tiempo. `jwplcSystemFinishFirstFrame()` termina las 4
+antes de `setup()`, con las entradas ya leídas. Simulado: completa a los 1200 ms, con `setup()` aún en curso; en la v2
+`setup()` empieza unos 9 ms después. Durante un `setup()` largo la IDLE se ve completa, pero no se actualiza.
 
 ## Benchmarks para la placa
 

@@ -62,6 +62,8 @@ const JWPLC_RTCState* jwplcGetRTCState(void);
 void jwplcSystemInitState(void);
 void jwplcSystemSetIOReady(bool ready);
 void jwplcSystemScanIO(void);
+// Termina la primera pantalla IDLE antes de setup() (ver jwplc_peripherals.cpp).
+void jwplcSystemFinishFirstFrame(void);
 #if defined(JWPLC_BASIC_V3)
 // v3: el TCA6424A avisa por TCA-INT y una tarea lee las entradas en el momento. La lectura periodica queda de respaldo.
 void jwplcSystemStartInputInterrupt(void);

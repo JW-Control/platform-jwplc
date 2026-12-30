@@ -561,6 +561,17 @@ void jwplcSystemScanIO(void)
 #endif
 }
 
+void jwplcSystemFinishFirstFrame(void)
+{
+    // La IDLE se dibuja en 4 partes, una por llamada; initPeripherals() hace la primera (marco y divisiones). El resto
+    // quedaba para jwplcSystemTask, que espera a que termine setup(): con un setup() largo se veian solo las lineas.
+    // Sin TFT la llamada no hace nada.
+    for (uint8_t part = 1; part < 4; ++part)
+    {
+        jwplcDisplayRefreshCallback(&g_ioState, &g_rtcState);
+    }
+}
+
 void jwplcSystemTickRTC(void)
 {
 #if JWPLC_HAS_RTC

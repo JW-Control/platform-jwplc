@@ -299,6 +299,7 @@ void loopTask(void *pvParameters)
 
   initPeripherals();
   jwplcSystemScanIO(); // dejar inputs ya disponibles antes de setup()
+  jwplcSystemFinishFirstFrame();
 #endif
   setup();
 
