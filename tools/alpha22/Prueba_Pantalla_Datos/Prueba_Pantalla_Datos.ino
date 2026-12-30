@@ -34,6 +34,8 @@
 #include <JWPLC_HTTP.h>
 #include <JWPLC_Display_H3E1_Profile.h>
 #include "dibujados.h"
+// Tiempo de CPU acumulado por tarea, en us (va aqui arriba por los prototipos que genera Arduino; contador de FreeRTOS de 32 bits: basta con la resta).
+struct Cpu { uint32_t us, libre0, tft, sis; };
 #if __has_include("prueba_wifi_cred.h")
 #include "prueba_wifi_cred.h"
 #endif
@@ -82,8 +84,6 @@ static uint32_t g_n = 0;
 static float g_base = 0; // vueltas por segundo de QUIETA
 static uint32_t g_eco = 0;
 
-// Tiempo de CPU acumulado por tarea, en us (contador de FreeRTOS de 32 bits: basta con la resta).
-struct Cpu { uint32_t us, libre0, tft, sis; };
 static Cpu g_cpu;
 static float g_n0Quieta = 0;
 
