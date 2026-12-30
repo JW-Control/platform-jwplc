@@ -1,14 +1,17 @@
 // Genera los programas Ladder (.ld) de Prueba_Bloques_Ladder_Cpp con las mismas operaciones de peldaño del editor del
 // JWPLC IDE, y los pasa por la cadena real del OpenPLC Editor (Ladder -> ST -> C++). Deja en ../src/ lo que se compila.
 //   node generar.mjs <carpeta de jwplc-ide> [carpeta del proyecto OpenPLC]
+//   node generar.mjs <carpeta de jwplc-ide> grandes      deja en ../../Prueba_Bloques_Grandes los de 32 a 800 bloques
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ide = resolve(process.argv[2] ?? "../../../../jwplc-ide");
-const aqui = dirname(fileURLToPath(import.meta.url));
-const proy = resolve(process.argv[3] ?? join(aqui, "proyecto"));
+const grandes = process.argv[3] === "grandes";
+const propia = dirname(fileURLToPath(import.meta.url));
+const aqui = grandes ? join(propia, "../../Prueba_Bloques_Grandes/ladder") : propia;
+const proy = resolve((!grandes && process.argv[3]) || join(aqui, "proyecto"));
 const { createLadderEditor } = await import(pathToFileURL(join(ide, "app/lib/ladder-edit.mjs")));
 const { generateOpenPlcSketch } = await import(pathToFileURL(join(ide, "cli/lib/openplc.mjs")));
 const E = createLadderEditor();
@@ -81,7 +84,7 @@ async function peldano(pou, elementos, vars) {
 }
 
 const motores = [1, 2, 3].map((k) => [[`I${k}`, `Q${k}`], "/I4", `/I${k + 4}`, `(Q${k})`]);
-const PROGRAMAS = {
+const TODOS = {
   // I1..I3 marcha, I4 paro, I5..I7 termicos; Q1..Q3 motores, Q4 falla
   motores: [...motores, [["I5", "I6", "I7"], "(Q4)"]],
   // I1 marcha, I2 paro, I3 termico; Q1 linea, Q2 estrella, Q3 triangulo
@@ -117,6 +120,18 @@ const PROGRAMAS = {
     [[`S${c + 1}`, "I3"], [`/S${c + 1}`, "/I3"], `(X${c + 1})`],
   ]).flat(),
 };
+// Los grandes: la misma celda, en grupos de 16. Cada grupo arranca con su propia entrada (I1, I4, I5, I6) y termina en una salida.
+const TAMANOS = [32, 64, 128, 256, 400, 512, 800];
+const grande = (bloques) => Array.from({ length: bloques / 4 }, (_, c) => {
+  const n = c + 1, marcha = ["I1", "I4", "I5", "I6"][(c >> 4) % 4];
+  return [
+    c % 16 ? [marcha, `X${c}`, `(A${n})`] : [marcha, `(A${n})`],
+    [`A${n}`, { fb: "TON", nombre: `T${n}`, PT: "T#50ms" }, `(B${n})`],
+    [[`B${n}`, `S${n}`], "/I2", `(S${n})`],
+    [[`S${n}`, "I3"], [`/S${n}`, "/I3"], `(X${n})`],
+  ];
+}).flat();
+const PROGRAMAS = grandes ? Object.fromEntries(TAMANOS.map((n) => [`g${n}`, grande(n)])) : TODOS;
 
 rmSync(proy, { recursive: true, force: true });
 mkdirSync(join(proy, "pous/programs"), { recursive: true });
@@ -149,3 +164,14 @@ rmSync(src, { recursive: true, force: true });
 mkdirSync(src);
 for (const f of readdirSync(r.libDir)) if (/^(iec_.*|generated|debug_table)\.hpp$|^(configuration|pou_.*)\.cpp$/.test(f)) cpSync(join(r.libDir, f), join(src, f));
 console.log(`editor ${r.info.editor}, STruC++ ${r.info.strucpp}`);
+
+if (grandes) {
+  // Acceso a cada programa y a la última salida de cada grupo, para comparar.
+  const casos = TAMANOS.map((n, i) => {
+    const fines = [];
+    for (let c = 1; c <= n / 4; c++) if (c % 16 === 0 || c === n / 4) fines.push(c);
+    return `    case ${i}: { auto &x = g_plc.INST_G${n}; PASO(x); x.run(); if (fin) *fin = ${fines.map((c, k) => `(x.X${c} ? ${1 << k}u : 0u)`).join(" | ")}; break; }`;
+  });
+  const inicio = TAMANOS.map((n, i) => `    case ${i}: new (&g_plc.INST_G${n}) Program_G${n}(); break;`);
+  writeFileSync(join(aqui, "../src/casos.inc"), `// Generado por generar.mjs\n#ifdef PASO\n${casos.join("\n")}\n#else\n${inicio.join("\n")}\n#endif\n`);
+}

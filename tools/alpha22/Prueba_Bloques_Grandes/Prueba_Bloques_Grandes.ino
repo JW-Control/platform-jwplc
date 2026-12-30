@@ -1,0 +1,96 @@
+/*
+  Prueba_Bloques_Grandes (banco, JWPLC Basic v3, sin WiFi, sin red y sin mover salidas)
+
+  Un programa de 32, 64, 128, 256, 400, 512 y 800 bloques, con la misma función en bloques, en Ladder y en C++.
+  Celda de 4 bloques: Y -> temporizador 50 ms -> memoria -> O exclusiva, en cadenas de 16 celdas con cuatro entradas de marcha.
+  En cada vuelta corren todas las versiones con las mismas entradas y se comparan contra C++.
+
+  Versiones
+    BLOQUES        motor del Runtime ensanchado a 800 (ancho.mjs), un solo programa, tablas en RAM interna
+    BLOQUES_PSRAM  el mismo, con las tablas en PSRAM
+    BLOQUES_HOY    el motor publicado, que llega a 64
+    LADDER         generado por la cadena del OpenPLC Editor (ladder/), sin tocarlo
+    CPP            escrito a mano, con bucles
+
+  Líneas (115200), en microsegundos:
+    MEMORIA | dónde está cada tabla y cuánto ocupa
+    GRANDE  | bloques | versión | min | prom | max | us por bloque (prom) | vueltas | dif contra C++ | cambios de salida
+  Cada tamaño dura 5 s y loop() vuelve en cada pasada: no dispara el vigilante. Total: unos 45 s.
+*/
+#include <JWPLC_Runtime.h>
+#include <esp_cpu.h>
+#include "programas.h"
+
+#ifndef MEDIR_MS
+#define MEDIR_MS 5000UL
+#endif
+
+static const char *VERSIONES[V_TOTAL] = {"BLOQUES", "BLOQUES_PSRAM", "LADDER", "CPP", "BLOQUES_HOY"};
+struct Medida { uint64_t suma; uint32_t min, max, dif; };
+static Medida g_med[V_TOTAL];
+static uint32_t g_inicioMs, g_vueltas, g_cambios, g_anterior;
+static uint8_t g_t = 0;
+
+static uint8_t entradas(uint32_t ms) // marcha con pausas, cada una corrida 300 ms; paro e inversión de vez en cuando
+{
+    auto marcha = [ms](uint32_t corre) { return (ms + corre) % 1500 < 1200; };
+    const uint32_t f = ms % 1500;
+    return (marcha(0) ? 1 : 0) | (f > 1400 ? 2 : 0) | (f > 1000 && f < 1100 ? 4 : 0) | (marcha(300) ? 8 : 0) |
+           (marcha(600) ? 16 : 0) | (marcha(900) ? 32 : 0);
+}
+
+static void empezar()
+{
+    programaIniciar(g_t);
+    for (Medida &m : g_med) m = {0, UINT32_MAX, 0, 0};
+    g_vueltas = g_cambios = g_anterior = 0;
+    g_inicioMs = millis();
+}
+
+void setup()
+{
+    Serial.begin(115200);
+    delay(5000);
+    Serial.println("Prueba_Bloques_Grandes");
+    empezar();
+    programaMemoria();
+}
+
+void loop()
+{
+    if (g_t == TAMANOS_TOTAL) { delay(100); return; }
+
+    const uint32_t ms = millis();
+    const uint8_t in = entradas(ms - g_inicioMs);
+    uint32_t salida[V_TOTAL] = {0};
+    for (uint8_t i = 0; i < V_TOTAL; i++)
+    {
+        const uint8_t v = (g_vueltas + i) % V_TOTAL; // el orden rota para que ninguna salga siempre favorecida
+        if (!versionHay(v, g_t)) continue;
+        const uint32_t t = esp_cpu_get_cycle_count();
+        salida[v] = programaCorrer(g_t, v, in, ms);
+        const uint32_t c = esp_cpu_get_cycle_count() - t;
+        g_med[v].suma += c;
+        if (c < g_med[v].min) g_med[v].min = c;
+        if (c > g_med[v].max) g_med[v].max = c;
+    }
+    for (uint8_t v = 0; v < V_TOTAL; v++)
+        if (versionHay(v, g_t) && salida[v] != salida[V_CPP]) g_med[v].dif++;
+    if (salida[V_CPP] != g_anterior) g_cambios++;
+    g_anterior = salida[V_CPP];
+    g_vueltas++;
+    if (ms - g_inicioMs < MEDIR_MS) return;
+
+    const float mhz = ESP.getCpuFreqMHz();
+    for (uint8_t v = 0; v < V_TOTAL; v++)
+    {
+        if (!versionHay(v, g_t)) continue;
+        const float prom = g_med[v].suma / mhz / g_vueltas;
+        Serial.printf("GRANDE | %u | %s | %.2f | %.2f | %.1f | %.3f | %lu | %lu | %lu\n", TAMANOS[g_t], VERSIONES[v],
+                      g_med[v].min / mhz, prom, g_med[v].max / mhz, prom / TAMANOS[g_t], (unsigned long)g_vueltas,
+                      (unsigned long)g_med[v].dif, (unsigned long)g_cambios);
+    }
+    delay(20);
+    if (++g_t < TAMANOS_TOTAL) empezar();
+    else Serial.println("GRANDE | FIN");
+}
