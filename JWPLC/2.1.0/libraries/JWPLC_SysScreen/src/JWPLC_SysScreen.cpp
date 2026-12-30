@@ -180,6 +180,7 @@ namespace
     constexpr int32_t CAL_MAX_OFFSET_UV = 300000; // diferencia creíble con la señal: 0,3 V + 10 %
     JWPLC_AICalTable calDraft[4][2];
     int32_t dCalCh = 0;
+    bool calHasAi = true; // la placa tiene entradas analógicas (identidad de fábrica): si no, no se ofrece calibrar
     int32_t dCalKind = JWPLC_AI_CAL_V;
     bool calIsMa = false;
     float dCalPoint[CAL_N];        // lo que muestra cada fila: valor registrado o el nominal
@@ -488,8 +489,11 @@ namespace
         sysNodes[SY_RTC_SEC] = num2(SY_RTC, "SEGUNDO", &dSecond, 0, 59);
         sysNodes[SY_RTC_SAVE] = saveRow(SY_RTC, "GUARDAR", &rtcDirty, CONFIRM_RTC_SAVE);
 #if defined(JWPLC_BASIC_V3)
-        sysNodes[SY_CAL] = section(R, "CALIBRACION AI", "CALIBRAR AI", &calDirty);
-        sysNodes[SY_CAL_INPUT] = JWPLC_UIMenuEditEnum(SY_CAL, "ENTRADA", &dCalCh, CAL_INPUTS, 4);
+        // Variante de la placa (A22_10): con 2 AI solo se ofrecen AI0.0 y AI0.1; sin AI la sección no aparece.
+        const uint8_t aiN = jwplcIdentityAnalogInputs() > 4 ? 4 : jwplcIdentityAnalogInputs();
+        calHasAi = aiN > 0;
+        sysNodes[SY_CAL] = JWPLC_UIMenuNodeShowIf(section(R, "CALIBRACION AI", "CALIBRAR AI", &calDirty), &calHasAi, true);
+        sysNodes[SY_CAL_INPUT] = JWPLC_UIMenuEditEnum(SY_CAL, "ENTRADA", &dCalCh, CAL_INPUTS, aiN > 0 ? aiN : 1);
         sysNodes[SY_CAL_KIND] = JWPLC_UIMenuEditEnum(SY_CAL, "SEÑAL", &dCalKind, CAL_KINDS, 2);
         sysNodes[SY_CAL_SHUNT] = JWPLC_UIMenuNodeShowIf(text(SY_CAL, "SHUNT", sCalShunt), &calIsMa, true);
         for (uint8_t k = 0; k < 2; ++k)
@@ -938,7 +942,13 @@ namespace
             snprintf(sUptime, sizeof(sUptime), "%02lu:%02lu:%02lu", (unsigned long)(up / 3600),
                      (unsigned long)((up / 60) % 60), (unsigned long)(up % 60));
 #if defined(JWPLC_BASIC_V3)
-        if (!JWPLC_AI.present())
+        const uint8_t aiN = jwplcIdentityAnalogInputs() > 4 ? 4 : jwplcIdentityAnalogInputs();
+        if (aiN == 0)
+        {
+            strcpy(sAnalog, "NO TIENE"); // variante sin entradas analógicas: no es una falla
+            tAnalog = JWPLC_UI_MENU_TONE_MUTED;
+        }
+        else if (!JWPLC_AI.present())
         {
             strcpy(sAnalog, "SIN MODULO");
             tAnalog = JWPLC_UI_MENU_TONE_ERROR;
@@ -946,7 +956,7 @@ namespace
         else
         {
             bool fault = false;
-            for (uint8_t i = 0; i < 4; ++i)
+            for (uint8_t i = 0; i < aiN; ++i)
                 fault = fault || JWPLC_AI.fault(i) != AI_OK;
             strcpy(sAnalog, fault ? "FALLA" : "OK");
             tAnalog = fault ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_OK;

@@ -530,18 +530,42 @@ namespace JWPLCIdleScreen
         g_lastAiMs = 0;
     }
 
+    // Variante de la placa (identidad de fábrica, A22_10): 4 AI = cuatro tarjetas; 2 AI = dos tarjetas del doble de
+    // ancho (AI0.0 y AI0.1); 0 AI = la franja lo dice y no se lee nada.
+    static uint8_t aiCount()
+    {
+        const uint8_t n = jwplcIdentityAnalogInputs();
+        return n > JWPLC_AI_CHANNELS ? JWPLC_AI_CHANNELS : n;
+    }
+    static int aiCardX(uint8_t i)
+    {
+        return aiCount() == 2 ? AI_X0 + i * (2 * AI_STEP_X) : AI_X0 + i * AI_STEP_X;
+    }
+    static int aiCardW()
+    {
+        return aiCount() == 2 ? 2 * AI_STEP_X - (AI_STEP_X - AI_BAR_W) : AI_BAR_W;
+    }
+
     static void drawAnalogBandStatic()
     {
         tft->drawFastHLine(0, AI_SEP_Y, SCREEN_W, C_SECONDARY);
         tft->setTextSize(1);
-        tft->setTextColor(C_TEXT, C_BG);
-        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+        const uint8_t n = aiCount();
+        if (n == 0)
         {
-            const int x = AI_X0 + i * AI_STEP_X;
+            static const char kSin[] = "EQUIPO SIN ENTRADAS ANALOGICAS";
+            tft->setTextColor(C_SECONDARY, C_BG);
+            tft->setCursor((SCREEN_W - (int)(sizeof(kSin) - 1) * 6) / 2, AI_VALUE_Y + 4);
+            tft->print(kSin);
+        }
+        tft->setTextColor(C_TEXT, C_BG);
+        for (uint8_t i = 0; i < n; ++i)
+        {
+            const int x = aiCardX(i);
             tft->setCursor(x, AI_LABEL_Y);
             tft->print("AI0.");
             tft->print(i);
-            tft->fillRect(x, AI_BAR_Y, AI_BAR_W, AI_BAR_H, C_DIVIDER);
+            tft->fillRect(x, AI_BAR_Y, aiCardW(), AI_BAR_H, C_DIVIDER);
         }
         resetAnalogCache();
     }
@@ -594,7 +618,7 @@ namespace JWPLCIdleScreen
             s7 = 0;
         if (s7 > 27648)
             s7 = 27648;
-        *barra = (int16_t)((s7 * AI_BAR_W) / 27648);
+        *barra = (int16_t)((s7 * aiCardW()) / 27648);
     }
 
     static void updateAnalogBand(bool force)
@@ -604,7 +628,8 @@ namespace JWPLCIdleScreen
             return;
         g_lastAiMs = now;
 
-        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+        const uint8_t n = aiCount();
+        for (uint8_t i = 0; i < n; ++i)
         {
             char texto[8];
             char unidad[4];
@@ -612,12 +637,13 @@ namespace JWPLCIdleScreen
             uint16_t colorUnidad = C_TEXT;
             int16_t barra = 0;
             formatAnalog(i, texto, sizeof(texto), unidad, sizeof(unidad), &color, &colorUnidad, &barra);
-            const int x = AI_X0 + i * AI_STEP_X;
+            const int x = aiCardX(i);
+            const int w = aiCardW();
 
             if (force || strcmp(texto, g_aiText[i]) != 0 || color != g_aiColor[i])
             {
                 // ×2 con relleno de fondo: 6 caracteres (72 px) caben en la tarjeta.
-                tft->fillRect(x, AI_VALUE_Y, AI_BAR_W + 2, 16, C_BG);
+                tft->fillRect(x, AI_VALUE_Y, w + 2, 16, C_BG);
                 tft->setTextSize(2);
                 tft->setTextColor(color, C_BG);
                 tft->setCursor(x, AI_VALUE_Y);
@@ -628,11 +654,11 @@ namespace JWPLCIdleScreen
 
             if (force || strcmp(unidad, g_aiUnit[i]) != 0 || colorUnidad != g_aiUnitColor[i])
             {
-                tft->fillRect(x + AI_UNIT_DX - 6, AI_LABEL_Y, 24, 8, C_BG);
+                tft->fillRect(x + w - 19, AI_LABEL_Y, 24, 8, C_BG);
                 tft->setTextSize(1);
                 tft->setTextColor(colorUnidad, C_BG);
-                // Alineada a la derecha de la tarjeta (termina en x+69).
-                tft->setCursor(x + AI_UNIT_DX + 12 - (int)strlen(unidad) * 6, AI_LABEL_Y);
+                // Alineada a la derecha de la tarjeta (termina en x+w-1).
+                tft->setCursor(x + w - 1 - (int)strlen(unidad) * 6, AI_LABEL_Y);
                 tft->print(unidad);
                 strncpy(g_aiUnit[i], unidad, sizeof(g_aiUnit[i]));
                 g_aiUnitColor[i] = colorUnidad;
@@ -643,7 +669,7 @@ namespace JWPLCIdleScreen
                 // Sólo se repinta el tramo que cambió.
                 const int16_t antes = g_aiBar[i] < 0 ? 0 : g_aiBar[i];
                 if (g_aiBar[i] < 0)
-                    tft->fillRect(x, AI_BAR_Y, AI_BAR_W, AI_BAR_H, C_DIVIDER);
+                    tft->fillRect(x, AI_BAR_Y, w, AI_BAR_H, C_DIVIDER);
                 if (barra > antes)
                     tft->fillRect(x + antes, AI_BAR_Y, barra - antes, AI_BAR_H, C_TEXT);
                 else if (barra < antes)
