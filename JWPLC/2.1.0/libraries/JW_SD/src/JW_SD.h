@@ -311,6 +311,10 @@ public:
     bool write(JW_SD &storage, const String &path, const String &text);
     bool write(JW_SD &storage, const String &path, const uint8_t *data, size_t size);
 
+    // Igual que write(), pero sin copiar: para arreglos grandes, donde copiar detiene loop() unos milisegundos.
+    // El arreglo no se toca ni se libera hasta que done() avise.
+    bool writeFrom(JW_SD &storage, const String &path, const uint8_t *data, size_t size);
+
     bool append(JW_SD &storage, const String &path, const char *text);
     bool append(JW_SD &storage, const String &path, const String &text);
     bool append(JW_SD &storage, const String &path, const uint8_t *data, size_t size);
@@ -347,7 +351,8 @@ private:
     };
 
     bool prepare(JW_SD &storage, Operation operation, const String &path);
-    bool submitData(JW_SD &storage, Operation operation, const String &path, const uint8_t *data, size_t size);
+    bool submitData(JW_SD &storage, Operation operation, const String &path, const uint8_t *data, size_t size, bool copy = true);
+    void releaseData();
     bool fail(JW_SDError error);
     bool readable() const;
 
@@ -367,6 +372,7 @@ private:
     size_t _transferred = 0;
     uint32_t _generation = 0;
     Operation _operation = READ;
+    bool _ownsData = true;
     bool _started = false;
     bool _doneReported = true;
     volatile bool _cancel = false;

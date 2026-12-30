@@ -5,6 +5,12 @@
 #if defined(JWPLC_BASIC_V3)
 #include <SD_MMC.h>
 #include <esp_heap_caps.h>
+#if __has_include(<esp_memory_utils.h>)
+#include <esp_memory_utils.h>
+#define JW_SD_IN_PSRAM(data) esp_ptr_external_ram(data)
+#else
+#define JW_SD_IN_PSRAM(data) false // JWPLC IDE: el simulador no tiene PSRAM
+#endif
 #define JW_SD_FS SD_MMC
 #define JW_SD_MMC_CLK 16
 #define JW_SD_MMC_CMD 17
@@ -85,7 +91,33 @@ size_t JWPLCFile::write(const uint8_t *buffer, size_t size)
         return 0;
     }
 
-    size_t written = _file.write(buffer, size);
+    size_t written = 0;
+#if defined(JWPLC_BASIC_V3)
+    // Desde PSRAM la tarjeta grabaria sector por sector: se pasa por una parte en RAM interna (DMA).
+    static constexpr size_t PART = 4096;
+    uint8_t *part = JW_SD_IN_PSRAM(buffer)
+                        ? static_cast<uint8_t *>(heap_caps_malloc(PART, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL))
+                        : nullptr;
+    if (part != nullptr)
+    {
+        while (written < size)
+        {
+            const size_t count = (size - written) < PART ? (size - written) : PART;
+            memcpy(part, buffer + written, count);
+            const size_t done = _file.write(part, count);
+            written += done;
+            if (done != count)
+            {
+                break;
+            }
+        }
+        free(part);
+    }
+    else
+#endif
+    {
+        written = _file.write(buffer, size);
+    }
     unlock();
 
     return written;
@@ -2779,7 +2811,7 @@ JWPLCFileJob::~JWPLCFileJob()
     {
         _storage->cancelFileJob(*this);
     }
-    free(_data);
+    releaseData();
 }
 
 bool JWPLCFileJob::fail(JW_SDError error)
@@ -2824,7 +2856,8 @@ bool JWPLCFileJob::read(JW_SD &storage, const String &path)
     return submitData(storage, READ, path, nullptr, 0);
 }
 
-bool JWPLCFileJob::submitData(JW_SD &storage, Operation operation, const String &path, const uint8_t *data, size_t size)
+bool JWPLCFileJob::submitData(JW_SD &storage, Operation operation, const String &path, const uint8_t *data, size_t size,
+                              bool copy)
 {
     if (!prepare(storage, operation, path))
     {
@@ -2836,12 +2869,16 @@ bool JWPLCFileJob::submitData(JW_SD &storage, Operation operation, const String 
         {
             return fail(JW_SD_ERR_OPERATION_FAILED);
         }
-        _data = allocFileData(size);
+        _ownsData = copy;
+        _data = copy ? allocFileData(size) : const_cast<uint8_t *>(data); // al guardar solo se lee
         if (_data == nullptr)
         {
             return fail(JW_SD_ERR_FILE_NO_MEMORY);
         }
-        memcpy(_data, data, size);
+        if (copy)
+        {
+            memcpy(_data, data, size);
+        }
     }
     _size = size;
     _doneReported = false;
@@ -2863,6 +2900,11 @@ bool JWPLCFileJob::write(JW_SD &storage, const String &path, const String &text)
 bool JWPLCFileJob::write(JW_SD &storage, const String &path, const uint8_t *data, size_t size)
 {
     return submitData(storage, WRITE, path, data, size);
+}
+
+bool JWPLCFileJob::writeFrom(JW_SD &storage, const String &path, const uint8_t *data, size_t size)
+{
+    return submitData(storage, WRITE, path, data, size, false);
 }
 
 bool JWPLCFileJob::append(JW_SD &storage, const String &path, const char *text)
@@ -2946,14 +2988,23 @@ size_t JWPLCFileJob::copyTo(uint8_t *destination, size_t maxSize) const
     return count;
 }
 
+void JWPLCFileJob::releaseData()
+{
+    if (_ownsData)
+    {
+        free(_data);
+    }
+    _data = nullptr;
+    _ownsData = true;
+}
+
 void JWPLCFileJob::clear()
 {
     if (_state == BUSY)
     {
         return;
     }
-    free(_data);
-    _data = nullptr;
+    releaseData();
 }
 
 JW_SDError JWPLCFileJob::start(JW_SD &storage)
@@ -3099,8 +3150,7 @@ bool JWPLCFileJob::step(JW_SD &storage)
     _chunk = nullptr;
     if (_operation != READ || error != JW_SD_OK)
     {
-        free(_data);
-        _data = nullptr;
+        releaseData();
     }
     _error = error;
     return true;

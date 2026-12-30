@@ -371,6 +371,7 @@ void loop()
 |---|---|
 | `read(JWPLC_SD, ruta)` | Pide leer el archivo completo. |
 | `write(JWPLC_SD, ruta, texto)` | Pide reemplazar el archivo. También acepta un arreglo de bytes y su tamaño. |
+| `writeFrom(JWPLC_SD, ruta, arreglo, tamaño)` | Igual que `write()`, pero sin copiar el arreglo. |
 | `append(JWPLC_SD, ruta, texto)` | Pide agregar al final. |
 | `busy()` | `true` mientras el pedido está pendiente o en curso. |
 | `done()` | `true` una sola vez, cuando termina bien o mal. |
@@ -385,7 +386,9 @@ Reglas:
   del mismo objeto en curso.
 - El contenido se copia al pedir, así que puedes cambiar tu variable enseguida. El archivo completo ocupa RAM: en la v3 va a
   la PSRAM; en la v2 conviene no pasar de unos 32 KB.
-- `write()` escribe en `<ruta>.tmp` y al final reemplaza el archivo. Si se corta la energía mientras escribe, queda el
+- Copiar un arreglo muy grande también detiene `loop()` unos milisegundos (se nota desde unos 100 KB). Con `writeFrom()` no
+  hay copia: no cambies el arreglo hasta que `done()` avise.
+- `write()` y `writeFrom()` escriben en `<ruta>.tmp` y al final reemplazan el archivo. Si se corta la energía mientras escribe, queda el
   archivo anterior. Entre borrar el anterior y renombrar hay un instante en que solo existe el `.tmp`.
 - Varios objetos se atienden en el orden en que pidieron.
 - Mientras hay un pedido en curso, `JWPLC_SD.open()` o `exists()` desde `loop()` pueden esperar a que termine una parte.

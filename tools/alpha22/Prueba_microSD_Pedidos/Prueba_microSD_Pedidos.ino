@@ -1,9 +1,10 @@
 /*
   Prueba_microSD_Pedidos (banco, JWPLC Basic v2 y v3)
 
-  Guarda y lee archivos de 1, 16 y 256 KB de dos formas, con un DataLog activo:
+  Guarda y lee archivos de 1, 16 y 256 KB de tres formas, con un DataLog activo:
     DIRECTO  JWPLC_SD.open() + write()/read() dentro de loop()
     PEDIDO   JWPLCFileJob: loop() sigue dando vueltas
+    SINCOPIA JWPLCFileJob.writeFrom(): igual, sin copiar el arreglo al pedir
   No mueve salidas. Usa solo /p_dir.bin, /p_ped.bin y /p_log.txt.
 
   Lineas:
@@ -101,12 +102,18 @@ void loop()
         informe("DIRECTO", "LEE", leido, iguales);
         llenar();
         empezar();
-        g_paso = guardar.write(JWPLC_SD, "/p_ped.bin", g_datos, tam) ? 1 : 98;
+        g_paso = guardar.write(JWPLC_SD, "/p_ped.bin", g_datos, tam) ? 6 : 98;
         break;
     }
-    case 1:
+    case 6:
         if (!guardar.done()) break;
         informe("PEDIDO", "GUARDA", guardar.ok(), -1);
+        empezar();
+        g_paso = guardar.writeFrom(JWPLC_SD, "/p_ped.bin", g_datos, tam) ? 1 : 98;
+        break;
+    case 1:
+        if (!guardar.done()) break;
+        informe("SINCOPIA", "GUARDA", guardar.ok(), -1);
         empezar();
         g_paso = leer.read(JWPLC_SD, "/p_ped.bin") ? 2 : 98;
         break;
