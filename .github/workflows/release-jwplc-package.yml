@@ -16,7 +16,7 @@ permissions:
 env:
   # Commit de jwplc-ide (rama v2.1.0-alpha.21/JWPLC-Sim/feature/soporte-alpha21; privado, lo descarga sim-regression-ide.yml con JWPLC_IDE_TOKEN) del gate SIM_REGRESSION. Debe ser el mismo que el de
   # «uses:» del job sim-regression (y el de ci-jwplc-package-smoke.yml).
-  JWSIM_REF: "1fff5c7b1bda3d4874435556bd08a17802178209"
+  JWSIM_REF: "7c77e1eb1da71f0be458ec0a812a8d2f834f4e30"
 
 jobs:
   # Gate SIM_REGRESSION (JWPLC IDE, G5): compila y simula este árbol del
@@ -49,7 +49,7 @@ jobs:
     if: ${{ needs.sim-cache.outputs.reuse != 'true' }}
     uses: ./.github/workflows/sim-regression-ide.yml
     with:
-      sim_ref: 1fff5c7b1bda3d4874435556bd08a17802178209
+      sim_ref: 7c77e1eb1da71f0be458ec0a812a8d2f834f4e30
     secrets:
       # jwplc-ide es privado: token de solo lectura (Contents: read) en los secretos de este repo.
       ide_token: ${{ secrets.JWPLC_IDE_TOKEN }}
