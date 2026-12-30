@@ -79,6 +79,8 @@ void jwplcSPI_release(void);
 // dibujar o escribir la FRAM no detiene la red.
 bool jwplcPanelSPI_acquire(uint32_t timeoutMs);
 void jwplcPanelSPI_release(void);
+// Entre dos envios largos, con el candado suelto: deja pasar a quien este esperando el SPI3 (p. ej. la FRAM).
+void jwplcPanelSPI_yield(void);
 void jwplcPanelSPI_deselectAll(void);
 #endif
 

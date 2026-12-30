@@ -543,6 +543,7 @@ void frameTask(void *)
             if (found)
             {
                 sendRect(r);
+                jwplcPanelSPI_yield();
             }
         }
     }

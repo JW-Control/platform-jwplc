@@ -11,6 +11,9 @@ static SemaphoreHandle_t g_spiMutex = nullptr;
 static bool g_spiReady = false;
 #if defined(JWPLC_BASIC_V3)
 static SemaphoreHandle_t g_panelMutex = nullptr;
+static SemaphoreHandle_t g_panelHandoff = nullptr;  // quien esperaba el SPI3 avisa que ya lo tiene
+static portMUX_TYPE g_panelMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint8_t g_panelWaiting = 0;
 #endif
 
 static TickType_t jwplcSPI_timeoutTicks(uint32_t timeoutMs)
@@ -64,9 +67,10 @@ bool jwplcSPI_begin(void)
 #if defined(JWPLC_BASIC_V3)
     if (g_panelMutex == nullptr)
     {
+        g_panelHandoff = xSemaphoreCreateBinary();
         g_panelMutex = xSemaphoreCreateMutex();
 
-        if (g_panelMutex == nullptr)
+        if (g_panelMutex == nullptr || g_panelHandoff == nullptr)
         {
             return false;
         }
@@ -114,7 +118,47 @@ bool jwplcPanelSPI_acquire(uint32_t timeoutMs)
         return false;
     }
 
-    return xSemaphoreTake(g_panelMutex, jwplcSPI_timeoutTicks(timeoutMs)) == pdTRUE;
+    if (xSemaphoreTake(g_panelMutex, 0) == pdTRUE)
+    {
+        return true;
+    }
+
+    if (timeoutMs == 0)
+    {
+        return false;
+    }
+
+    portENTER_CRITICAL(&g_panelMux);
+    g_panelWaiting = g_panelWaiting + 1;
+    portEXIT_CRITICAL(&g_panelMux);
+
+    const bool taken = xSemaphoreTake(g_panelMutex, jwplcSPI_timeoutTicks(timeoutMs)) == pdTRUE;
+
+    portENTER_CRITICAL(&g_panelMux);
+    g_panelWaiting = g_panelWaiting - 1;
+    portEXIT_CRITICAL(&g_panelMux);
+
+    if (taken)
+    {
+        xSemaphoreGive(g_panelHandoff);
+    }
+    return taken;
+}
+
+void jwplcPanelSPI_yield(void)
+{
+    // Soltar el candado no basta: jwplcTFT tiene mas prioridad que loop() y lo volveria a tomar antes de que loop()
+    // llegue a correr, asi que una lectura de FRAM esperaria la pantalla entera.
+    if (g_panelHandoff == nullptr)
+    {
+        return;
+    }
+
+    xSemaphoreTake(g_panelHandoff, 0);
+    if (g_panelWaiting > 0)
+    {
+        xSemaphoreTake(g_panelHandoff, pdMS_TO_TICKS(2));
+    }
 }
 
 void jwplcPanelSPI_release(void)

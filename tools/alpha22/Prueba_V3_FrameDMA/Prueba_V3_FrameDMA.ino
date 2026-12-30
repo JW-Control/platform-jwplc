@@ -12,6 +12,7 @@
   c = CONFIG, r = reiniciar contadores.
 */
 #include <JWPLC_TFT_Frame.h>
+#include <esp_heap_caps.h>
 
 enum FieldId : uint8_t { F_IN = 1, F_CNT, F_TIME, F_ERR };
 
