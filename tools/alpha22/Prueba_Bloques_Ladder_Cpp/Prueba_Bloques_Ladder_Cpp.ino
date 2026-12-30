@@ -176,7 +176,8 @@ void loop()
         g_med[v].sumar(esp_cpu_get_cycle_count() - t);
     }
     g_medido = esp_cpu_get_cycle_count() - a;
-    if (salida[1] != salida[2] || (programaTiene(g_prog, 0) && salida[0] != salida[2])) g_dif++;
+    if (!programaIguales(g_prog, salida[1], salida[2]) ||
+        (programaTiene(g_prog, 0) && !programaIguales(g_prog, salida[0], salida[2]))) g_dif++;
     if (salida[2] != g_anterior) g_cambios++;
     g_anterior = salida[2];
     g_vueltas++;

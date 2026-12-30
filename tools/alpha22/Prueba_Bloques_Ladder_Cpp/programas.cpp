@@ -271,3 +271,14 @@ uint32_t programaCorrer(uint8_t p, uint8_t version, uint8_t in, uint32_t ms)
     g_motor.scan(in, ms, reloj);
     return g_motor.outputs();
 }
+
+// En CALCULO el compilador une la multiplicación y la suma en una sola instrucción (madd.s) en C++ y en Ladder no:
+// el último decimal del float cambia (hasta 0,00002) sin que haya error. Por eso se compara con tolerancia.
+bool programaIguales(uint8_t p, uint32_t a, uint32_t b)
+{
+    if (p != P_CALCULO) return a == b;
+    float x, y;
+    memcpy(&x, &a, sizeof(x));
+    memcpy(&y, &b, sizeof(y));
+    return fabsf(x - y) <= 0.001f; // un NaN da falso y cuenta como diferencia
+}
