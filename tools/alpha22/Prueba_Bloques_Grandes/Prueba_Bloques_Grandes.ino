@@ -13,7 +13,7 @@
     CPP            escrito a mano, con bucles
 
   Con -DCON_ETHERNET=1 corre además un servidor Modbus TCP (puerto 502, 8 registros); consultarlo desde la PC sin pausa
-  para cargarlo. Espera la IP por DHCP hasta 15 s y la imprime en la línea RED.
+  para cargarlo. No empieza hasta tener IP; la imprime en la línea RED.
 
   Líneas (115200), en microsegundos:
     RED     | sin red, o la IP
@@ -44,6 +44,7 @@
 #include <JWPLC_Ethernet.h>
 #include <JWPLC_ModbusTCP.h>
 static uint16_t g_tcp[8];
+static bool g_esperarRed = false;
 #endif
 
 #ifndef MEDIR_MS
@@ -80,9 +81,7 @@ void setup()
 #if CON_ETHERNET
     JWPLC_ModbusTCP.setHoldingRegisters(g_tcp, 8);
     JWPLC_ModbusTCP.beginServer(1, 502);
-    for (uint8_t i = 0; i < 150 && (uint32_t)Ethernet.localIP() == 0; i++) delay(100);
-    Serial.printf("RED     | %s\n", Ethernet.localIP().toString().c_str());
-    delay(5000); // tiempo para que la PC se conecte
+    g_esperarRed = true; // la red puede terminar de iniciar despues de setup(): se espera en loop()
 #else
     Serial.println("RED     | sin red");
 #endif
@@ -95,6 +94,27 @@ void setup()
 
 void loop()
 {
+#if CON_ETHERNET
+    if (g_esperarRed)
+    {
+        static uint32_t aviso = 0;
+        delay(100);
+        if (!JWPLC_Ethernet.isReady() || (uint32_t)Ethernet.localIP() == 0)
+        {
+            if (millis() - aviso >= 5000)
+            {
+                aviso = millis();
+                Serial.println("RED     | esperando IP: revisar el cable");
+            }
+            return;
+        }
+        Serial.printf("RED     | %s\n", Ethernet.localIP().toString().c_str());
+        delay(5000); // tiempo para que la PC se conecte
+        g_esperarRed = false;
+        if (g_t == TAMANOS_TOTAL) g_inicioMs = millis();
+        else empezar();
+    }
+#endif
     const uint32_t ms = millis();
     if (g_t == TAMANOS_TOTAL)
     {
