@@ -13,10 +13,15 @@
   6 TODO      1 a 5 a la vez
 
   WiFi: compilar con -DPRUEBA_WIFI_RED="\"red\"" -DPRUEBA_WIFI_CLAVE="\"clave\"" agrega el caso 7.
+  Tambien se puede crear prueba_wifi_cred.h junto al sketch con esos dos #define: git lo ignora y la clave no sale en la
+  linea de compilacion.
   Solo en placas con la antena puesta.
 
   Columnas: prom, p99 y p99.9 (cota superior del tramo), max en us; >1 >5 >10 >20 = vueltas mas largas que esos ms.
 */
+#if __has_include("prueba_wifi_cred.h")
+#include "prueba_wifi_cred.h"
+#endif
 #include <JWPLC_ModbusTCP.h>
 #if defined(PRUEBA_WIFI_RED)
 #include <JWPLC_WiFi.h>
