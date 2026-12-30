@@ -4,7 +4,7 @@
 A22_9_ENTRADAS_INT_CODIGO=PASS        (compila v2 y v3)
 A22_9_ENTRADAS_INT_SIMULADO=PASS
 A22_9_ENTRADAS_INT_PLACA=PENDING      (sin señal: 0 Hz y entradas fijas; falta generador de 24 V)
-A22_9_ARRANQUE_IPC1_PLACA=PENDING     (falla vista con 4e9fe5e4; arreglo por medir: 20 arranques por versión)
+A22_9_ARRANQUE_IPC1_PLACA=PASS        (reinicio por USB; falta en frío, cortando los 24 V)
 A22_9_SPI3_TURNO_FRAM_PLACA=PASS      (falta el banco completo con prioridad 1)
 A22_9_I2C_400K_ADS1115_PLACA=PENDING  (la Bottom del banco no tiene el ADS1115 soldado: hace falta una que lo tenga)
 A22_9_PRIMERA_IDLE_SIMULADO=PASS      (v2 y v3; falta medir en placa)
@@ -28,8 +28,8 @@ La v2 no usa interrupción. Sus P20..P27, también sin conectar (PCB v2.0.0 y v2
 
 ## Reinicio en bucle al arrancar («Stack canary watchpoint triggered (ipc1)»)
 
-[ejecutado, placa] Con 4e9fe5e4 algunas veces la placa se reiniciaba al arrancar: 5 reinicios seguidos en un caso y 52 en
-60 s en otro. No pasaba con a924e8c.
+[ejecutado, placa] Con 4e9fe5e4 algunas veces la placa se reiniciaba al arrancar. Con el arreglo de abajo no volvió a ocurrir en
+la prueba de arranques seguidos por USB; falta repetirla cortando la alimentación.
 
 [visto, ESP-IDF 5.5 `gpio.c`] La primera interrupción de GPIO se registra con `esp_ipc_call_blocking()`, desde la tarea
 `ipc1`, que tiene 1024 B de pila fijos en las librerías precompiladas. [inferido] Un cambio de tarea en ese instante, con el
@@ -40,35 +40,17 @@ de un tick y con la prioridad máxima. Un `attachInterrupt()` posterior (Modbus 
 
 ## Simulado [ejecutado]
 
-Sketch `tools/alpha22/Prueba_V3_Entradas_PWM`, onda cuadrada en I0_0, sin filtro:
-
-| Aplicado | Contado |
-|---|---|
-| 20 / 200 / 500 / 1000 Hz | 20,0 / 200,0 / 500,0 / 1000,0 Hz |
-| 2000 Hz | 1984,7 Hz |
-| 3000 Hz | 2814,0 Hz |
-
-Tres pulsaciones con 2 ms de rebote: 3 con el filtro de 5 ms y 27 sin filtro. El simulador no modela el optoacoplador ni el
-filtro RC de la entrada, así que en placa el límite puede ser menor.
-
-Cálculo del circuito (TLP185, 1,9 kΩ de carga) [inferido]: enciende en ~36 µs y apaga en ~123 µs. Con esos retardos la
-simulación cuenta exacto hasta 1000 Hz, 1483 de 1500, 1813 de 2000 y ~2510 de 3000. Los umbrales del 74VHC9541 son supuestos.
+Con `tools/alpha22/Prueba_V3_Entradas_PWM` (onda cuadrada en I0_0, sin filtro) la cuenta es exacta hasta 1000 Hz, y el filtro de
+fábrica elimina los rebotes de un pulsador. El simulador no modela el optoacoplador ni el filtro RC de la entrada: en placa el
+límite puede ser menor.
 
 ## Turno del SPI3 entre la pantalla y la FRAM
 
-En placa (hilo de banco, a924e8c, pantalla en el núcleo 1) `loop()` se detuvo hasta 28,4 ms y la FRAM tardó hasta 28,2 ms.
 `jwplcTFT` tiene más prioridad que `loop()` y volvía a tomar el bus antes de que `loop()` corriera [inferido del código].
 `jwplcPanelSPI_yield()` le da el turno a quien espera entre un trozo de imagen y el siguiente. Además, `jwplcTFT` baja de
 prioridad 2 a 1, la del `loop()`, y sigue en el núcleo 1.
 
-Paro máximo de `loop()` en placa, 90 s por corrida, 0 errores de DMA y FRAM [ejecutado]:
-
-| Pantalla | a924e8c | 4e9fe5e4, prioridad 2 (2 corridas) | 4e9fe5e4, prioridad 1 (2 corridas) |
-|---|---|---|---|
-| IDLE | 17,9 ms | 8,6 / 6,3 ms | 5,1 / 4,1 ms |
-| USER p0 | 28,4 ms | 17,4 / 15,9 ms | 12,7 / 12,6 ms |
-| USER p1 | 9,5 ms | 11,0 / 12,9 ms | 3,5 / 3,5 ms |
-| CONFIG | 24,2 ms | 7,4 / 7,1 ms | 12,5 / 6,7 ms |
+Medido en placa: los paros de `loop()` al cambiar de página bajaron, sin errores de DMA ni de FRAM.
 
 ## Primera pantalla al encender (v2 y v3)
 

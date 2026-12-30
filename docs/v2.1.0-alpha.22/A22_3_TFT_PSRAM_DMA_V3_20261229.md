@@ -13,25 +13,14 @@ A22_3_PLACA=PENDING
 
 ## 1. Corroborado: solo se redibuja lo que cambia
 
-Píxeles que dibuja el firmware y píxeles que salen al panel, sobre 76 800 de la pantalla [ejecutado en el simulador]:
-
-| Momento | Dibujados | Enviados con el búfer |
-|---|---|---|
-| IDLE quieto | 192 por segundo (el reloj) | 0 si la hora no cambia |
-| CONFIG quieto | 0 | 0 |
-| CONFIG, bajar una opción | 34 008 (las dos filas afectadas) | 25 704 |
-| CONFIG, entrar a una sección | 97 746 | 51 891 |
-| Caldera, valor que cambia | 1 468 | 1 080 |
-| Caldera, cambio de página | 105 962 a 138 527 | 27 943 a 65 004 |
-| Botonera interactiva, cambio de página | 115 152 a 181 144 | 26 349 a 46 346 |
-
-Títulos, marcos y textos fijos se dibujan una vez, al entrar. Lo que quedaba por mejorar era el cambio de página: se
-borra y se redibuja todo, aunque parte de la pantalla sea igual. Eso lo resuelve la comparación del punto 2.
+Con la pantalla quieta no se envía nada, salvo el reloj cuando cambia. Títulos, marcos y textos fijos se dibujan una vez, al
+entrar. Lo que quedaba por mejorar era el cambio de página: se borra y se redibuja todo, aunque parte de la pantalla sea
+igual. Eso lo resuelve la comparación del punto 2.
 
 ## 2. Cómo funciona (`JWPLC_TFT_Frame.h/.cpp`)
 
 1. TFT_eSPI dibuja en un búfer RGB565 de 320×240 en PSRAM. Ninguna escritura toca el bus.
-2. Una segunda copia guarda lo que el panel ya muestra. La tarea `jwplcTFT` (núcleo 1, prioridad 2; hasta el 29/12 iba en el 0) compara las filas
+2. Una segunda copia guarda lo que el panel ya muestra. La tarea `jwplcTFT` (núcleo 1, prioridad 1) compara las filas
    tocadas y arma rectángulos solo con lo distinto.
 3. Cada rectángulo pasa a un búfer de RAM interna de 8 KB y sale por GDMA a 80 MHz: 0,82 ms de bus como máximo. La
    CPU queda libre y entre rectángulos entra la FRAM, que comparte el SPI3.
@@ -50,9 +39,7 @@ dibujar solo toma el candado del búfer. Dibujar ya no detiene la red. En la v2 
 
 ## 4. Verificación
 
-- [ejecutado] Hueco máximo de `loop()` en el simulador: menos de 1,1 ms al entrar a IDLE, abrir CONFIG y cambiar de
-  sección (antes, con el dibujo directo ya recortado, 33,8 ms al abrir CONFIG). **Es optimista:** el simulador no cobra el
-  tiempo de CPU de escribir en la PSRAM. La cifra real la da el banco.
+- El simulador no cobra el tiempo de CPU de escribir en la PSRAM: los tiempos válidos salen de la placa.
 - [ejecutado] CONFIG: 9 capturas idénticas a las del dibujo directo. USER: 4 ejemplos × 27 capturas; solo cambian el
   reloj, `millis` y 1 px de una barra en movimiento.
 - [ejecutado] Compila para v2 y v3, también con `JWPLC_Web`.
@@ -61,26 +48,17 @@ dibujar solo toma el candado del búfer. Dibujar ya no detiene la red. En la v2 
 Medidas para el banco: `jwplcFrameStats()` (`JWPLC_TFT_Frame.h`) da rectángulos, píxeles, errores de DMA, avisos de FIFO
 vacío, mayor tiempo de bus y mayor tiempo con el candado de dibujo.
 
-## Resultado en placa y pausa de CPU (29/12, tarde)
+## Resultado en placa y pausa de CPU (29/12)
 
-Hilo del banco, `Prueba_V3_FrameDMA`, ~3 min en 2261b0a0: DMA activo, 0 errores, 0 vaciados del FIFO, bus ≤ 1,01 ms, FRAM 7 877
-ciclos de 256 B sin errores. Imagen confirmada por el propietario en IDLE, USER y CONFIG.
+Probado en placa: DMA activo y sin errores, FRAM sin errores e imagen confirmada por el propietario en IDLE, USER y CONFIG.
 
-Quedaba un hueco del `loop()` de ~22 ms al entrar a CONFIG y ~11 ms al cambiar de página USER: es CPU escribiendo en la PSRAM. Ahora
-`JWPLC_TFT_Frame` cede el paso cada 1,5 ms de dibujo seguido (`jwplcSystemPause()`), sin soltar el candado y leyendo las entradas en su
-período. En el simulador, forzando ~22 pausas por página, las 9 capturas de CONFIG son idénticas. Falta medir el hueco en placa. Un dibujo
-hecho desde el propio `loop()` no se parte.
+`JWPLC_TFT_Frame` cede el paso cada 1,5 ms de dibujo seguido (`jwplcSystemPause()`), sin soltar el candado y leyendo las entradas
+en su período. Un dibujo hecho desde el propio `loop()` no se parte.
 
-## Núcleo 1 (29/12, banco)
+## Núcleo y prioridades
 
-La tarea de pantalla va en el núcleo 1, prioridad 2 (4ea4fe92), por decisión del propietario. No es por el WiFi: con el banco completo
-(JW-Bus, TCP y WiFi, 300 s) la pérdida fue 12,0 % y 2,05 % en el núcleo 0 y 4,48 % en el núcleo 1; varía con la red. Bus y TCP, iguales.
+La tarea de pantalla `jwplcTFT` va en el núcleo 1 por decisión del propietario, con la misma prioridad que `loop()` (1).
 
-Huecos de `loop()` de 93–158 ms en el banco: no son de la pantalla. Con el registro por tarea (corridas v3g1 y v3g0, 120 s) salen con
-la pantalla en el núcleo 1 (8) y en el 0 (3), y `jwplcTFT` no aparece en ninguno [ejecutado, banco]. La tarea del sistema queda lista todo
-ese tiempo. Causa (confirmada al medir el cambio): el guardado del DataLog corría ahí y el driver SDMMC consulta la tarjeta sin dormir hasta 100 ms;
-eso también detendría la lectura de E/S. Cambio: en la v3 el DataLog y el montaje de la microSD van en la tarea `jwplcSD` (núcleo 0,
-prioridad 1, pila de 6 KB) y las operaciones del sketch esperan la tarjeta hasta 500 ms en vez de 100. La v2 no cambia. Medido en
-placa (v3s1 y v3s2, 300 s, pantalla en el núcleo 1, microSD, WiFi, TCP y JW-Bus): hueco máximo 15,0 y 15,8 ms, ninguno de más de 20 ms;
-DataLog 51 y 52 guardados sin fallos; WiFi 0,78 y 1,07 % de pérdida; JW-Bus y TCP sin errores [ejecutado, banco]. Sin medir: el atraso de
-la lectura de E/S (inferido del código) y una microSD lenta o casi llena. La prioridad de la pantalla queda en 2.
+En la v3 el DataLog y el montaje de la microSD van en la tarea `jwplcSD` (núcleo 0, prioridad 1, pila de 6 KB): el driver SDMMC
+consulta la tarjeta sin dormir mientras esta graba, y dentro de la tarea del sistema eso detenía `loop()`. Las operaciones del
+sketch esperan la tarjeta hasta 500 ms en vez de 100. La v2 no cambia.
