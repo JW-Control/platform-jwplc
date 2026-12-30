@@ -446,7 +446,7 @@ struct JwplcVigia
 // Mirar solo eTaskGetState() no basta: un lazo que duerme de 1 ms en 1 ms despierta en el mismo tick que el
 // vigilante y siempre aparece «listo» (medido en placa con EthernetClient.connect(), 30/12).
 static bool lazoTrabado(JwplcVigia &g, TaskHandle_t tarea, uint32_t v, uint32_t idle, uint32_t now,
-                        uint32_t limite)
+                        uint32_t limite, bool otroNucleo = false)
 {
   eTaskState e = tarea != NULL ? eTaskGetState(tarea) : eDeleted;
   if (g.vivoMs == 0 || v != g.vueltas || idle != g.idle || limite == 0 || (e != eReady && e != eRunning))
@@ -456,7 +456,37 @@ static bool lazoTrabado(JwplcVigia &g, TaskHandle_t tarea, uint32_t v, uint32_t 
     g.vivoMs = now;
     return false;
   }
-  return (uint32_t)(now - g.vivoMs) >= limite;
+  // En el otro núcleo solo se culpa al lazo si es él quien ocupa el núcleo (no otra tarea que lo desplaza).
+  return (uint32_t)(now - g.vivoMs) >= limite && (!otroNucleo || e == eRunning);
+}
+
+// El watchdog de tareas de ESP-IDF (5 s, tarea IDLE del núcleo 0) también ve un loop1() trabado. Para que salte
+// primero este vigilante, con su motivo, y se respete el tiempo elegido (10 s), el del sistema se alarga a
+// límite + 2 s. Sigue vigilando lo demás del núcleo 0 (WiFi, red); solo cambia el plazo.
+static void vigilanteAntesQueElDelSistema(void)
+{
+#if defined(CONFIG_ESP_TASK_WDT_INIT) && defined(CONFIG_ESP_TASK_WDT_TIMEOUT_S)
+  const uint32_t limite = getJWPLCLoopWatchdog_ms();
+  const uint32_t sistema = (uint32_t)CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000UL;
+  if (limite == 0 || limite + 2000UL <= sistema)
+    return;
+  uint32_t mascara = 0;
+#if defined(CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0)
+  mascara |= 1u << 0;
+#endif
+#if defined(CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1)
+  mascara |= 1u << 1;
+#endif
+  esp_task_wdt_config_t c = {};
+  c.timeout_ms = limite + 2000UL;
+  c.idle_core_mask = mascara;
+#if defined(CONFIG_ESP_TASK_WDT_PANIC)
+  c.trigger_panic = true;
+#else
+  c.trigger_panic = false;
+#endif
+  esp_task_wdt_reconfigure(&c);
+#endif
 }
 
 static void reiniciarPorVigilante(const char *lazo, uint32_t causa, uint32_t ms)
@@ -467,8 +497,7 @@ static void reiniciarPorVigilante(const char *lazo, uint32_t causa, uint32_t ms)
 }
 
 // Desde jwplcSystemTask (prioridad 2, mismo núcleo que loop()): si loopTask corre, la desplaza; loop1Task va
-// en el otro núcleo y se ve igual. Nota: en el núcleo de loop1() el watchdog del sistema (5 s, tarea idle)
-// salta antes que este vigilante si se elige 10 s; también cuenta como caída.
+// en el otro núcleo y se ve igual. El watchdog del sistema se alarga a límite + 2 s al arrancar.
 static void vigilarLoop(uint32_t now)
 {
   static JwplcVigia g0 = {0, 0, 0};
@@ -483,7 +512,7 @@ static void vigilarLoop(uint32_t now)
   const int n0 = ARDUINO_RUNNING_CORE ? 1 : 0;
   if (lazoTrabado(g0, loopTaskHandle, g_loopVueltas, g_idleVueltas[n0], now, limite))
     reiniciarPorVigilante("loop()", JWPLC_CAUSA_LOOP, now - g0.vivoMs);
-  if (lazoTrabado(g1, loop1TaskHandle, g_loop1Vueltas, g_idleVueltas[1 - n0], now, limite))
+  if (lazoTrabado(g1, loop1TaskHandle, g_loop1Vueltas, g_idleVueltas[1 - n0], now, limite, true))
     reiniciarPorVigilante("loop1()", JWPLC_CAUSA_LOOP1, now - g1.vivoMs);
 }
 #endif
@@ -909,6 +938,7 @@ extern "C" void app_main()
   safeModeAlArrancar(); // después de initArduino(): ya hay NVS
   esp_register_freertos_idle_hook_for_cpu(idleNucleo0, 0);
   esp_register_freertos_idle_hook_for_cpu(idleNucleo1, 1);
+  vigilanteAntesQueElDelSistema();
 #endif
 
   initSemaphore = xSemaphoreCreateBinary();
