@@ -77,6 +77,24 @@ static esp_err_t
   return esp_event_handler_register_with(arduino_hw_cdc_event_loop_handle, event_base, event_id, event_handler, event_handler_arg);
 }
 
+// JWPLC: a veces una respuesta por USB no salía hasta que el sketch escribía otra: el dato quedaba en el búfer sin
+// ninguna interrupción pendiente que lo sacara. Dos caminos llevan a eso, y cada uno se cuenta al recuperarlo:
+//  - jwplcUsbAvisos: la PC recoge el paquete justo entre mirar el FIFO y borrar el aviso IN_EMPTY; se borraba el nuevo.
+//  - jwplcUsbCortes: isPlugged() da false por un instante (cuenta los SOF por tick y se atrasa con la flash ocupada).
+extern "C" {
+volatile uint32_t jwplcUsbAvisos = 0;
+volatile uint32_t jwplcUsbCortes = 0;
+}
+
+// INT_ENA se modifica leyendo y escribiendo desde la tarea y desde la interrupción, que puede correr en el otro núcleo.
+static portMUX_TYPE tx_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void ena_in_empty(void) {
+  portENTER_CRITICAL_SAFE(&tx_mux);
+  usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+  portEXIT_CRITICAL_SAFE(&tx_mux);
+}
+
 static void hw_cdc_isr_handler(void *arg) {
   portBASE_TYPE xTaskWoken = 0;
   uint32_t usbjtag_intr_status = 0;
@@ -85,17 +103,25 @@ static void hw_cdc_isr_handler(void *arg) {
 
   if (usbjtag_intr_status & USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY) {
     // Interrupt tells us the host picked up the data we sent.
+    // JWPLC: el aviso no se descarta si isPlugged() falla un instante. Sin cable, el FIFO se carga una vez y no hay más.
     if (!HWCDC::isPlugged()) {
-      connected = false;
-      usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
-      // USB is unplugged, nothing to be done here
-      return;
-    } else {
-      connected = true;
+      jwplcUsbCortes = jwplcUsbCortes + 1;
     }
-    if (tx_ring_buf != NULL && usb_serial_jtag_ll_txfifo_writable() == 1) {
+    connected = true;
+    bool writable = usb_serial_jtag_ll_txfifo_writable() == 1;
+    if (!writable) {
+      // JWPLC: primero borrar y después volver a mirar. Si la PC recogió el paquete entre medio, se sigue como si nada.
+      usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+      writable = usb_serial_jtag_ll_txfifo_writable() == 1;
+      if (writable) {
+        jwplcUsbAvisos = jwplcUsbAvisos + 1;
+      }
+    }
+    if (tx_ring_buf != NULL && writable) {
       // We disable the interrupt here so that the interrupt won't be triggered if there is no data to send.
+      portENTER_CRITICAL_ISR(&tx_mux);
       usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+      portEXIT_CRITICAL_ISR(&tx_mux);
       size_t queued_size = 0;
       uint8_t *queued_buff = (uint8_t *)xRingbufferReceiveUpToFromISR(tx_ring_buf, &queued_size, 64);
       // If the hardware fifo is available, write in it. Otherwise, do nothing.
@@ -105,16 +131,14 @@ static void hw_cdc_isr_handler(void *arg) {
         usb_serial_jtag_ll_write_txfifo(queued_buff, queued_size);
         usb_serial_jtag_ll_txfifo_flush();
         vRingbufferReturnItemFromISR(tx_ring_buf, queued_buff, &xTaskWoken);
-        if (connected) {
-          usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
-        }
+        ena_in_empty();
         //send event?
         //ets_printf("TX:%lu\n", (unsigned long)queued_size);
         event.tx.len = queued_size;
         arduino_hw_cdc_event_post(ARDUINO_HW_CDC_EVENTS, ARDUINO_HW_CDC_TX_EVENT, &event, sizeof(arduino_hw_cdc_event_data_t), &xTaskWoken);
       }
-    } else {
-      usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+    } else if (writable) {
+      usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);  // sin búfer de envío
     }
   }
 
@@ -179,7 +203,7 @@ bool HWCDC::isCDC_Connected() {
   }
 
   if (running == false && !connected) {  // enables it only once!
-    usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+    ena_in_empty();
   }
 
   // this will feed CDC TX FIFO to trigger IN_EMPTY
@@ -254,7 +278,7 @@ static void ARDUINO_ISR_ATTR cdc0_write_char(char c) {
     xRingbufferSend(tx_ring_buf, (void *)(&c), 1, tx_timeout_ms / portTICK_PERIOD_MS);
   }
   usb_serial_jtag_ll_txfifo_flush();
-  usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+  ena_in_empty();
 }
 
 HWCDC::HWCDC() {
@@ -433,6 +457,7 @@ size_t HWCDC::write(const uint8_t *buffer, size_t size) {
   if (!isCDC_Connected()) {
     // just pop/push RingBuffer and apply FIFO policy
     flushTXBuffer(buffer, size);
+    ena_in_empty();  // JWPLC: si el cable sí estaba (corte aparente de isPlugged()), el dato sale igual
   } else {
     size_t space = xRingbufferGetCurFreeSize(tx_ring_buf);
     size_t to_send = size, so_far = 0;
@@ -449,7 +474,7 @@ size_t HWCDC::write(const uint8_t *buffer, size_t size) {
       // Now trigger the ISR to read data from the ring buffer.
       usb_serial_jtag_ll_txfifo_flush();
       if (connected) {
-        usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+        ena_in_empty();
       }
       // tracks CDC transmission progress to avoid hanging if CDC is unplugged while still sending data
       size_t last_toSend = to_send;
@@ -470,7 +495,7 @@ size_t HWCDC::write(const uint8_t *buffer, size_t size) {
         // Now trigger the ISR to read data from the ring buffer.
         usb_serial_jtag_ll_txfifo_flush();
         if (connected) {
-          usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+          ena_in_empty();
         }
         if (last_toSend == to_send) {
           // no progress in sending data... USB CDC is probably unplugged
@@ -517,7 +542,7 @@ void HWCDC::flush(void) {
       // Now trigger the ISR to read data from the ring buffer.
       usb_serial_jtag_ll_txfifo_flush();
       if (connected) {
-        usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+        ena_in_empty();
       }
     }
     uint32_t tries = tx_timeout_ms;  // waits 1ms per ISR sending data attempt, in case CDC is unplugged
@@ -529,7 +554,7 @@ void HWCDC::flush(void) {
         tries--;
       }
       if (connected) {
-        usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+        ena_in_empty();
       }
     }
     if (tries == 0) {  // CDC isn't connected anymore...
