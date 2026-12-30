@@ -1,4 +1,5 @@
 #include "JW_SD.h"
+#include "JW_SD_Format.h"
 
 // JWPLC Basic v3 (A22): la microSD va por SDMMC de 1 bit (CLK 16, CMD 17, D0 18), no por SPI.
 // La API de JW_SD no cambia; solo el sistema de archivos que hay debajo.
@@ -15,6 +16,8 @@
 #define JW_SD_MMC_CLK 16
 #define JW_SD_MMC_CMD 17
 #define JW_SD_MMC_D0  18
+extern volatile uint64_t jwSdRawCapacity;
+extern volatile bool jwSdRawExfat;
 bool jwSdNeedsFormat(int clk, int cmd, int d0); // JW_SD_Format.cpp
 bool jwSdFormatFat32(int clk, int cmd, int d0, uint32_t clusterBytes);
 #else
@@ -1001,7 +1004,7 @@ bool JW_SD::isCardPresent() const
 // Formato a pedido (v3)
 // =====================================================
 
-bool JW_SD::format()
+bool JW_SD::startFormat()
 {
 #if defined(JWPLC_BASIC_V3)
     if (_formatting)
@@ -1014,13 +1017,11 @@ bool JW_SD::format()
         return false;
     }
     _formatOk = false;
-    _formatReported = false;
     _formatting = true;
     _ready = false; // desde aquí nadie abre ni escribe
     // Tarea propia: jwplcSD sigue y termina con error los archivos pendientes, así loop() no se queda esperándolos.
     if (xTaskCreatePinnedToCore(formatTask, "jwplcSDfmt", 6144, this, 1, nullptr, 0) != pdPASS)
     {
-        _formatReported = true;
         _cardRecoveryRequired = true;
         setError(JW_SD_ERR_FILE_NO_MEMORY);
         _formatting = false;
@@ -1068,24 +1069,24 @@ void JW_SD::runFormat()
 }
 #endif
 
-bool JW_SD::isFormatting() const
+bool JW_SDFormat::start(JW_SD &sd) { return sd.startFormat(); }
+bool JW_SDFormat::running(const JW_SD &sd) { return sd._formatting; }
+bool JW_SDFormat::ok(const JW_SD &sd) { return sd._formatOk; }
+bool JW_SDFormat::exfat()
 {
-    return _formatting;
+#if defined(JWPLC_BASIC_V3)
+    return jwSdRawExfat;
+#else
+    return false;
+#endif
 }
-
-bool JW_SD::formatDone()
+uint64_t JW_SDFormat::capacity()
 {
-    if (_formatting || _formatReported)
-    {
-        return false;
-    }
-    _formatReported = true;
-    return true;
-}
-
-bool JW_SD::formatOk() const
-{
-    return _formatOk;
+#if defined(JWPLC_BASIC_V3)
+    return jwSdRawCapacity;
+#else
+    return 0;
+#endif
 }
 
 bool JW_SD::needsFormat() const
@@ -2202,44 +2203,61 @@ size_t JWPLCDataLog::writeLine(
     return totalSize;
 }
 
-bool JWPLCDataLog::openFile()
-{
-    if (
-        _storage == nullptr ||
-        !_storage->isReady() ||
-        _path[0] == '\0')
-    {
-        return false;
-    }
-
-    // Nunca reutilizar un File de una generacion anterior.
-    _file =
-        JWPLCFile();
-
-    _fileGeneration =
-        0;
-
-#if defined(ESP32)
-    _file =
-        _storage->openDirect(
-            _path,
-            FILE_APPEND);
-#else
-    _file =
-        _storage->open(
-            _path,
-            FILE_WRITE);
+// FAT32 admite hasta 4 GB por archivo. Antes de llegar, el registro sigue en otro: datos.csv, datos_2.csv, datos_3.csv…
+#ifndef JW_SD_DATALOG_FILE_LIMIT
+#define JW_SD_DATALOG_FILE_LIMIT 4000000000ULL
 #endif
 
-    if (!_file)
+bool JWPLCDataLog::fileFull()
+{
+    return (uint64_t)_file.size() + _bufferSize > JW_SD_DATALOG_FILE_LIMIT;
+}
+
+bool JWPLCDataLog::openFile()
+{
+    if (_storage == nullptr || !_storage->isReady() || _path[0] == '\0')
     {
         return false;
     }
 
-    _fileGeneration =
-        _storage->_mountGeneration;
+    // Tarjeta recién montada (quizá otra): se busca desde el primer archivo.
+    if (_fileGeneration != _storage->_mountGeneration)
+    {
+        _part = 1;
+    }
 
-    return true;
+    for (; _part < 10000; ++_part)
+    {
+        // Nunca reutilizar un File de una generacion anterior.
+        _file = JWPLCFile();
+        _fileGeneration = 0;
+
+        String name = _path;
+        if (_part > 1)
+        {
+            const int dot = name.lastIndexOf('.');
+            const int slash = name.lastIndexOf('/');
+            const int cut = dot > slash ? dot : (int)name.length();
+            name = name.substring(0, cut) + "_" + String(_part) + name.substring(cut);
+        }
+
+#if defined(ESP32)
+        _file = _storage->openDirect(name.c_str(), FILE_APPEND);
+#else
+        _file = _storage->open(name.c_str(), FILE_WRITE);
+#endif
+        if (!_file)
+        {
+            return false;
+        }
+        if (!fileFull())
+        {
+            _fileGeneration = _storage->_mountGeneration;
+            return true;
+        }
+        _file.close();
+    }
+    return false;
 }
 
 bool JWPLCDataLog::shouldCommitUnsafe(
@@ -2411,7 +2429,16 @@ bool JWPLCDataLog::commitInternal(
 
     // Un remount incrementa _mountGeneration. Aunque el File
     // viejo siga evaluando true, nunca puede reutilizarse.
+    // Un archivo que llega al límite de FAT32 se cierra aquí, entre dos líneas, y se sigue en el siguiente.
+    const bool full = _file && _fileGeneration == storage->_mountGeneration && fileFull();
+    if (full)
+    {
+        _file.close();
+        _headerGeneration = 0; // el nuevo también lleva encabezado
+    }
+
     if (
+        full ||
         !_file ||
         _fileGeneration !=
             storage->_mountGeneration)

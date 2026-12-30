@@ -1732,6 +1732,8 @@ namespace
             }
         }
         snprintf(ok, okSize, "OK %s", verb);
+        if (strlen(back) + strlen(ok) > 22) // en GLCD x2 caben 23 caracteres: el nombre de la sección se pisaría con OK
+            snprintf(back, backSize, "ESC VOLVER");
         if (n.type == JWPLC_UI_MENU_ACTION && (n.draftFlag == nullptr || *n.draftFlag))
             *okColor = b.amber;
         if (parent != JWPLC_UI_MENU_ROOT && m.def.nodes[parent].draftFlag != nullptr && *m.def.nodes[parent].draftFlag)

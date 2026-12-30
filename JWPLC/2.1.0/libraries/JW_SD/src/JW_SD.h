@@ -317,6 +317,7 @@ private:
     uint32_t _fileGeneration = 0;
 
     char _path[MAX_PATH] = {0};
+    uint16_t _part = 1; // 2 o más: el archivo llegó al límite de FAT32 y sigue en «nombre_2.csv», «nombre_3.csv»…
 
     uint32_t _acceptedWrites = 0;
     uint64_t _acceptedBytes = 0;
@@ -342,6 +343,7 @@ private:
         size_t size);
 
     bool openFile();
+    bool fileFull();
 
     bool shouldCommitUnsafe(
         uint32_t now) const;
@@ -483,14 +485,7 @@ public:
     bool isReady() const;
     bool isCardPresent() const;
 
-    // Formatea la tarjeta en FAT32 (v3): BORRA TODO lo que tiene. Sirve también si no monta, como las de 64 GB o más,
-    // que vienen en exFAT. Solo deja el pedido: loop() sigue y mientras tanto isReady() es false. Nunca ocurre sin
-    // esta llamada; quien la use debe pedir confirmación antes.
-    bool format();
-    bool isFormatting() const;
-    bool formatDone(); // true una sola vez, cuando termina (bien o mal)
-    bool formatOk() const;
-    bool needsFormat() const; // hay tarjeta y responde, pero no está en FAT32
+    bool needsFormat() const; // hay tarjeta y responde, pero no está en FAT32 (v3): se formatea en CONFIG
 
     JW_SDError lastError() const;
     const char *lastErrorString() const;
@@ -594,10 +589,11 @@ private:
 
     JW_SDError _lastError;
 
+    friend struct JW_SDFormat; // interno: solo CONFIG, detrás del PIN
+    bool startFormat();
     volatile bool _formatting = false;
     volatile bool _formatOk = false;
     volatile bool _noFat = false;
-    bool _formatReported = true;
     static void formatTask(void *storage);
     void runFormat();
 

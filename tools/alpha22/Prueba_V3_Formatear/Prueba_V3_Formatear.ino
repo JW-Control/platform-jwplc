@@ -1,7 +1,7 @@
 /*
   Prueba_V3_Formatear (banco, JWPLC Basic v3)
 
-  Prueba JWPLC_SD.format() sin mover salidas ni usar WiFi. BORRA LA TARJETA, y solo si se envía la letra F.
+  Prueba el formateo de CONFIG (función interna, no es API del sketch) sin mover salidas ni usar WiFi. BORRA LA TARJETA, y solo si se envía la letra F.
   Mientras formatea mide la vuelta más larga de loop(); al terminar guarda y relee un archivo.
 
   Líneas (115200):
@@ -10,6 +10,7 @@
     ARCHIVO | OK o FALLA             /prueba.txt escrito y leído después de formatear
 */
 #include <JWPLC_GlobalPeripherals.h>
+#include <JW_SD_Format.h> // interna del package: no usar en programas
 
 static uint32_t g_inicioMs, g_previoUs, g_maxUs;
 static bool g_formateando = false;
@@ -52,14 +53,14 @@ void loop()
     {
         g_inicioMs = millis();
         g_maxUs = 0;
-        g_formateando = JWPLC_SD.format();
+        g_formateando = JW_SDFormat::start(JWPLC_SD);
         Serial.println(g_formateando ? "Formateando: no quitar la tarjeta ni la energia" : "ERROR: no empezo");
         g_previoUs = micros();
     }
-    if (g_formateando && JWPLC_SD.formatDone())
+    if (g_formateando && !JW_SDFormat::running(JWPLC_SD))
     {
         g_formateando = false;
-        Serial.printf("FORMATO | %s | %.1f | %lu\n", JWPLC_SD.formatOk() ? "OK" : "FALLA",
+        Serial.printf("FORMATO | %s | %.1f | %lu\n", JW_SDFormat::ok(JWPLC_SD) ? "OK" : "FALLA",
                       (millis() - g_inicioMs) / 1000.0f, (unsigned long)g_maxUs);
         tarjeta();
         Serial.printf("ARCHIVO | %s\n", archivo() ? "OK" : "FALLA");

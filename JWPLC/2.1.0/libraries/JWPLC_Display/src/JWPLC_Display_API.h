@@ -26,6 +26,7 @@ struct JWPLC_SysConfirmText
     const char *verb = nullptr;
     const char *note = nullptr;
     bool stops = false;
+    bool choose = false; // CANCELAR / verb con ▲ ▼, empezando en CANCELAR: para lo que no tiene vuelta atrás
 };
 
 class JWPLC_DisplayClass

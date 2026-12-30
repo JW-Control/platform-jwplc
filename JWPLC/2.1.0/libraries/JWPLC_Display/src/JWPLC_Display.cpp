@@ -13,6 +13,7 @@
 extern "C"
 {
 #include "jwplc_peripherals.h"
+#include <JW_SD_Format.h>
 }
 
 enum DisplayMode : uint8_t
@@ -784,13 +785,33 @@ extern "C" void jwplcRs485ActivityCallback(void)
 
 #if JWPLC_DISPLAY_H >= 240
 static char g_ethIpText[16] = "SIN RED";
+static uint8_t g_idleSdNote = 0; // 0 = se ve la IP, 1 = microSD no compatible, 2 = formateando
 
 // IDLE v3 (320x240): la IP vigente va bajo los indicadores. La maqueta R3.4.1 no repite RAM, microSD ni tiempo
 // encendido en la IDLE (están en CONFIG > DIAGNOSTICO). Solo lecturas en RAM, antes de tomar el bus de la TFT.
 static void buildIdleInfoLines(JWPLCIdleScreen::StatusPanel &panel)
 {
     snprintf(panel.info1, sizeof(panel.info1), "%s", g_ethIpText);
-    panel.info2[0] = '\0';
+    if (g_idleSdNote == 1)
+        snprintf(panel.info2, sizeof(panel.info2), "NO COMPATIBLE");
+    else if (g_idleSdNote == 2)
+        snprintf(panel.info2, sizeof(panel.info2), "FORMATEANDO");
+    else
+        panel.info2[0] = '\0';
+}
+
+// Tarjeta que el PLC no puede leer (exFAT o sin formato): su aviso y la IP se turnan cada 3 s en el mismo sitio. No tapa
+// nada; se resuelve en CONFIG > DIAGNOSTICO > TARJETA MICROSD.
+static void updateIdleSdNote()
+{
+    uint8_t note = JW_SDFormat::running(JWPLC_SD) ? 2 : JWPLC_SD.needsFormat() ? 1 : 0;
+    if (note != 0 && (millis() / 3000U) % 2U == 0)
+        note = 0;
+    if (note == g_idleSdNote)
+        return;
+    g_idleSdNote = note;
+    if (g_displayMode == DISPLAY_MODE_IDLE)
+        jwplcSystemForceDisplayRefresh();
 }
 #endif
 
@@ -809,6 +830,9 @@ static void updateAutomaticEthLed()
     }
 
     g_lastEthLedAutoUpdateMs = now;
+#if JWPLC_DISPLAY_H >= 240
+    updateIdleSdNote();
+#endif
 
     JWPLCIdleScreen::StatusLedState newState = computeAutomaticEthLedState();
     const bool codeChanged = setDiagnosticCode(g_ethDiagnosticCode, computeAutomaticEthDiagnosticCode());

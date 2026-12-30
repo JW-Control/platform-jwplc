@@ -1,5 +1,5 @@
 // Formato de la microSD de la v3 en FAT32, también de las de 64 GB o más, que vienen en exFAT y no montan.
-// Solo se ejecuta con JW_SD::format(): ningún montaje formatea una tarjeta por su cuenta.
+// Solo se ejecuta desde CONFIG (JW_SD_Format.h): ningún montaje formatea una tarjeta por su cuenta.
 #include "JW_SD.h"
 
 #if defined(JWPLC_BASIC_V3)
@@ -67,6 +67,32 @@ struct RawCard
 };
 } // namespace
 
+volatile uint64_t jwSdRawCapacity = 0;
+volatile bool jwSdRawExfat = false;
+
+// exFAT: «EXFAT   » en el arranque del volumen, que está en el sector 0 o en el de la primera partición (MBR).
+static bool isExfat(BYTE pdrv, uint32_t sectors)
+{
+    uint8_t *b = static_cast<uint8_t *>(heap_caps_malloc(512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    if (b == nullptr)
+    {
+        return false;
+    }
+    bool found = false;
+    uint32_t sector = 0;
+    for (uint8_t i = 0; i < 2 && disk_read(pdrv, b, sector, 1) == RES_OK; ++i)
+    {
+        found = memcmp(b + 3, "EXFAT   ", 8) == 0;
+        sector = b[454] | (b[455] << 8) | (b[456] << 16) | ((uint32_t)b[457] << 24);
+        if (found || sector == 0 || sector >= sectors)
+        {
+            break;
+        }
+    }
+    free(b);
+    return found;
+}
+
 // La tarjeta responde pero no tiene FAT. Un fallo de lectura no cuenta: no se debe sugerir borrar una tarjeta con datos.
 bool jwSdNeedsFormat(int clk, int cmd, int d0)
 {
@@ -75,6 +101,7 @@ bool jwSdNeedsFormat(int clk, int cmd, int d0)
     {
         return false;
     }
+    jwSdRawCapacity = (uint64_t)raw.card.csd.capacity * raw.card.csd.sector_size;
     FATFS *fs = static_cast<FATFS *>(heap_caps_calloc(1, sizeof(FATFS), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     if (fs == nullptr)
     {
@@ -83,7 +110,12 @@ bool jwSdNeedsFormat(int clk, int cmd, int d0)
     const FRESULT result = f_mount(fs, raw.drive, 1);
     f_mount(nullptr, raw.drive, 0);
     free(fs);
-    return result == FR_NO_FILESYSTEM;
+    if (result != FR_NO_FILESYSTEM)
+    {
+        return false;
+    }
+    jwSdRawExfat = isExfat(raw.pdrv, (uint32_t)raw.card.csd.capacity);
+    return true;
 }
 
 bool jwSdFormatFat32(int clk, int cmd, int d0, uint32_t clusterBytes)

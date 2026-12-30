@@ -22,7 +22,6 @@ Serie recomendada para taller JWPLC Basic:
 08.Entradas_Analogicas_v3
 09.microSD_Sin_Detener_Loop
 10.DataLog_Automatico
-11.microSD_Formatear_v3
 ```
 
 El Curso JWPLC Basic (lecciones 01 a 11), los retos y las arquitecturas viven desde alpha.18 en la librería

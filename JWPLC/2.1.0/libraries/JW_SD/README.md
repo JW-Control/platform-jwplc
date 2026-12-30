@@ -448,6 +448,8 @@ Fecha,Hora,Temp,Bomba
 - `addColumn()` acepta `bool`, enteros de hasta 32 bits y `float`; hasta 16 columnas. Periodo mínimo: 10 ms.
 - `loop()` no llama a nada ni espera a la tarjeta. Un atraso no corre los registros siguientes.
 - La fecha y la hora salen del RTC. Si no tiene hora: `SIN HORA` y el tiempo desde el encendido.
+- FAT32 admite hasta 4 GB por archivo. Antes de llegar, el registro sigue solo en `nombre_2.csv`, `nombre_3.csv`…, sin partir
+  líneas y con su encabezado.
 - `stop()` detiene, `start()` sigue en el mismo archivo, `isRunning()` informa y `lostRecords()` cuenta los que no se guardaron.
 - Sin tarjeta, los registros esperan en RAM (4 KB de fábrica) y se graban al volver a ponerla.
 - Si se corta la energía se pierde como mucho cerca del último segundo. Con `ESP.restart()` o una OTA, primero se graba.
@@ -586,7 +588,7 @@ Para JWPLC Basic se recomienda:
 
 - Formato **FAT32**.
 - Para tarjetas grandes, usar partición **MBR**.
-- exFAT no se lee. Las tarjetas de 64 GB o más vienen así: en la v3 se formatean desde el equipo.
+- exFAT no se lee. Las tarjetas de 64 GB o más vienen así: en la v3 se formatean en CONFIG.
 - Cerrar archivos después de escribir.
 - No retirar la microSD durante escritura.
 - Evitar operaciones SD pesadas dentro de callbacks gráficos.
@@ -596,26 +598,20 @@ Para JWPLC Basic se recomienda:
 
 ## Formatear en FAT32 desde el equipo (v3) — alpha.22
 
-**Borra todo lo que tiene la tarjeta.** Nunca ocurre solo: hay que llamar a `format()`, y conviene pedir confirmación antes.
+**No es una función del programa.** Formatear borra la tarjeta, así que solo se hace en la pantalla del equipo:
+**CONFIG > DIAGNOSTICO > TARJETA MICROSD > FORMATEAR TARJETA**. Pide el PIN de administrador y una
+confirmación que empieza en CANCELAR.
+
+- La opción solo aparece con una tarjeta que el equipo no puede leer (exFAT o sin formato). Una que ya está en FAT32, con los
+  datos del programa, no se puede borrar desde ahí.
+- El programa sigue. Mientras formatea, `isReady()` es `false` y abrir o leer falla enseguida.
+- El sketch puede saber si hace falta, por ejemplo para avisar en su pantalla:
 
 ```cpp
-if (JWPLC_SD.needsFormat()) { /* hay tarjeta, pero no está en FAT32 */ }
-
-JWPLC_SD.format(); // solo deja el pedido; loop() sigue
-
-if (JWPLC_SD.formatDone())
-{
-    Serial.println(JWPLC_SD.formatOk() ? "Lista" : JWPLC_SD.lastErrorString());
-}
+if (JWPLC_SD.needsFormat()) { /* hay tarjeta, pero no está en FAT32: formatearla en CONFIG */ }
 ```
 
-- Mientras formatea, `isReady()` es `false`: abrir o leer falla enseguida, sin esperar. Un DataLog guarda en su búfer y sigue
-  al terminar; si se llena, cuenta los registros perdidos.
-- El tiempo crece con el tamaño de la tarjeta. Si se corta la energía a la mitad, se vuelve a formatear.
 - `needsFormat()` es `false` si la tarjeta falla al leer: así no se sugiere borrar una tarjeta con datos por un mal contacto.
-- En la v2 `format()` devuelve `false`.
-
-Ejemplo: `JWPLC_GlobalPeripherals/11.microSD_Formatear_v3`.
 
 ---
 

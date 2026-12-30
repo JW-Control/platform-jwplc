@@ -76,6 +76,8 @@ namespace
     uint8_t g_returnPage = 0;
     Overlay g_overlay = OVERLAY_NONE;
     uint8_t g_confirmId = 0xFFU;
+    bool g_confirmChoose = false; // la confirmación abierta tiene CANCELAR / acción
+    bool g_confirmYes = false;    // opción marcada
     bool g_waitRelease = false;
     uint32_t g_activityMs = 0;
 
@@ -380,7 +382,7 @@ namespace
         char qa[24];
         char qb[24];
         const uint8_t lines = splitQuestion(ct.question, qa, qb, sizeof(qa), (uint8_t)((B_END - B_X) / (6 * qs)));
-        const int16_t q0 = big ? (lines == 2 ? 54 : 58) : 50;
+        const int16_t q0 = big ? (lines == 1 ? 58 : g_confirmChoose ? 48 : 54) : 50;
         const int16_t qStep = big ? 26 : 17;
         bText(t, B_X, q0, qa, B_TEXT, qs);
         if (lines == 2)
@@ -406,8 +408,26 @@ namespace
         {
             bText(t, B_X, warnY, ct.note, B_SECONDARY, 2);
         }
+        const bool choose = g_confirmChoose && !ask;
+        if (choose)
+        {
+            const char *options[2] = {"CANCELAR", ct.verb};
+            for (uint8_t i = 0; i < 2; ++i)
+            {
+                const int16_t ry = (int16_t)(warnY - 51 + i * 22);
+                const bool on = (i == 1) == g_confirmYes;
+                if (on)
+                {
+                    t.fillRect(7, ry, SCREEN_W - 14, 20, i == 1 ? B_BROWN : B_HEADER);
+                    t.fillRect(7, ry, 4, 20, i == 1 ? B_AMBER : B_ACCENT);
+                }
+                glcd(t, B_X, (int16_t)(ry + 3), options[i], on ? B_TEXT : B_SECONDARY,
+                     on ? (i == 1 ? B_BROWN : B_HEADER) : JWPLC_TFT_BLACK, 2);
+                t.setTextSize(1);
+            }
+        }
         char ok[24];
-        snprintf(ok, sizeof(ok), "OK %s", ct.verb);
+        snprintf(ok, sizeof(ok), "OK %s", choose && !g_confirmYes ? "CANCELAR" : ct.verb);
         bFooter(t, ask ? "ESC RECHAZAR" : "ESC VOLVER", ok, B_AMBER);
         g_boxDirty = false;
     }
@@ -589,11 +609,19 @@ bool jwplcSysScreenInput()
     }
     if (g_overlay == OVERLAY_CONFIRM)
     {
-        if (JWPLC_Buttons.pressed(BTN_OK))
+        const bool up = g_confirmChoose && JWPLC_Buttons.pressed(BTN_UP);
+        const bool down = g_confirmChoose && JWPLC_Buttons.pressed(BTN_DOWN);
+        if (up || down)
+        {
+            g_confirmYes = down;
+            JWPLC_Buttons.clearPendingInput();
+            g_boxDirty = true;
+        }
+        else if (JWPLC_Buttons.pressed(BTN_OK))
         {
             JWPLC_Buttons.clearPendingInput();
             closeBox();
-            JWPLCUISysMenu::resolveConfirm(true);
+            JWPLCUISysMenu::resolveConfirm(!g_confirmChoose || g_confirmYes);
         }
         else if (JWPLC_Buttons.pressed(BTN_ESC))
         {
@@ -691,6 +719,11 @@ bool jwplcSysScreenInput()
     if (g_overlay == OVERLAY_NONE && JWPLCUISysMenu::confirmPending(&id))
     {
         g_confirmId = id;
+        JWPLC_SysConfirmText ct;
+        if (g_confirmFill != nullptr)
+            g_confirmFill(id, &ct);
+        g_confirmChoose = ct.choose;
+        g_confirmYes = false;
         openBox(OVERLAY_CONFIRM);
     }
 

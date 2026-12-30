@@ -6,6 +6,7 @@
 #include <JWPLC_Ethernet.h>
 #include <JWPLC_GlobalPeripherals.h>
 #include <JWPLC_SysConfig.h>
+#include <JW_SD_Format.h>
 #include <driver/gpio.h>
 #include <esp_heap_caps.h>
 
@@ -54,6 +55,7 @@ namespace
         CONFIRM_CAL_FACTORY,
         CONFIRM_DISCARD,
         CONFIRM_STOP,
+        CONFIRM_SD_FORMAT,
         CONFIRM_COUNT
     };
 
@@ -109,6 +111,10 @@ namespace
     uint8_t tSdState = JWPLC_UI_MENU_TONE_NORMAL;
     char sSdSize[16] = "";
     char sSdError[24] = "";
+    char sSdErrLabel[12] = "ERROR"; // «NO RETIRAR» con los segundos mientras formatea
+    bool sSdCanFormat = false; // la fila FORMATEAR solo sale con una tarjeta que el PLC no puede leer
+    bool sdFormat = false; // formateo pedido desde aquí, en curso
+    uint32_t sdFormatMs = 0;
 
     char sNetOrigin[10] = "PROYECTO";
     char sNetDhcp[4] = "SI";
@@ -231,6 +237,7 @@ namespace
         DG_SD_STATE,
         DG_SD_SIZE,
         DG_SD_ERR,
+        DG_SD_FORMAT,
         DG_COUNT
     };
     JWPLC_UIMenuNode diagNodes[DG_COUNT];
@@ -411,7 +418,9 @@ namespace
         diagNodes[DG_SD] = section(R, "TARJETA MICROSD", "MICROSD");
         diagNodes[DG_SD_STATE] = text(DG_SD, "ESTADO", sSdState, &tSdState);
         diagNodes[DG_SD_SIZE] = text(DG_SD, "CAPACIDAD", sSdSize);
-        diagNodes[DG_SD_ERR] = text(DG_SD, "ERROR", sSdError);
+        diagNodes[DG_SD_ERR] = text(DG_SD, sSdErrLabel, sSdError);
+        diagNodes[DG_SD_FORMAT] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuAction(DG_SD, "FORMATEAR TARJETA"), CONFIRM_SD_FORMAT), &sSdCanFormat, true);
         pages[PAGE_DIAG] = page(0xE1, PAGE_NAMES[PAGE_DIAG], diagNodes, DG_COUNT);
 
         // RED ETHERNET
@@ -906,6 +915,16 @@ namespace
         }
     }
 
+    void sdSizeText(uint64_t size)
+    {
+        if (size == 0)
+            strcpy(sSdSize, "-");
+        else if (size >= (uint64_t)1024 * 1024 * 1024)
+            snprintf(sSdSize, sizeof(sSdSize), "%lu GiB", (unsigned long)(size / ((uint64_t)1024 * 1024 * 1024)));
+        else
+            snprintf(sSdSize, sizeof(sSdSize), "%lu MiB", (unsigned long)(size / (1024 * 1024)));
+    }
+
     void updateStatus()
     {
         // PLC
@@ -982,15 +1001,27 @@ namespace
 #endif
 
         // microSD: sólo lo que el driver ya sabe (no lee la tarjeta desde aquí).
-        if (JWPLC_SD.isReady())
+        sSdCanFormat = !sdFormat && JWPLC_SD.needsFormat();
+        strcpy(sSdErrLabel, sdFormat ? "NO RETIRAR" : sSdCanFormat ? "FORMATO" : "ERROR");
+        if (sdFormat)
+        {
+            strcpy(sSdState, "FORMATEANDO");
+            tSdState = JWPLC_UI_MENU_TONE_WARN;
+            sdSizeText(JW_SDFormat::capacity());
+            snprintf(sSdError, sizeof(sSdError), "%lu s", (unsigned long)((millis() - sdFormatMs) / 1000));
+        }
+        else if (sSdCanFormat)
+        {
+            strcpy(sSdState, "NO COMPATIBLE");
+            tSdState = JWPLC_UI_MENU_TONE_WARN;
+            sdSizeText(JW_SDFormat::capacity());
+            strcpy(sSdError, JW_SDFormat::exfat() ? "EXFAT" : "NINGUNO");
+        }
+        else if (JWPLC_SD.isReady())
         {
             strcpy(sSdState, "LISTA");
             tSdState = JWPLC_UI_MENU_TONE_OK;
-            const uint64_t size = JWPLC_SD.cardSize();
-            if (size >= (uint64_t)1024 * 1024 * 1024)
-                snprintf(sSdSize, sizeof(sSdSize), "%lu GiB", (unsigned long)(size / ((uint64_t)1024 * 1024 * 1024)));
-            else
-                snprintf(sSdSize, sizeof(sSdSize), "%lu MiB", (unsigned long)(size / (1024 * 1024)));
+            sdSizeText(JWPLC_SD.cardSize());
             strcpy(sSdError, "NINGUNO");
         }
         else
@@ -998,7 +1029,7 @@ namespace
             const bool present = JWPLC_SD.isCardPresent();
             strcpy(sSdState, present ? "ERROR" : "SIN TARJETA");
             tSdState = present ? JWPLC_UI_MENU_TONE_ERROR : JWPLC_UI_MENU_TONE_WARN;
-            strcpy(sSdSize, "-");
+            sdSizeText(JW_SDFormat::capacity());
             snprintf(sSdError, sizeof(sSdError), "%s", present ? JWPLC_SD.lastErrorString() : "-");
             for (char *c = sSdError; *c != '\0'; ++c)
                 if (*c >= 'a' && *c <= 'z')
@@ -1191,6 +1222,13 @@ namespace
             t->verb = "DETENER";
             t->stops = true;
             break;
+        case CONFIRM_SD_FORMAT:
+            t->question = "FORMATEAR LA MICROSD?";
+            snprintf(cLine1, sizeof(cLine1), "%s: SE BORRA TODO", sSdSize);
+            t->verb = "FORMATEAR";
+            t->note = "EL PROGRAMA SIGUE";
+            t->choose = true;
+            break;
         case CONFIRM_DISCARD:
         default:
             t->question = "DESCARTAR CAMBIOS?";
@@ -1223,6 +1261,21 @@ namespace
     void enableOutputs(bool on)
     {
         gpio_set_level((gpio_num_t)EN_IO, on ? 1 : 0);
+    }
+
+    // Fin del formateo de la microSD. Se atiende aunque se haya cerrado CONFIG; el aviso solo sale si sigue abierta.
+    void serviceSdFormat()
+    {
+        if (!sdFormat || JW_SDFormat::running(JWPLC_SD))
+            return;
+        sdFormat = false;
+        updateStatus();
+        if (JWPLC_Display.systemActive())
+        {
+            const bool ok = JW_SDFormat::ok(JWPLC_SD);
+            JWPLC_Display.systemNotice(ok ? "TARJETA LISTA" : "NO SE PUDO FORMATEAR",
+                                       ok ? "YA SE PUEDE USAR" : "PRUEBE CON OTRA TARJETA", ok ? 2500 : 5000);
+        }
     }
 
     void serviceStop()
@@ -1320,6 +1373,17 @@ namespace
                 savedRestart("RED ETHERNET", JWPLC_SysConfig.useProjectNet());
             else if (node == RD_IP) // salió descartando
                 loadNetDraft();
+        }
+        else if (pg == PAGE_DIAG)
+        {
+            if (node == DG_SD_FORMAT)
+            {
+                sdFormatMs = millis();
+                sdFormat = JW_SDFormat::start(JWPLC_SD);
+                if (!sdFormat)
+                    JWPLC_Display.systemNotice("MICROSD", "NO SE PUDO EMPEZAR", 3000);
+                updateStatus();
+            }
         }
         else if (pg == PAGE_BUS)
         {
@@ -1537,6 +1601,7 @@ void JWPLC_SysScreenClass::serviceOnce()
     }
 
     serviceStop();
+    serviceSdFormat();
 
     // Sin registro de eventos del proyecto, CONFIG arranca uno en RAM (sin FRAM ni microSD: no toca memoria del
     // usuario). Se hace en el loop, después del setup(), para no adelantarse a la configuración del proyecto.

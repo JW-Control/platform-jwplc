@@ -658,15 +658,21 @@ namespace JWPLCIdleScreen
     // IP vigente bajo los indicadores (la arma JWPLC_Display fuera del lock de la TFT en info1).
     static void updateInfoLines(bool force)
     {
-        if (!force && strcmp(g_panel.info1, g_lastIp) == 0)
+        const bool note = g_panel.info2[0] != '\0';
+        const char *value = note ? g_panel.info2 : g_panel.info1;
+        if (!force && strcmp(value, g_lastIp) == 0)
             return;
-        tft->fillRect(IP_X, IP_VALUE_Y, LEFT_DIV_X - IP_X - 2, 8, C_BG);
+        const int16_t w = LEFT_DIV_X - IP_X - 2;
         tft->setTextSize(1);
-        tft->setTextColor(C_TEXT, C_BG);
+        tft->fillRect(IP_X, IP_LABEL_Y, w, 8, C_BG);
+        tft->setTextColor(C_SECONDARY, C_BG);
+        tft->setCursor(IP_X, IP_LABEL_Y);
+        tft->print(note ? "MICROSD" : "IP");
+        tft->fillRect(IP_X, IP_VALUE_Y, w, 8, C_BG);
+        tft->setTextColor(note ? 0xFDE8 : C_TEXT, C_BG);
         tft->setCursor(IP_X, IP_VALUE_Y);
-        tft->print(g_panel.info1);
-        strncpy(g_lastIp, g_panel.info1, sizeof(g_lastIp) - 1);
-        g_lastIp[sizeof(g_lastIp) - 1] = '\0';
+        tft->print(value);
+        snprintf(g_lastIp, sizeof(g_lastIp), "%s", value);
     }
 #endif
 
