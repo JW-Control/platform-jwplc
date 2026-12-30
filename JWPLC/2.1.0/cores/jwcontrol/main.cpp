@@ -18,6 +18,7 @@
 #include "nvs.h"
 #include "rom/ets_sys.h"
 #include "esp_freertos_hooks.h"
+#include "esp_timer.h"
 #define JWPLC_SAFE_MODE 1
 #endif
 
@@ -292,6 +293,83 @@ void loop1(void)
 
 // Ciclo minimo de loop(), en ms; 0 = sin espera (de fabrica).
 static volatile uint16_t g_minCycleMs = 0;
+
+// Ciclo fijo exacto (solo v3 y solo con setMinimum() activo). La espera por ticks es de 1 ms y, al despertar, loopTask aún
+// esperaba a jwplcSystemTask, que tiene más prioridad: el inicio de la vuelta se corría unos 2,5 ms.
+// Un esp_timer la despierta en su hora y le da una prioridad más que la del sistema. Esa prioridad dura como máximo medio
+// ciclo: el resto queda siempre para el sistema y la pantalla. Si la vuelta no llega a tiempo, la siguiente corre normal.
+#if defined(JWPLC_BASIC_V3) && !defined(JWPLC_RECOVERY_BUILD)
+#define JWPLC_EXACT_CYCLE 1
+#else
+#define JWPLC_EXACT_CYCLE 0
+#endif
+
+#if JWPLC_EXACT_CYCLE
+static esp_timer_handle_t g_cycleTimer = NULL;
+static SemaphoreHandle_t g_cycleGo = NULL;
+static volatile bool g_cycleHalf = false;    // el próximo aviso es el de medio ciclo
+static volatile bool g_cycleWaiting = false; // loopTask terminó y espera su hora
+static volatile uint32_t g_cycleDeadlineUs = 0;
+static UBaseType_t g_cycleBasePrio = 1;
+static bool g_cycleOn = false;
+
+static void cycleTimerCallback(void *)
+{
+  if (g_cycleHalf)
+  {
+    g_cycleHalf = false;
+    vTaskPrioritySet(loopTaskHandle, g_cycleBasePrio);
+    const int32_t left = (int32_t)(g_cycleDeadlineUs - micros());
+    esp_timer_start_once(g_cycleTimer, left > 1 ? left : 1);
+    return;
+  }
+  if (g_cycleWaiting)
+  {
+    vTaskPrioritySet(loopTaskHandle, getJWPLCSystemTaskPriority() + 1);
+    xSemaphoreGive(g_cycleGo);
+  }
+}
+
+// Al empezar una vuelta: programa el aviso de medio ciclo, que a su vez programa el del final. false = sin temporizador.
+static bool cycleArm(uint32_t startUs, uint32_t periodUs)
+{
+  if (g_cycleTimer == NULL)
+  {
+    if (g_cycleGo == NULL)
+    {
+      g_cycleGo = xSemaphoreCreateBinary();
+    }
+    esp_timer_create_args_t args = {};
+    args.callback = cycleTimerCallback;
+    args.name = "jwplcCycle";
+    if (g_cycleGo == NULL || esp_timer_create(&args, &g_cycleTimer) != ESP_OK)
+    {
+      g_cycleTimer = NULL;
+      return false;
+    }
+  }
+  if (!g_cycleOn)
+  {
+    g_cycleBasePrio = uxTaskPriorityGet(NULL);
+    g_cycleOn = true;
+  }
+  esp_timer_stop(g_cycleTimer);
+  g_cycleDeadlineUs = startUs + periodUs;
+  g_cycleHalf = true;
+  const int32_t half = (int32_t)(startUs + periodUs / 2 - micros());
+  return esp_timer_start_once(g_cycleTimer, half > 1 ? half : 1) == ESP_OK;
+}
+
+static void cycleOff(void)
+{
+  if (g_cycleOn)
+  {
+    g_cycleOn = false;
+    esp_timer_stop(g_cycleTimer);
+    vTaskPrioritySet(NULL, g_cycleBasePrio);
+  }
+}
+#endif
 
 static void runLoopService(void)
 {
@@ -655,20 +733,56 @@ void loopTask(void *pvParameters)
     if (minCycleUs == 0)
     {
       cycleStarted = false; // apagado: no cuesta ni leer el reloj
+#if JWPLC_EXACT_CYCLE
+      cycleOff();
+#endif
     }
     else if (cycleStarted && (uint32_t)(micros() - cycleStartUs) < minCycleUs)
     {
-      do
+#if JWPLC_EXACT_CYCLE
+      if (g_cycleOn)
       {
-        runLoopService();
-        vTaskDelay(1);
-      } while ((uint32_t)(micros() - cycleStartUs) < minCycleUs);
-      cycleStartUs += minCycleUs; // desde el inicio previsto: el redondeo de 1 ms no se acumula
+        vTaskPrioritySet(NULL, g_cycleBasePrio); // la espera es para los demás
+        xSemaphoreTake(g_cycleGo, 0);
+        g_cycleWaiting = true;
+        do
+        {
+          runLoopService();
+        } while ((uint32_t)(micros() - cycleStartUs) < minCycleUs && xSemaphoreTake(g_cycleGo, 1) != pdTRUE);
+        g_cycleWaiting = false;
+        vTaskPrioritySet(NULL, getJWPLCSystemTaskPriority() + 1); // también si el tick se adelantó al temporizador
+      }
+      else
+#endif
+      {
+        do
+        {
+          runLoopService();
+          vTaskDelay(1);
+        } while ((uint32_t)(micros() - cycleStartUs) < minCycleUs);
+      }
+      cycleStartUs += minCycleUs; // desde el inicio previsto: el redondeo de la espera no se acumula
+#if JWPLC_EXACT_CYCLE
+      if (!cycleArm(cycleStartUs, minCycleUs))
+      {
+        cycleOff();
+      }
+#endif
     }
     else
     {
       cycleStartUs = micros(); // vuelta larga, o la primera: la siguiente empieza de inmediato
       cycleStarted = true;
+#if JWPLC_EXACT_CYCLE
+      if (g_cycleOn)
+      {
+        vTaskPrioritySet(NULL, g_cycleBasePrio); // no llegó a tiempo: que los demás recuperen su turno
+      }
+      if (!cycleArm(cycleStartUs, minCycleUs))
+      {
+        cycleOff();
+      }
+#endif
     }
   }
 }

@@ -416,7 +416,10 @@ administrados por el JWPLC Basic y no deben reconfigurarse en un sketch normal.
 | `minimum()` | `uint16_t` | Ciclo mínimo activo, en ms |
 
 Con `JWPLC_Cycle.setMinimum(10)`, una vuelta de 5 ms espera hasta completar 10 ms, y una de 12 ms no espera: la siguiente
-empieza de inmediato. Durante la espera siguen entradas, pantalla, botonera y comunicaciones. La precisión es de 1 ms.
+empieza de inmediato. Durante la espera siguen entradas, pantalla, botonera y comunicaciones. En la v2 la precisión es de 1 ms.
+
+En la v3 un temporizador empieza cada vuelta a su hora, sin esperar a que la pantalla o el sistema terminen lo suyo. Para que
+funcione, el trabajo de `loop()` debe durar menos de la mitad del ciclo; si dura más, la vuelta sigue bien pero se puede atrasar.
 
 ### JWPLC_Time — Básico / Intermedio
 
