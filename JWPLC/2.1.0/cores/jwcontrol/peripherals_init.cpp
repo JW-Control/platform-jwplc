@@ -63,13 +63,21 @@ static uint8_t jwplcStartExpander(void)
         !TCA6424A_writeBank(TCA6424A_DEFAULT_ADDRESS, 2, 0x00) ||
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 0, 0xFF) ||
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 1, 0x00) ||
+#if defined(JWPLC_BASIC_V3)
+        // v3: P20..P27 no estan conectados. Como entradas al aire darian interrupciones falsas: van de salida en 0.
+        !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 2, 0x00))
+#else
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 2, 0xFF))
+#endif
     {
         return JWPLC_IO_FAULT_TCA_CONFIG;
     }
 
     gpio_set_level((gpio_num_t)EN_IO, 1);
     vTaskDelay(pdMS_TO_TICKS(2));
+#if defined(JWPLC_BASIC_V3)
+    jwplcSystemStartInputInterrupt();
+#endif
     return JWPLC_IO_FAULT_NONE;
 }
 #endif

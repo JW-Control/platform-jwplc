@@ -32,6 +32,13 @@ public:
     // Escribe Q0_0..Q0_7 de una vez (bit 0 = Q0_0). Equivale a
     // JWPLC_writeOutputs(bits), con la forma objeto.funcion() del package.
     void setOutputs(uint8_t bits) const;
+
+    // JWPLC Basic v3: tiempo en ms que un cambio de entrada debe mantenerse
+    // para aceptarse (evita contar rebotes de contactos). De fabrica 5 ms;
+    // 0 = sin filtro, para pulsos rapidos. En la v2 no hace nada: sus entradas
+    // se leen cada 20 ms.
+    void setInputFilter(uint8_t ms) const;
+    uint8_t inputFilter() const;
 };
 
 class JWPLC_TimeView

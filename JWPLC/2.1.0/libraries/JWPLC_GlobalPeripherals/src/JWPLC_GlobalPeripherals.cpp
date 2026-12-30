@@ -717,6 +717,24 @@ void JWPLC_IOView::setOutputs(uint8_t bits) const
     JWPLC_writeOutputs(bits);
 }
 
+void JWPLC_IOView::setInputFilter(uint8_t ms) const
+{
+#if defined(JWPLC_BASIC_V3)
+    jwplcSystemSetInputFilter_ms(ms);
+#else
+    (void)ms;
+#endif
+}
+
+uint8_t JWPLC_IOView::inputFilter() const
+{
+#if defined(JWPLC_BASIC_V3)
+    return jwplcSystemInputFilter_ms();
+#else
+    return 0;
+#endif
+}
+
 bool JWPLC_TimeView::present() const
 {
     const JWPLC_RTCState *state = jwplcGetRTCState();

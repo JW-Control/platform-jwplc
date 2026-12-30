@@ -404,6 +404,8 @@ administrados por el JWPLC Basic y no deben reconfigurarse en un sketch normal.
 | `ready()` | `bool` | Indica si el snapshot de I/O está disponible |
 | `lastScanMs()` | `uint32_t` | Momento del último scan registrado |
 | `setOutputs(bits)` | — | Escribe Q0_0..Q0_7 de una vez, bit 0 = Q0_0 (alpha.17; equivale a `JWPLC_writeOutputs()`) |
+| `setInputFilter(ms)` | — | Solo v3: tiempo que un cambio de entrada debe mantenerse para aceptarse. De fábrica 5 ms; 0 = sin filtro, para pulsos rápidos |
+| `inputFilter()` | `uint8_t` | Filtro de entradas activo, en ms (0 en la v2) |
 
 ### JWPLC_Time — Básico / Intermedio
 

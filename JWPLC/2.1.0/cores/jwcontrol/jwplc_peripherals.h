@@ -62,6 +62,13 @@ const JWPLC_RTCState* jwplcGetRTCState(void);
 void jwplcSystemInitState(void);
 void jwplcSystemSetIOReady(bool ready);
 void jwplcSystemScanIO(void);
+#if defined(JWPLC_BASIC_V3)
+// v3: el TCA6424A avisa por TCA-INT y una tarea lee las entradas en el momento. La lectura periodica queda de respaldo.
+void jwplcSystemStartInputInterrupt(void);
+// Tiempo que un cambio debe mantenerse para aceptarse (rebote de contactos). 0 = sin filtro. Por defecto 5 ms.
+void jwplcSystemSetInputFilter_ms(uint8_t ms);
+uint8_t jwplcSystemInputFilter_ms(void);
+#endif
 // Pausa dentro de un trabajo largo de la tarea del sistema (dibujar una página entera): deja correr al loop() y sigue leyendo
 // las entradas en su período. Fuera de esa tarea no hace nada y devuelve false.
 bool jwplcSystemPause(void);

@@ -392,12 +392,142 @@ void jwplc_digitalWriteBlock(const uint16_t *pins, uint8_t count, uint8_t bitmap
     }
 }
 
+#if defined(JWPLC_BASIC_V3)
+// =====================================================
+// Entradas por interrupcion (v3)
+// =====================================================
+// TCA-INT baja a los pocos microsegundos de cambiar una entrada y vuelve a subir al leer el puerto. No dice cual
+// cambio: hay que leer el banco por I2C, y eso no se puede hacer en la ISR. La ISR solo despierta a jwplcDI.
+static constexpr uint32_t JWPLC_DI_TASK_STACK = 3072;
+static constexpr UBaseType_t JWPLC_DI_TASK_PRIORITY = 5; // sobre jwplcSystemTask y jwplcTFT (2): casi siempre duerme
+static constexpr uint8_t JWPLC_DI_MAX_BURST = 8;         // lecturas seguidas antes de ceder el I2C a las salidas
+
+static TaskHandle_t g_diTask = nullptr;
+static volatile uint8_t g_diFilterMs = 5;
+static uint8_t g_diRaw = 0;           // ultima lectura del banco, sin filtrar
+static bool g_diPrimed = false;       // la primera lectura se acepta sin esperar al filtro
+static uint32_t g_diChangedUs[8] = {};
+static volatile bool g_diSettling = false; // hay un cambio que aun no cumple el filtro
+
+void jwplcSystemSetInputFilter_ms(uint8_t ms)
+{
+    g_diFilterMs = ms;
+}
+
+uint8_t jwplcSystemInputFilter_ms(void)
+{
+    return g_diFilterMs;
+}
+
+// Se llama con el bus I2C tomado: las dos tareas que leen no se mezclan.
+static uint8_t jwplc_filterInputs(uint8_t raw)
+{
+    const uint8_t accepted = g_ioState.di_raw_bank0;
+    const uint32_t filterUs = (uint32_t)g_diFilterMs * 1000u;
+
+    if (!g_diPrimed || filterUs == 0)
+    {
+        g_diPrimed = true;
+        g_diRaw = raw;
+        g_diSettling = false;
+        return raw;
+    }
+
+    const uint32_t now = micros();
+    const uint8_t moved = raw ^ g_diRaw;
+    const uint8_t pending = raw ^ accepted;
+    uint8_t result = accepted;
+    g_diRaw = raw;
+
+    for (uint8_t bit = 0; bit < 8; bit++)
+    {
+        const uint8_t mask = (uint8_t)(1u << bit);
+        if (moved & mask)
+        {
+            g_diChangedUs[bit] = now;
+        }
+        else if ((pending & mask) && (uint32_t)(now - g_diChangedUs[bit]) >= filterUs)
+        {
+            result ^= mask;
+        }
+    }
+
+    g_diSettling = (raw != result);
+    return result;
+}
+
+static void ARDUINO_ISR_ATTR jwplc_onInputInterrupt(void *)
+{
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR(g_diTask, &woken);
+    if (woken == pdTRUE)
+    {
+        portYIELD_FROM_ISR();
+    }
+}
+
+static void jwplc_inputTask(void *)
+{
+    for (;;)
+    {
+        // Con un cambio a medio filtrar se revisa cada 1 ms; si no, duerme hasta la siguiente interrupcion.
+        (void)ulTaskNotifyTake(pdTRUE, g_diSettling ? 1 : portMAX_DELAY);
+
+        uint8_t burst = 0;
+        uint8_t same = 0;
+        do
+        {
+            const uint8_t before = g_diRaw;
+            jwplcSystemScanIO();
+            same = (g_diRaw == before) ? (uint8_t)(same + 1) : 0;
+
+            if (++burst >= JWPLC_DI_MAX_BURST)
+            {
+                burst = 0;
+                vTaskDelay(1);
+            }
+            // INT sigue abajo = hubo otro cambio durante la lectura. Si no se ve ninguno (I2C sin respuesta), se deja a la
+            // lectura periodica, que al leer vuelve a soltar INT.
+        } while (gpio_get_level((gpio_num_t)JWPLC_TCA_INT_PIN) == 0 && same < 3);
+    }
+}
+
+void jwplcSystemStartInputInterrupt(void)
+{
+    if (g_diTask != nullptr)
+    {
+        return;
+    }
+
+    if (xTaskCreatePinnedToCore(jwplc_inputTask, "jwplcDI", JWPLC_DI_TASK_STACK, nullptr,
+                                JWPLC_DI_TASK_PRIORITY, &g_diTask, ARDUINO_RUNNING_CORE) != pdPASS)
+    {
+        g_diTask = nullptr; // sin tarea sigue la lectura periodica
+        return;
+    }
+
+    __pinMode(JWPLC_TCA_INT_PIN, INPUT_PULLUP);
+    attachInterruptArg(JWPLC_TCA_INT_PIN, jwplc_onInputInterrupt, nullptr, FALLING);
+    xTaskNotifyGive(g_diTask); // si INT ya estaba abajo no habria flanco
+}
+#endif
+
 void jwplcSystemScanIO(void)
 {
+#if defined(JWPLC_BASIC_V3)
+    // Leer y guardar con el bus tomado: si no, la lectura periodica podria pisar con un dato viejo el de jwplcDI.
+    if (jwplcI2C_transactionBegin() != 0)
+    {
+        return;
+    }
+#endif
     uint8_t bank0 = 0;
 
     if (TCA6424A_readBank(TCA6424A_DEFAULT_ADDRESS, 0, &bank0))
     {
+#if defined(JWPLC_BASIC_V3)
+        bank0 = jwplc_filterInputs(bank0);
+#endif
         uint8_t logical = jwplc_reverseBits8(bank0);
 
         if ((g_ioState.di_raw_bank0 != bank0) || (g_ioState.di_logical_bank0 != logical))
@@ -409,6 +539,9 @@ void jwplcSystemScanIO(void)
 
         g_ioState.last_scan_ms = millis();
     }
+#if defined(JWPLC_BASIC_V3)
+    jwplcI2C_transactionEnd();
+#endif
 }
 
 void jwplcSystemTickRTC(void)

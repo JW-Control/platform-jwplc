@@ -43,7 +43,10 @@
 #define JWPLC_I2C_SDA_PIN   8
 #define JWPLC_I2C_SCL_PIN   9
 #define JWPLC_TCA_RST_PIN   21
-#define JWPLC_TCA_INT_PIN   42
+#define JWPLC_TCA_INT_PIN   42   // baja cuando cambia una entrada: despierta la tarea jwplcDI (jwplc_peripherals.cpp)
+#ifndef JWPLC_I2C_HZ
+#define JWPLC_I2C_HZ        400000  // TCA6424A, DS3232M y ADS1115 (por ISO1541) admiten 400 kHz
+#endif
 #define JWPLC_JWBUS_TX_PIN  43   // reservado: JW-Bus en UART1 (v3.1)
 #define JWPLC_JWBUS_RX_PIN  44
 #define JWPLC_HAS_ADS1115   1    // entradas analógicas de la Bottom v3 (I2C 0x48, aisladas)
