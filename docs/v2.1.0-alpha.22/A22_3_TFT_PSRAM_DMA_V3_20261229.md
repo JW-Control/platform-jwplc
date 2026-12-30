@@ -74,7 +74,12 @@ al programa. Antes, cada valor limpiaba su región y volvía a escribir todo el 
   Se hizo porque escribir en la PSRAM costaba más por la espera de la memoria que por el trabajo.
 
 Comprobado en el simulador: la imagen es idéntica, píxel a píxel, a la de antes y a la de repintar la página completa.
-Medición: `tools/alpha22/Prueba_Pantalla_Datos` (con `-DPRUEBA_PERFIL=1` separa limpiar, escribir y esperar).
+Medición: `tools/alpha22/Prueba_Pantalla_Datos` (con `-DPRUEBA_PERFIL=1` separa limpiar, escribir y esperar; la línea `NUCLEOS` da la
+carga de cada núcleo). `tools/alpha22/Prueba_V3_Imagen` comprueba la imagen por el monitor serie, sin mirar la TFT.
+
+Medido en placa el 30/12 [ejecutado]: los cuatro cambios suman; cada uno baja lo que la pantalla le quita a `loop()` y ninguno
+empeora la red. Con el dibujo y el envío en el núcleo 0, la pantalla ya no agrega paros a `loop()`. La imagen coincide con la del
+simulador en las 20 rondas de `Prueba_V3_Imagen`.
 
 ## Núcleo y prioridades
 
