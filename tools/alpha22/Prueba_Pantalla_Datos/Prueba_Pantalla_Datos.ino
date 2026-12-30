@@ -28,6 +28,7 @@
 #include <JWPLC_Ethernet.h>
 #include <Ticker.h>
 #include <JWPLC_HTTP.h>
+#include <JWPLC_Display_H3E1_Profile.h>
 #if __has_include("prueba_wifi_cred.h")
 #include "prueba_wifi_cred.h"
 #endif
@@ -40,6 +41,14 @@ static WiFiUDP g_udp;
 
 #ifndef JWPLC_TFT_FRAME_CORE
 #define JWPLC_TFT_FRAME_CORE 0
+#endif
+
+// Con -DPRUEBA_PERFIL=1 se agrega de que esta hecho cada refresco (us por actualizacion, nucleo 1).
+#ifndef PRUEBA_PERFIL
+#define PRUEBA_PERFIL 0
+#endif
+#if PRUEBA_PERFIL
+extern "C" bool jwplcH3E1ProfilerEnabled(void) { return true; }
 #endif
 
 static const uint32_t CASO_MS = 10000;
@@ -90,11 +99,32 @@ static void informe(uint32_t ms)
     if (g_caso == 0) g_base = porSeg;
     const float costo = g_base > 0 ? 100.0f * (1.0f - porSeg / g_base) : 0;
     const float us = g_cambios ? costo / 100.0f * ms * 1000.0f / g_cambios : 0;
-    Serial.printf("DATOS | %-8s | v/s=%.0f | costo=%.2f%% | us/act=%.0f | max=%lu us | >1ms=%lu | envios=%lu | px=%lu"
+    Serial.printf("DATOS | %-8s | v/s=%.0f | costo=%.2f%% | us/act=%.0f | max=%lu us | >1ms=%lu | envios=%lu | px=%lu dibujados=%lu"
                   " | act=%lu eco=%lu dmaErr=%lu\n",
                   CASOS[g_caso].nombre, porSeg, costo, us, (unsigned long)g_max, (unsigned long)g_mas1, (unsigned long)s.rects,
-                  (unsigned long)s.pixels, (unsigned long)g_cambios, (unsigned long)g_eco, (unsigned long)s.dmaErrors);
+                  (unsigned long)s.pixels, (unsigned long)s.drawn, (unsigned long)g_cambios, (unsigned long)g_eco, (unsigned long)s.dmaErrors);
     g_eco = 0;
+#if PRUEBA_PERFIL
+    if (g_cambios && CASOS[g_caso].que == 1)
+    {
+        static JWPLCH3E1Stats p;
+        jwplcH3E1Snapshot(&p);
+        uint32_t limpiar = 0, alinear = 0, escribir = 0;
+        for (const JWPLCH3E1FieldStats &f : p.fields)
+        {
+            limpiar += f.clear_total_us;
+            alinear += f.align_total_us;
+            escribir += f.print_total_us;
+        }
+        Serial.printf("PERFIL | %-8s | refresco=%lu dibujar=%lu limpiar=%lu alinear=%lu escribir=%lu esperar=%lu soltar=%lu"
+                      " | pasadas=%lu dibujados=%lu\n",
+                      CASOS[g_caso].nombre, (unsigned long)(p.refresh_total.total_us / g_cambios),
+                      (unsigned long)(p.draw_dirty.total_us / g_cambios), (unsigned long)(limpiar / g_cambios),
+                      (unsigned long)(alinear / g_cambios), (unsigned long)(escribir / g_cambios),
+                      (unsigned long)(p.spi_wait.total_us / g_cambios), (unsigned long)(p.release_bus.total_us / g_cambios),
+                      (unsigned long)p.refresh_total.calls, (unsigned long)(s.drawn / g_cambios));
+    }
+#endif
 }
 
 static Ticker g_reloj;
@@ -203,6 +233,9 @@ void loop()
             g_inicio = g_ultimo = ms;
             JWPLC_FrameStats s;
             jwplcFrameStats(&s, true);
+#if PRUEBA_PERFIL
+            jwplcH3E1Reset();
+#endif
             g_vueltas = g_max = g_mas1 = g_cambios = 0;
             g_previo = micros();
         }

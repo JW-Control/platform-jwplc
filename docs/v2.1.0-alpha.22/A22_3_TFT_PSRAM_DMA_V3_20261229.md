@@ -55,6 +55,19 @@ Probado en placa: DMA activo y sin errores, FRAM sin errores e imagen confirmada
 `JWPLC_TFT_Frame` cede el paso cada 1,5 ms de dibujo seguido (`jwplcSystemPause()`), sin soltar el candado y leyendo las entradas
 en su período. Un dibujo hecho desde el propio `loop()` no se parte.
 
+## Valores: solo se escribe lo que cambia
+
+El dibujo en la PSRAM lo hace la tarea del sistema en el núcleo 1, con prioridad sobre `loop()`: es lo que un refresco le quita
+al programa. Antes, cada valor limpiaba su región y volvía a escribir todo el texto. Ahora (30/12):
+
+- Un valor en la fuente clásica no se limpia: el texto ya lleva fondo. Cada campo recuerda el texto que está en pantalla (hasta 15
+  caracteres) y solo repinta los que cambiaron; si el texto se acorta o se corre, borra lo que sobra. Vale también en la v2.
+- Las demás fuentes, los textos más largos y los que llevan tildes se repintan enteros, como antes.
+- En la v3 cada fila de un carácter se arma en RAM interna y pasa entera a la PSRAM, en vez de ir por tramos o píxel a píxel.
+
+Comprobado en el simulador: la imagen es idéntica, píxel a píxel, a la de antes y a la de repintar la página completa.
+Medición: `tools/alpha22/Prueba_Pantalla_Datos` (con `-DPRUEBA_PERFIL=1` separa limpiar, escribir y esperar).
+
 ## Núcleo y prioridades
 
 La tarea de pantalla `jwplcTFT` va en el núcleo 0 desde el 30/12 (antes en el 1), con prioridad 1: por debajo de la pila WiFi y TCP/IP, y sin competir con `loop()`.
