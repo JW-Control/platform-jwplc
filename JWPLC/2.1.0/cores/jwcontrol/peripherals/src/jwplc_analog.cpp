@@ -7,6 +7,7 @@
 #if defined(JWPLC_HAS_ADS1115) && JWPLC_HAS_ADS1115
 
 #include "jwplc_i2c_bridge.h"
+#include "jwplc_identity.h"
 #include "freertos/FreeRTOS.h"
 #include "nvs.h"
 
@@ -172,7 +173,7 @@ namespace
 
     bool leerCanal(int8_t i, int32_t *uv)
     {
-        if (i < 0 || !g_present || !g_ch[i].valido)
+        if (i < 0 || i >= jwplcIdentityAnalogInputs() || !g_present || !g_ch[i].valido)
             return false;
         int32_t v = g_ch[i].uv;
         const uint8_t kind = g_ch[i].modo == AI_0_10V ? JWPLC_AI_CAL_V : JWPLC_AI_CAL_MA;
@@ -387,6 +388,12 @@ extern "C" void jwplcAnalogTick(void)
 {
     const uint32_t now = millis();
 
+    // Variante de fábrica (jwplc_identity): sin AI no se habla con el ADS1115; con 2 AI solo se convierten AI0_0 y AI0_1.
+    // Sin identidad grabada vale 4, como hasta ahora.
+    const uint8_t canales = jwplcIdentityAnalogInputs();
+    if (canales == 0)
+        return;
+
     if (!g_calLoaded)
         cargarCalibracion();
 
@@ -422,9 +429,11 @@ extern "C" void jwplcAnalogTick(void)
             return;
         }
         g_converting = false;
-        g_channel = (uint8_t)((g_channel + 1) % JWPLC_AI_CHANNELS);
+        g_channel = (uint8_t)((g_channel + 1) % canales);
     }
 
+    if (g_channel >= canales)
+        g_channel = 0;
     if (startConversion(g_channel))
     {
         g_converting = true;
@@ -544,7 +553,7 @@ uint8_t JWPLC_AIClass::fault(uint16_t entrada)
 
 bool JWPLC_AIClass::present()
 {
-    return g_present;
+    return g_present && jwplcIdentityAnalogInputs() > 0;
 }
 
 bool JWPLC_AIClass::calibrated(uint16_t entrada)

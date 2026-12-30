@@ -240,6 +240,8 @@ constexpr bool jwplc_isEnablePinValue(uint16_t pin)
 // v3 (A22): AI0_0..AI0_3 son las entradas analógicas aisladas de la Bottom (ADS1115). analogRead(AI0_x) da la
 // escala S7 (27648 = 10 V) y analogReadMilliVolts(AI0_x) los mV del borne; otro pin va al ADC del ESP32-S3.
 #include "peripherals/include/jwplc_analog.h"
+// Identidad de fábrica (variante 0/2/4 AI, serie y revisiones de Top y Bottom): JWPLC_Identity.
+#include "peripherals/include/jwplc_identity.h"
 #undef analogRead
 #define analogRead(pin) jwplc_analogRead((uint16_t)(pin))
 #undef analogReadMilliVolts
