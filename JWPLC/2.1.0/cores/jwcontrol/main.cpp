@@ -316,7 +316,7 @@ static void runLoopService(void)
 // Herramientas > «Vigilante de loop()» (0,5 / 1 / 5 / 10 s; 5 s de fábrica) y vale para los dos lazos. Si se cae
 // 3 veces seguidas (pánico, watchdog del sistema o este vigilante, sin 60 s sanos entre una y otra; los cortes
 // de energía y ESP.restart() no cuentan), el siguiente arranque va a la recuperación, que deja el USB y la red
-// listos para subir otro programa y muestra el motivo (NVS «jwrec»: motivo = 1, causa = JWPLC_CAUSA_*).
+// listos para subir otro programa y muestra el motivo (NVS «jwrec»: motivo = 1, causa = JWPLC_CAUSA_*, limite = ms).
 // setup() no se vigila: un while (!Serial); sin PC conectada es habitual y no debe mandar el equipo a recuperación.
 #ifndef JWPLC_LOOP_WDT_MS
 #define JWPLC_LOOP_WDT_MS 5000
@@ -408,6 +408,7 @@ static void safeModeAlArrancar(void)
     nvs_set_u8(h, "abrir", 1);
     nvs_set_u8(h, "motivo", 1);
     nvs_set_u8(h, "causa", causa);
+    nvs_set_u32(h, "limite", getJWPLCLoopWatchdog_ms()); // ms del vigilante, para «más de 5 s»
     nvs_commit(h);
     nvs_close(h);
   }
