@@ -78,13 +78,9 @@ namespace
 
         uint8_t volume = 32;
         bool enabled = true;
-        // De fábrica: mezcla en la v3 (medida en placa, la prefirió Jeykco el
-        // 30/12); arpegio en la v2 hasta medir la mezcla en su ESP32 y su buzzer.
-#if defined(JWPLC_BASIC_V3)
+        // De fábrica: mezcla en las dos placas (la prefirió Jeykco el 30/12 al oír
+        // las muestras; medida en v2 y v3, en la v2 carga menos que el arpegio).
         JWPLC_BuzzerMode mode = JWPLC_BUZZER_MIX;
-#else
-        JWPLC_BuzzerMode mode = JWPLC_BUZZER_ARPEGGIO;
-#endif
         uint8_t arpMs = 20;
 
         // Melodía (1 a 4 voces)

@@ -5,9 +5,9 @@
   ni service(): todo es no bloqueante, como en 07.Buzzer_Basic.
 
   Un buzzer genera una sola onda. Hay dos formas de oír varias notas:
-  - JWPLC_BUZZER_ARPEGGIO (de fábrica en la v2): la salida rota entre las notas cada
-    20 ms. Suena a consola de 8 bits y no gasta CPU.
-  - JWPLC_BUZZER_MIX (de fábrica en la v3): mezcla real. Suma las ondas y las saca como PWM rápido;
+  - JWPLC_BUZZER_ARPEGGIO: la salida rota entre las notas cada
+    20 ms. Suena a consola de 8 bits.
+  - JWPLC_BUZZER_MIX (de fábrica): mezcla real. Suma las ondas y las saca como PWM rápido;
     la bobina del buzzer lo filtra y las notas suenan juntas.
 
   Canción: «Daisy Bell» (Harry Dacre, 1892, dominio público) a 4 voces:

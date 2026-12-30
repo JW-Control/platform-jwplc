@@ -29,9 +29,9 @@
 // Cada voz es un arreglo de JWPLC_BuzzerNote como el de una melodía normal.
 // Un buzzer genera una sola onda, así que hay dos formas de oír varias notas:
 //
-//   JWPLC_BUZZER_ARPEGGIO (de fábrica en la v2): cambia de nota cada 20 ms
+//   JWPLC_BUZZER_ARPEGGIO: cambia de nota cada 20 ms
 //     (setArpeggioMs). Suena "a consola de 8 bits". No gasta CPU.
-//   JWPLC_BUZZER_MIX (de fábrica en la v3): mezcla real. Suma las ondas 16 000 veces por segundo y
+//   JWPLC_BUZZER_MIX (de fábrica): mezcla real. Suma las ondas 16 000 veces por segundo y
 //     las saca como PWM de 78 kHz; la bobina del buzzer filtra el PWM y suenan
 //     las notas juntas. Usa un temporizador y una interrupción en el núcleo 0
 //     solo mientras suena (el núcleo de loop() no se toca).
@@ -69,7 +69,7 @@ public:
     void setEnabled(bool enabled);
     bool enabled() const;
 
-    // Varias notas a la vez: JWPLC_BUZZER_MIX (de fábrica en la v3) o JWPLC_BUZZER_ARPEGGIO (v2).
+    // Varias notas a la vez: JWPLC_BUZZER_MIX (de fábrica) o JWPLC_BUZZER_ARPEGGIO.
     void setMode(JWPLC_BuzzerMode mode);
     JWPLC_BuzzerMode mode() const;
 
