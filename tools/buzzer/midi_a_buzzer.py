@@ -165,26 +165,31 @@ def repartir(notas, melodia=None, rejilla=10):
         activas = sonando
         voz = [None] * VOCES
         if activas:
-            es_mel = (lambda n: melodia(n)) if melodia else (lambda n: True)
-            cand = [n for n in activas if es_mel(n)] or activas
-            mel = max(cand, key=lambda n: (n["nota"], n["vel"]))
-            voz[0] = mel
-            resto = [n for n in activas if n is not mel]
-            if resto:
-                bajo = min(resto, key=lambda n: (n["nota"], -n["vel"]))
+            es_mel = melodia if melodia else (lambda n: True)
+            por_id = {n["id"]: n for n in activas}
+            # 1) una nota que ya sonaba se queda en su voz (no se corta ni se repite)
+            for s in range(VOCES):
+                if previo[s] is not None and previo[s] in por_id:
+                    voz[s] = por_id[previo[s]]
+            usadas = {n["id"] for n in voz if n}
+            nuevas = [n for n in activas if n["id"] not in usadas]
+            # 2) voz 1: la nueva más aguda (de la melodía si se indicó)
+            if voz[0] is None:
+                cand = [n for n in nuevas if es_mel(n)]
+                if cand:
+                    mel = max(cand, key=lambda n: (n["nota"], n["vel"]))
+                    voz[0] = mel
+                    nuevas.remove(mel)
+            # 3) voz 2: la nueva más grave
+            if voz[1] is None and nuevas:
+                bajo = min(nuevas, key=lambda n: (n["nota"], -n["vel"]))
                 voz[1] = bajo
-                resto = [n for n in resto if n is not bajo]
-            resto.sort(key=lambda n: (-n["vel"], -n["nota"]))
-            libres = resto[:VOCES - 2]
-            # continuidad: una nota que ya sonaba en la voz 3 o 4 se queda en su voz
-            for s in (2, 3):
-                if previo[s] is not None and any(n["id"] == previo[s] for n in libres):
-                    voz[s] = next(n for n in libres if n["id"] == previo[s])
-            for n in libres:
-                if n not in voz:
-                    s = 2 if voz[2] is None else 3
-                    if voz[s] is None:
-                        voz[s] = n
+                nuevas.remove(bajo)
+            # 4) voces 3 y 4: las demás por fuerza y altura; si sobran, se descartan
+            nuevas.sort(key=lambda n: (-n["vel"], -n["nota"]))
+            for s in (2, 3, 1):
+                if voz[s] is None and nuevas:
+                    voz[s] = nuevas.pop(0)
         ids = [n["id"] if n else None for n in voz]
         tramos.append((a, b, ids, [frec(n["nota"]) if n else 0 for n in voz]))
         previo = ids
@@ -349,6 +354,8 @@ def main():
     ap.add_argument("--velocidad", type=float, default=100, help="%% de velocidad (120 = más rápido)")
     ap.add_argument("--desde", type=float, default=0, help="segundo donde empieza (para recortar)")
     ap.add_argument("--hasta", type=float, default=0, help="segundo donde termina (0 = hasta el final)")
+    ap.add_argument("--recortar-solapes", type=int, default=0, metavar="MS",
+                    help="en una misma pista, corta la nota anterior si la siguiente empieza hasta MS ms antes de que acabe")
     ap.add_argument("--rejilla", type=int, default=10, help="ms a los que se redondean los tiempos (10)")
     ap.add_argument("--sketch", action="store_true", help="arma también una carpeta con el .ino listo")
     ap.add_argument("--wav", action="store_true", help="vista previa en WAV")
@@ -387,6 +394,19 @@ def main():
         fin -= a.desde * 1000
         n = dict(n, nota=n["nota"] + a.transponer, ms_ini=ini * escala, ms_fin=fin * escala)
         sel.append(n)
+
+    if a.recortar_solapes:
+        # Solapes cortos dentro de una misma pista (al editar a mano una nota empieza antes de
+        # que acabe la anterior): se corta la anterior donde empieza la siguiente.
+        grupos = {}
+        for n in sel:
+            grupos.setdefault((n["pista"], n["canal"]), []).append(n)
+        for g in grupos.values():
+            g.sort(key=lambda n: n["ms_ini"])
+            for k in range(len(g) - 1):
+                sol = g[k]["ms_fin"] - g[k + 1]["ms_ini"]
+                if 0 < sol <= a.recortar_solapes and g[k + 1]["ms_ini"] > g[k]["ms_ini"]:
+                    g[k]["ms_fin"] = g[k + 1]["ms_ini"]
 
     melodia = None
     mp, mc = lista_num(a.melodia), lista_num(a.canal_melodia)

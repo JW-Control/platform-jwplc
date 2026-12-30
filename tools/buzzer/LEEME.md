@@ -9,7 +9,7 @@ python midi_a_buzzer.py C:\ruta\de\tu\cancion.mid --pistas          # ver pistas
 python midi_a_buzzer.py C:\ruta\de\tu\cancion.mid --sketch --wav    # .h + carpeta con .ino + vista previa
 ```
 
-Reparto: voz 1 = melodía (la nota más aguda, o la de `--melodia <pista>`), voz 2 = la más grave,
+Reparto: una nota que ya suena se queda en su voz hasta terminar (no se corta ni se repite). Las nuevas: voz 1 = melodía (la nota más aguda, o la de `--melodia <pista>`), voz 2 = la más grave,
 voces 3 y 4 = las demás por fuerza. La batería (canal 10) se ignora.
 
 | Opción | Para qué |
@@ -19,6 +19,7 @@ voces 3 y 4 = las demás por fuerza. La batería (canal 10) se ignora.
 | `--transponer 12` | Subir una octava (el buzzer casi no suena bajo 150–200 Hz). |
 | `--desde 10 --hasta 40` | Recortar (segundos). |
 | `--velocidad 120` | Más rápido (%). |
+| `--recortar-solapes 100` | En una misma pista, corta la nota anterior si la siguiente empieza hasta 100 ms antes (solapes de editar a mano). |
 | `--rejilla 10` | Ms a los que se redondean los tiempos. |
 | `--nombre La_Medalla` | Nombre de los arreglos y del sketch. |
 
