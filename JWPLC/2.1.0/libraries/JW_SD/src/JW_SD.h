@@ -440,6 +440,7 @@ private:
     uint8_t *_data = nullptr;
     uint8_t *_chunk = nullptr;
     size_t _chunkSize = 0;
+    int _fd = -1;
     size_t _size = 0;
     size_t _transferred = 0;
     uint32_t _generation = 0;

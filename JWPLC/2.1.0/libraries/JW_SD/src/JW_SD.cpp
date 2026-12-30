@@ -6,6 +6,8 @@
 #if defined(JWPLC_BASIC_V3)
 #include <SD_MMC.h>
 #include <esp_heap_caps.h>
+#include <fcntl.h>
+#include <unistd.h>
 #if __has_include(<esp_memory_utils.h>)
 #include <esp_memory_utils.h>
 #define JW_SD_IN_PSRAM(data) esp_ptr_external_ram(data)
@@ -3323,7 +3325,8 @@ void JWPLCDataLog::setError(
 // Con partes de 32 KB la tarjeta graba más del doble de rápido que con 4 KB (medido el 30/12). Se piden solo mientras dura el
 // pedido y si después queda RAM interna para WiFi, TLS y la web; si no, se baja.
 static constexpr size_t FILE_JOB_SIZES[] = {32768, 16384, 4096};
-static constexpr size_t FILE_JOB_RESERVE = 96 * 1024;
+// Una conexión TLS pide unos 50 KB de RAM interna: el pedido nunca debe quitárselos.
+static constexpr size_t FILE_JOB_RESERVE = 80 * 1024;
 #else
 static constexpr size_t FILE_JOB_CHUNK = 1024;
 #endif
@@ -3926,6 +3929,19 @@ JW_SDError JWPLCFileJob::start(JW_SD &storage)
         return JW_SD_ERR_FILE_NO_MEMORY;
     }
     _data[_size] = 0;
+#if defined(JWPLC_BASIC_V3)
+    // File lee con fread() y su búfer de 4 KB, así que la tarjeta recibe lecturas de 4 KB aunque se pida más. Con read() llega
+    // la parte entera. Si no se puede abrir así, se sigue con File.
+    if (_chunkSize > 4096 && _size > 4096 && storage.lockForOperation())
+    {
+        _fd = ::open((String(JW_SD_FS.mountpoint()) + (_path.startsWith("/") ? "" : "/") + _path).c_str(), O_RDONLY);
+        storage.unlockForOperation();
+        if (_fd >= 0)
+        {
+            _file.close();
+        }
+    }
+#endif
     return JW_SD_OK;
 }
 
@@ -3939,7 +3955,22 @@ JW_SDError JWPLCFileJob::transfer()
 
     if (_operation == READ)
     {
-        moved = _file.read(io, count);
+#if defined(JWPLC_BASIC_V3)
+        if (_fd >= 0)
+        {
+            if (!_storage->lockForOperation())
+            {
+                return JW_SD_ERR_OPERATION_FAILED;
+            }
+            const int got = ::read(_fd, io, count);
+            _storage->unlockForOperation();
+            moved = got > 0 ? (size_t)got : 0;
+        }
+        else
+#endif
+        {
+            moved = _file.read(io, count);
+        }
         if (io != data)
         {
             memcpy(data, io, moved);
@@ -4023,6 +4054,11 @@ bool JWPLCFileJob::step(JW_SD &storage)
         error = JW_SD_ERR_NO_CARD;
     }
 
+    if (_fd >= 0)
+    {
+        ::close(_fd);
+        _fd = -1;
+    }
     _file.close();
     _file = JWPLCFile();
     if (error != JW_SD_OK && _operation == WRITE && storage.isReady())
