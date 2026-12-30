@@ -30,6 +30,11 @@ El punto admite ±1 V o ±2 mA: una fuente de 5 V sirve en el de 4 V o en el de 
 - [ejecutado, simulador] Entrada con +1 a +2,5 % de error, puntos 2 V y 8 V: 5,075 V medidos se corrigen a 5,000 V.
 - Tensión y corriente tienen tablas separadas por entrada. La de corriente vale solo para el shunt con que se tomó; si el
   programa usa otro, se ignora y ESTADO dice «ERA 500 ohm».
+- Corriente sin tabla propia (30/12, pedido del propietario): se aplica la tabla de **tensión** y la corriente sale de dividir
+  por el shunt, así que calibrar solo en voltios sirve para 4-20 mA. `JWPLC_AI.shunt()` acepta `AI_SHUNT_250`,
+  `AI_SHUNT_500` o el valor medido con el multímetro, con decimales (`249.6`); las tablas de corriente se casan con el
+  valor redondeado (no cambia el formato de «jwcal»). La corriente se calcula con el shunt **en paralelo con el divisor de
+  120 kΩ** (antes no se compensaba: con 500 Ω leía 0,4 % de menos). Medir el shunt antes de conectarlo al borne.
 
 Se aplica a `volts()`, `milliamps()`, `value()`, `read()`, `fault()` y `analogRead(AI0_x)`. `JWPLC_AI.calibrated(AI0_1)` dice si
 la entrada tiene calibración vigente.

@@ -35,7 +35,8 @@ namespace
     {
         uint8_t  modo = AI_0_10V;
         uint8_t  filtro = AI_FILTER_LOW;
-        uint16_t shunt = 500;
+        uint16_t shunt = 500;        // Ω redondeados: casar la tabla de corriente y elegir el PGA
+        float    shuntOhm = 500.0f;  // Ω exactos (medidos con el multímetro o AI_SHUNT_250/500)
         float    escMin = 0.0f;
         float    escMax = 100.0f;
         // Promedio móvil en µV del borne.
@@ -171,17 +172,35 @@ namespace
         return u.mask != 0 ? u : f;
     }
 
+    // El shunt queda en paralelo con el divisor 100k/20k (120 kΩ al borne): con 500 Ω eso es -0,4 % de corriente.
+    constexpr float DIVISOR_OHM = 120000.0f;
+    float shuntEfectivo(int8_t i)
+    {
+        const float r = g_ch[i].shuntOhm > 0.0f ? g_ch[i].shuntOhm : 500.0f;
+        return r * DIVISOR_OHM / (r + DIVISOR_OHM);
+    }
+
     bool leerCanal(int8_t i, int32_t *uv)
     {
         if (i < 0 || i >= jwplcIdentityAnalogInputs() || !g_present || !g_ch[i].valido)
             return false;
         int32_t v = g_ch[i].uv;
         const uint8_t kind = g_ch[i].modo == AI_0_10V ? JWPLC_AI_CAL_V : JWPLC_AI_CAL_MA;
-        if (vigente((uint8_t)i, kind).mask != 0)
+        JWPLC_AICalTable t;
+        if (kind == JWPLC_AI_CAL_MA && sirve(vigente((uint8_t)i, kind), (uint8_t)i, kind))
         {
-            JWPLC_AICalTable t;
+            // Tabla de corriente: da µA × shunt redondeado; se pasa a µV del borne con el shunt real en paralelo
+            // con el divisor, que es lo que divide miliamperiosDe().
             jwplcAnalogCalGet((uint8_t)i, kind, &t);
-            v = jwplcAnalogCalApply(&t, kind, g_ch[i].shunt, v);
+            const int32_t c = jwplcAnalogCalApply(&t, kind, g_ch[i].shunt, v);
+            v = (int32_t)lroundf((float)c * shuntEfectivo(i) / (float)g_ch[i].shunt);
+        }
+        else if (vigente((uint8_t)i, JWPLC_AI_CAL_V).mask != 0)
+        {
+            // Tensión, o corriente sin tabla propia: la calibración de tensión corrige el borne y la corriente sale
+            // de dividir por el shunt (calibrar solo en voltios ya sirve para 4-20 mA si el shunt es conocido).
+            jwplcAnalogCalGet((uint8_t)i, JWPLC_AI_CAL_V, &t);
+            v = jwplcAnalogCalApply(&t, JWPLC_AI_CAL_V, 0, v);
         }
         *uv = v < 0 ? 0 : v;
         return true;
@@ -211,8 +230,7 @@ namespace
 
     float miliamperiosDe(int8_t i, int32_t uv)
     {
-        const uint16_t r = g_ch[i].shunt ? g_ch[i].shunt : 500;
-        return (uv / 1000.0f) / (float)r;  // mV / Ω = mA
+        return (uv / 1000.0f) / shuntEfectivo(i); // mV / Ω = mA
     }
 
     // Escala S7 según el modo: 0..27648 = 0..10 V, 0..20 mA o 4..20 mA.
@@ -510,13 +528,14 @@ uint8_t JWPLC_AIClass::mode(uint16_t entrada)
     return i < 0 ? AI_0_10V : g_ch[i].modo;
 }
 
-void JWPLC_AIClass::shunt(uint16_t entrada, uint16_t ohm)
+void JWPLC_AIClass::shunt(uint16_t entrada, float ohm)
 {
     const int8_t i = indice(entrada);
-    if (i < 0 || ohm == 0)
+    if (i < 0 || !(ohm >= 1.0f && ohm <= 60000.0f))
         return;
     portENTER_CRITICAL(&g_mux);
-    g_ch[i].shunt = ohm;
+    g_ch[i].shuntOhm = ohm;
+    g_ch[i].shunt = (uint16_t)lroundf(ohm);
     reiniciarFiltro(g_ch[i]);
     portEXIT_CRITICAL(&g_mux);
 }

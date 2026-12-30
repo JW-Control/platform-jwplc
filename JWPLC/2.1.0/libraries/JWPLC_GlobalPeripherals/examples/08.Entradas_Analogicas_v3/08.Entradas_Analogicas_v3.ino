@@ -34,7 +34,7 @@ void setup()
 
     // AI0_1: transmisor 4-20 mA de 0 a 10 bar.
     JWPLC_AI.mode(AI0_1, AI_4_20MA);
-    JWPLC_AI.shunt(AI0_1, 500);
+    JWPLC_AI.shunt(AI0_1, AI_SHUNT_500); // o el valor medido, p. ej. 498.7
     JWPLC_AI.scale(AI0_1, 0.0, 10.0);
     JWPLC_AI.filter(AI0_1, AI_FILTER_MEDIUM);
 }

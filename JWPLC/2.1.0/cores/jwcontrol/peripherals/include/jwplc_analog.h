@@ -11,7 +11,7 @@
 // muestrea cada 20 ms. Cada muestra pasa por un promedio móvil (filtro por canal, como el S7-1200).
 //
 // Uso desde el sketch (solo «.»):
-//   JWPLC_AI.mode(AI0_1, AI_4_20MA);  JWPLC_AI.shunt(AI0_1, 250);  JWPLC_AI.filter(AI0_1, AI_FILTER_MEDIUM);
+//   JWPLC_AI.mode(AI0_1, AI_4_20MA);  JWPLC_AI.shunt(AI0_1, AI_SHUNT_250);  JWPLC_AI.filter(AI0_1, AI_FILTER_MEDIUM);
 //   JWPLC_AI.scale(AI0_1, 0.0, 10.0);  JWPLC_AI.value(AI0_1);  JWPLC_AI.fault(AI0_1);
 // analogRead(AI0_x) = JWPLC_AI.read(AI0_x) (escala S7, 27648 = 100 %) y analogReadMilliVolts(AI0_x) = mV del borne.
 
@@ -35,6 +35,9 @@
 // Estado de la entrada
 #define AI_OK            0
 #define AI_NO_MODULE    1  // no responde el ADS1115 (Bottom v3 ausente) o aún sin muestras
+// Shunts de corriente habituales (JWPLC_AI.shunt); se puede pasar también el valor medido, con decimales.
+#define AI_SHUNT_250 250.0f
+#define AI_SHUNT_500 500.0f
 #define AI_OPEN_LOOP  2  // 4–20 mA por debajo de 3,8 mA (NE43): cable cortado o sin shunt
 #define AI_OVERRANGE    3  // > 20,5 mA (NE43) o tensión por encima de 11,76 V (S7 32511)
 
@@ -104,7 +107,8 @@ public:
     // Configuración por entrada (AI0_0..AI0_3, o 0..3).
     void mode(uint16_t entrada, uint8_t modo);
     uint8_t mode(uint16_t entrada);        // modo configurado (AI_0_10V por defecto)
-    void shunt(uint16_t entrada, uint16_t ohm);
+    // Shunt de corriente en Ω: AI_SHUNT_250, AI_SHUNT_500 o el valor medido con el multímetro (p. ej. 249.6).
+    void shunt(uint16_t entrada, float ohm);
     void filter(uint16_t entrada, uint8_t filtro);
     void scale(uint16_t entrada, float minimo, float maximo);
 
