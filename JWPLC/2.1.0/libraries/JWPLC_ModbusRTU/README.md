@@ -659,7 +659,7 @@ Son útiles para implementar watchdogs o fail-safe.
 
 ### Olvidar `task()`
 
-En RTU, `task()` debe ejecutarse frecuentemente. El package ya la llama por ti en cada vuelta de `loop()` y cada 1 ms
+En RTU, `task()` debe ejecutarse frecuentemente. El package ya la llama por ti una vez por milisegundo, también
 mientras `setup()` o `loop()` esperan en un `delay()`. Llámala tú si una parte larga del programa no usa `delay()`.
 
 ### Lanzar otra operación cuando el Master está ocupado

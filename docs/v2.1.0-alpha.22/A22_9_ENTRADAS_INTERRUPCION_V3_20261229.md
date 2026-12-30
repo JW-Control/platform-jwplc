@@ -73,7 +73,7 @@ Simulados pasan, pero el simulador no cobra tiempo de CPU: los tiempos válidos 
 ## Esperas y archivos sin detener el equipo
 
 - `delay()` en `setup()` o `loop()` espera en esa línea; mientras tanto el core atiende el Modbus RTU que inició esa misma tarea
-  (`jwplcSetLoopService()`, cada 1 ms). Lo demás ya va en tareas propias. El Modbus TCP copia sus tablas solo en el borde de
+  (`jwplcSetLoopService()`, una vez por ms). Lo demás ya va en tareas propias. El Modbus TCP copia sus tablas solo en el borde de
   cada vuelta, para no cambiar variables a mitad del programa.
 - `JWPLC_Cycle.setMinimum(ms)`: ciclo mínimo de `loop()`, apagado de fábrica.
 - microSD con las funciones de siempre: desde `loop()`, `JWPLCFile` guarda por detrás (cola circular en RAM y la

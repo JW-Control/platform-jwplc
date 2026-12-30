@@ -285,8 +285,12 @@ static volatile uint16_t g_minCycleMs = 0;
 
 static void runLoopService(void)
 {
-  if (g_loopService != NULL && !g_loopServiceBusy)
+  // Una vez por ms: con vueltas de microsegundos, atenderlo en todas solo alargaria loop().
+  static TickType_t lastTick = 0;
+  const TickType_t tick = xTaskGetTickCount();
+  if (g_loopService != NULL && !g_loopServiceBusy && tick != lastTick)
   {
+    lastTick = tick;
     g_loopServiceBusy = true;
     g_loopService();
     g_loopServiceBusy = false;
@@ -346,7 +350,8 @@ void loopTask(void *pvParameters)
     xSemaphoreGive(initSemaphore);
   }
 
-  uint32_t cycleStartUs = micros();
+  uint32_t cycleStartUs = 0;
+  bool cycleStarted = false;
 
   for (;;)
   {
@@ -424,7 +429,11 @@ void loopTask(void *pvParameters)
     }
 
     const uint32_t minCycleUs = g_minCycleMs * 1000UL;
-    if ((uint32_t)(micros() - cycleStartUs) < minCycleUs)
+    if (minCycleUs == 0)
+    {
+      cycleStarted = false; // apagado: no cuesta ni leer el reloj
+    }
+    else if (cycleStarted && (uint32_t)(micros() - cycleStartUs) < minCycleUs)
     {
       do
       {
@@ -435,7 +444,8 @@ void loopTask(void *pvParameters)
     }
     else
     {
-      cycleStartUs = micros(); // vuelta larga: la siguiente empieza de inmediato
+      cycleStartUs = micros(); // vuelta larga, o la primera: la siguiente empieza de inmediato
+      cycleStarted = true;
     }
   }
 }
