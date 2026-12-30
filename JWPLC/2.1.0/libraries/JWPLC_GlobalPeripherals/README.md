@@ -464,6 +464,28 @@ la temperatura interna del RTC o guardar datos en FRAM/SD.
 
 No crees una segunda instancia del mismo hardware.
 
+### Entradas analógicas (JWPLC Basic v3) — `JWPLC_AI`
+
+Los equipos con 2 o 4 entradas analógicas las leen solos, en segundo plano. `AI0_0` es la primera del borne, `AI0_1` la
+segunda, y así.
+
+```cpp
+JWPLC_AI.mode(AI0_1, AI_4_20MA);        // AI_0_10V (de fábrica), AI_0_20MA o AI_4_20MA
+JWPLC_AI.shunt(AI0_1, AI_SHUNT_500);    // AI_SHUNT_250, AI_SHUNT_500 o el valor medido
+JWPLC_AI.scale(AI0_1, 0.0, 10.0);       // unidades propias, por ejemplo bar
+
+float voltios = JWPLC_AI.volts(AI0_0);
+float presion = JWPLC_AI.value(AI0_1);
+uint8_t falla = JWPLC_AI.fault(AI0_1);  // AI_OK, AI_NO_MODULE, AI_OPEN_LOOP o AI_OVERRANGE
+```
+
+- Las entradas necesitan los 24 V del equipo. Solo con el cable USB dan `AI_NO_MODULE` y la pantalla muestra `---`; al
+  conectar los 24 V aparecen solas, sin reiniciar.
+- En la pantalla de inicio, el valor pasa a amarillo por encima de 10 V o 20 mA (aviso) y a rojo desde 11,76 V o 20,5 mA
+  (`AI_OVERRANGE`).
+
+Ejemplo completo: `08.Entradas_Analogicas_v3`.
+
 ### Buzzer integrado — `JWPLC_Buzzer`
 
 El JWPLC Basic tiene un buzzer en el GPIO26 (v2) o en el IO7 (v3). El objeto global `JWPLC_Buzzer` ya está

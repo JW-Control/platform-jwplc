@@ -3,7 +3,8 @@
 
   Entradas analógicas aisladas de la JWPLC Basic v3 (AI0_0..AI0_3, borne AI de la Bottom).
   Cada entrada mide 0 a 12,3 V, o 0/4 a 20 mA con un shunt externo entre el borne y GND24V
-  (500 ohm por defecto; con 250 ohm el core usa más ganancia y no se pierde resolución).
+  (500 ohm por defecto; también vale 250 ohm o el valor medido con el multímetro).
+  AI0_0 es la primera entrada del borne. El equipo debe tener conectados los 24 V: solo con el USB, "sin modulo".
 
   El core lee las cuatro entradas solo, en segundo plano (cada una cada 20 ms), y las filtra.
   En este ejemplo:
