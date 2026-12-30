@@ -1,8 +1,11 @@
 // Banco del modo seguro de la JWPLC Basic v3 (docs/v2.1.0-alpha.22/A22_11_MODO_SEGURO_20261230.md).
-// Por el monitor serie (115200), una letra y Enter:
-//   d  delay(20000): loop() espera 20 s cediendo           -> NO debe reiniciar
+// Herramientas > «Vigilante de loop() y loop1()» en 5 s (de fábrica). Por el monitor serie (115200), una letra y Enter:
+//   d  delay(20000) con Modbus RTU iniciado: loop() espera
+//      20 s cediendo (delay atiende el RTU)                -> NO debe reiniciar
+//   e  8 s de while con delay(1) (como un connect())       -> NO debe reiniciar
 //   w  gira 3 s sin ceder                                  -> NO debe reiniciar (límite 5 s)
 //   b  gira para siempre sin ceder (bucle mal hecho)       -> reinicia a los ~5 s («loop() trabado»)
+//   l  loop1() gira para siempre sin ceder                 -> reinicia a los ~5 s («loop1() trabado»)
 //   c  falla de memoria (puntero nulo)                     -> reinicia al instante (pánico)
 //   r  ESP.restart()                                       -> reinicia, pero NO cuenta como caída
 //   s  8 lecturas Modbus RTU Sync a esclavos que no existen,
@@ -16,6 +19,19 @@ JW_RS485 rs485(Serial2, JWPLC_RS485_RX_PIN, JWPLC_RS485_TX_PIN);
 JW_ModbusRTU modbus(rs485);
 
 extern "C" uint8_t jwplcSafeModeFalls(void);
+
+static volatile bool trabarLoop1 = false;
+
+void loop1()
+{
+    if (trabarLoop1)
+    {
+        volatile uint32_t n = 0;
+        for (;;)
+            ++n;
+    }
+    delay(10);
+}
 
 static const char *motivo(esp_reset_reason_t r)
 {
@@ -41,7 +57,7 @@ void setup()
     rs485.setAutoDirection();
     modbus.setQueuedTxEnabled(false);
     modbus.begin(247, 115200, SERIAL_8N1);
-    Serial.println("Comandos: d, w, b, c, r, s");
+    Serial.println("Comandos: d, e, w, b, l, c, r, s");
 }
 
 void loop()
@@ -57,6 +73,20 @@ void loop()
         Serial.println("delay(20000)...");
         delay(20000);
         Serial.println("OK: sigue vivo");
+    }
+    else if (c == 'e')
+    {
+        Serial.println("8 s de while con delay(1)...");
+        const uint32_t t = millis();
+        while (millis() - t < 8000)
+            delay(1);
+        Serial.println("OK: sigue vivo");
+    }
+    else if (c == 'l')
+    {
+        Serial.println("loop1() sin fin: debe reiniciar en ~5 s");
+        Serial.flush();
+        trabarLoop1 = true;
     }
     else if (c == 'w')
     {

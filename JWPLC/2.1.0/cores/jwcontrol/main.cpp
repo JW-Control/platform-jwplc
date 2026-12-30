@@ -17,6 +17,7 @@
 #include "esp_partition.h"
 #include "nvs.h"
 #include "rom/ets_sys.h"
+#include "esp_freertos_hooks.h"
 #define JWPLC_SAFE_MODE 1
 #endif
 
@@ -310,24 +311,49 @@ static void runLoopService(void)
 // ============================================================================
 // Modo seguro y vigilante de loop() (v3, aprobado por el propietario 30/12/2026)
 // ============================================================================
-// Como el tiempo de ciclo máximo de un PLC: si loop() queda girando sin volver ni ceder (ni delay(), ni yield(),
-// ni esperar algo) más de getJWPLCLoopWatchdog_ms(), el equipo se reinicia. Si se cae 3 veces seguidas (pánico,
-// watchdog del sistema o este vigilante; los cortes de energía y ESP.restart() no cuentan), el siguiente arranque
-// va a la recuperación, que deja el USB y la red listos para subir otro programa. setup() no se vigila: un
-// while (!Serial); sin PC conectada es habitual y no debe mandar el equipo a recuperación.
+// Como el tiempo de ciclo máximo de un PLC: si loop() o loop1() quedan girando sin volver ni ceder (ni delay(),
+// ni yield(), ni esperar algo) más de getJWPLCLoopWatchdog_ms(), el equipo se reinicia. El tiempo se elige en
+// Herramientas > «Vigilante de loop()» (0,5 / 1 / 5 / 10 s; 5 s de fábrica) y vale para los dos lazos. Si se cae
+// 3 veces seguidas (pánico, watchdog del sistema o este vigilante, sin 60 s sanos entre una y otra; los cortes
+// de energía y ESP.restart() no cuentan), el siguiente arranque va a la recuperación, que deja el USB y la red
+// listos para subir otro programa y muestra el motivo (NVS «jwrec»: motivo = 1, causa = JWPLC_CAUSA_*).
+// setup() no se vigila: un while (!Serial); sin PC conectada es habitual y no debe mandar el equipo a recuperación.
+#ifndef JWPLC_LOOP_WDT_MS
+#define JWPLC_LOOP_WDT_MS 5000
+#endif
+#define JWPLC_CAUSA_LOOP 1    // loop() trabado (este vigilante)
+#define JWPLC_CAUSA_LOOP1 2   // loop1() trabado (este vigilante)
+#define JWPLC_CAUSA_PANICO 3  // error del programa (puntero nulo, división por cero, pila llena...)
+#define JWPLC_CAUSA_WDT 4     // watchdog del sistema (interrupciones o tareas sin ceder)
 #define JWPLC_SAFE_MAGIC 0x4A57534DUL // «JWSM»
 #define JWPLC_SAFE_FALLAS 3
 #define JWPLC_SAFE_ESTABLE_MS 60000UL // 60 s sin caerse = las caídas anteriores ya no cuentan
 
 static RTC_NOINIT_ATTR uint32_t g_safeMagic;
 static RTC_NOINIT_ATTR uint32_t g_safeCaidas;
-static RTC_NOINIT_ATTR uint32_t g_safeVigilante; // == JWPLC_SAFE_MAGIC si el último reinicio lo pidió el vigilante
+static RTC_NOINIT_ATTR uint32_t g_safeVigilante; // JWPLC_SAFE_MAGIC + causa si el último reinicio lo pidió el vigilante
 static volatile uint32_t g_loopVueltas = 0;
+static volatile uint32_t g_loop1Vueltas = 0;
+static volatile uint32_t g_idleVueltas[2] = {0, 0}; // cuántas veces corrió la tarea IDLE de cada núcleo
+
+// La tarea IDLE (prioridad 0) solo corre si nadie más quiere el núcleo: si corrió, el lazo de ese núcleo cedió
+// (delay(1), vTaskDelay(1) dentro de una librería, esperar una cola...). Un bucle que gira sin ceder no la deja
+// correr nunca. Es la misma señal que usa el watchdog de tareas de ESP-IDF.
+static bool idleNucleo0(void)
+{
+  ++g_idleVueltas[0];
+  return true;
+}
+static bool idleNucleo1(void)
+{
+  ++g_idleVueltas[1];
+  return true;
+}
 
 // 0 = sin vigilante. Un sketch puede redefinirla (como getJWPLCIoScanPeriod_ms).
 __attribute__((weak)) uint32_t getJWPLCLoopWatchdog_ms(void)
 {
-  return 5000;
+  return JWPLC_LOOP_WDT_MS;
 }
 
 extern "C" uint8_t jwplcSafeModeFalls(void)
@@ -343,10 +369,18 @@ static void safeModeAlArrancar(void)
     g_safeMagic = JWPLC_SAFE_MAGIC;
     g_safeCaidas = 0;
   }
-  const bool vigilante = r == ESP_RST_SW && g_safeVigilante == JWPLC_SAFE_MAGIC;
+  const uint32_t pedido = g_safeVigilante;
+  const bool vigilante = r == ESP_RST_SW && (pedido == JWPLC_SAFE_MAGIC + JWPLC_CAUSA_LOOP ||
+                                             pedido == JWPLC_SAFE_MAGIC + JWPLC_CAUSA_LOOP1);
   g_safeVigilante = 0;
-  const bool falla = vigilante || r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT ||
-                     r == ESP_RST_WDT;
+  uint8_t causa = 0;
+  if (vigilante)
+    causa = (uint8_t)(pedido - JWPLC_SAFE_MAGIC);
+  else if (r == ESP_RST_PANIC)
+    causa = JWPLC_CAUSA_PANICO;
+  else if (r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT)
+    causa = JWPLC_CAUSA_WDT;
+  const bool falla = causa != 0;
   if (!falla)
   {
     if (r != ESP_RST_BROWNOUT) // una baja de tensión no es culpa del programa, pero tampoco prueba que esté sano
@@ -355,7 +389,10 @@ static void safeModeAlArrancar(void)
   }
   ++g_safeCaidas;
   ets_printf("[JWPLC] caida %u de %u seguidas (%s)\n", (unsigned)g_safeCaidas, (unsigned)JWPLC_SAFE_FALLAS,
-             vigilante ? "loop() trabado" : "falla o watchdog");
+             causa == JWPLC_CAUSA_LOOP    ? "loop() trabado"
+             : causa == JWPLC_CAUSA_LOOP1 ? "loop1() trabado"
+             : causa == JWPLC_CAUSA_PANICO ? "error del programa"
+                                           : "watchdog del sistema");
   if (g_safeCaidas < JWPLC_SAFE_FALLAS)
     return;
   const esp_partition_t *rec =
@@ -363,12 +400,14 @@ static void safeModeAlArrancar(void)
   if (rec == NULL || rec == esp_ota_get_running_partition())
     return; // sin recuperación (partición «Programa máximo»): sigue intentando
   g_safeCaidas = 0;
-  // La recuperación abre en Programas; «motivo» = 1 queda para que muestre por qué llegó ahí.
+  // La recuperación abre en Programas; «motivo» = 1 y «causa» (la de la última caída) quedan para que muestre
+  // por qué llegó ahí.
   nvs_handle_t h;
   if (nvs_open("jwrec", NVS_READWRITE, &h) == ESP_OK)
   {
     nvs_set_u8(h, "abrir", 1);
     nvs_set_u8(h, "motivo", 1);
+    nvs_set_u8(h, "causa", causa);
     nvs_commit(h);
     nvs_close(h);
   }
@@ -385,15 +424,54 @@ static void safeModeAlArrancar(void)
 // apagados pueden sumar más de 5 s en una vuelta sana. Un while (true) { yield(); } ya no se detecta.
 extern "C" void jwplcLoopYieldHook(void)
 {
-  if (loopTaskHandle != NULL && xTaskGetCurrentTaskHandle() == loopTaskHandle)
+  const TaskHandle_t t = xTaskGetCurrentTaskHandle();
+  if (t == NULL)
+    return;
+  if (t == loopTaskHandle)
     ++g_loopVueltas;
+  else if (t == loop1TaskHandle)
+    ++g_loop1Vueltas;
 }
 
-// Desde jwplcSystemTask (prioridad 2, mismo núcleo que loop()): si loopTask corre, la desplaza.
+struct JwplcVigia
+{
+  uint32_t vueltas;
+  uint32_t idle;
+  uint32_t vivoMs;
+};
+
+// true si el lazo lleva más de «limite» ms girando sin volver ni ceder. Vivo = volvió (o hizo yield()), la
+// tarea IDLE de su núcleo corrió desde la última mirada (durmió aunque sea 1 ms) o está bloqueada en algo.
+// Mirar solo eTaskGetState() no basta: un lazo que duerme de 1 ms en 1 ms despierta en el mismo tick que el
+// vigilante y siempre aparece «listo» (medido en placa con EthernetClient.connect(), 30/12).
+static bool lazoTrabado(JwplcVigia &g, TaskHandle_t tarea, uint32_t v, uint32_t idle, uint32_t now,
+                        uint32_t limite)
+{
+  eTaskState e = tarea != NULL ? eTaskGetState(tarea) : eDeleted;
+  if (g.vivoMs == 0 || v != g.vueltas || idle != g.idle || limite == 0 || (e != eReady && e != eRunning))
+  {
+    g.vueltas = v;
+    g.idle = idle;
+    g.vivoMs = now;
+    return false;
+  }
+  return (uint32_t)(now - g.vivoMs) >= limite;
+}
+
+static void reiniciarPorVigilante(const char *lazo, uint32_t causa, uint32_t ms)
+{
+  ets_printf("[JWPLC] %s lleva %u ms sin volver ni ceder: se reinicia\n", lazo, (unsigned)ms);
+  g_safeVigilante = JWPLC_SAFE_MAGIC + causa;
+  esp_restart();
+}
+
+// Desde jwplcSystemTask (prioridad 2, mismo núcleo que loop()): si loopTask corre, la desplaza; loop1Task va
+// en el otro núcleo y se ve igual. Nota: en el núcleo de loop1() el watchdog del sistema (5 s, tarea idle)
+// salta antes que este vigilante si se elige 10 s; también cuenta como caída.
 static void vigilarLoop(uint32_t now)
 {
-  static uint32_t vueltas = 0;
-  static uint32_t vivoMs = 0;
+  static JwplcVigia g0 = {0, 0, 0};
+  static JwplcVigia g1 = {0, 0, 0};
   static bool estable = false;
   if (!estable && now >= JWPLC_SAFE_ESTABLE_MS)
   {
@@ -401,20 +479,11 @@ static void vigilarLoop(uint32_t now)
     g_safeCaidas = 0;
   }
   const uint32_t limite = getJWPLCLoopWatchdog_ms();
-  const uint32_t v = g_loopVueltas;
-  // Vivo = loop() volvió o está esperando algo (delay, cola, candado). Solo un bucle que gira sin ceder queda «listo».
-  if (vivoMs == 0 || v != vueltas || limite == 0 || loopTaskHandle == NULL ||
-      eTaskGetState(loopTaskHandle) != eReady)
-  {
-    vueltas = v;
-    vivoMs = now;
-    return;
-  }
-  if ((uint32_t)(now - vivoMs) < limite)
-    return;
-  ets_printf("[JWPLC] loop() lleva %u ms sin volver ni ceder: se reinicia\n", (unsigned)(now - vivoMs));
-  g_safeVigilante = JWPLC_SAFE_MAGIC;
-  esp_restart();
+  const int n0 = ARDUINO_RUNNING_CORE ? 1 : 0;
+  if (lazoTrabado(g0, loopTaskHandle, g_loopVueltas, g_idleVueltas[n0], now, limite))
+    reiniciarPorVigilante("loop()", JWPLC_CAUSA_LOOP, now - g0.vivoMs);
+  if (lazoTrabado(g1, loop1TaskHandle, g_loop1Vueltas, g_idleVueltas[1 - n0], now, limite))
+    reiniciarPorVigilante("loop1()", JWPLC_CAUSA_LOOP1, now - g1.vivoMs);
 }
 #endif
 
@@ -615,6 +684,9 @@ void loop1Task(void *pvParameters)
     yieldIfNecessary();
 #endif
     loop1();
+#if JWPLC_SAFE_MODE
+    ++g_loop1Vueltas;
+#endif
   }
 }
 
@@ -834,6 +906,8 @@ extern "C" void app_main()
   initArduino();
 #if JWPLC_SAFE_MODE
   safeModeAlArrancar(); // después de initArduino(): ya hay NVS
+  esp_register_freertos_idle_hook_for_cpu(idleNucleo0, 0);
+  esp_register_freertos_idle_hook_for_cpu(idleNucleo1, 1);
 #endif
 
   initSemaphore = xSemaphoreCreateBinary();
