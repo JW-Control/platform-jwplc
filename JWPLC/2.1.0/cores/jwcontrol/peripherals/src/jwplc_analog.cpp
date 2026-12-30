@@ -604,8 +604,11 @@ bool JWPLC_AIClass::calibrated(uint16_t entrada)
     return sirve(vigente((uint8_t)i, kind), (uint8_t)i, kind);
 }
 
+extern "C" void jwplcLoopYieldHook(void); // leer una AI cuenta como esperar (vigilante, main.cpp)
+
 extern "C" uint16_t jwplc_analogRead(uint16_t pin)
 {
+    jwplcLoopYieldHook();
     if (jwplc_isAnalogPinValue(pin))
     {
         const long v = JWPLC_AI.read(pin);
@@ -616,6 +619,7 @@ extern "C" uint16_t jwplc_analogRead(uint16_t pin)
 
 extern "C" uint32_t jwplc_analogReadMilliVolts(uint16_t pin)
 {
+    jwplcLoopYieldHook();
     if (jwplc_isAnalogPinValue(pin))
         return (uint32_t)JWPLC_AI.millivolts(pin);
     return analogReadMilliVolts((uint8_t)pin);

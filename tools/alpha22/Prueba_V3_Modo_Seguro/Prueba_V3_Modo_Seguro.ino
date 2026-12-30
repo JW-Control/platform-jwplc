@@ -3,6 +3,7 @@
 //   d  delay(20000) con Modbus RTU iniciado: loop() espera
 //      20 s cediendo (delay atiende el RTU)                -> NO debe reiniciar
 //   e  8 s de while con delay(1) (como un connect())       -> NO debe reiniciar
+//   i  8 s de while leyendo I0_0 sin delay (como el Laundry) -> NO debe reiniciar (leer entradas = esperar)
 //   w  gira 3 s sin ceder                                  -> NO debe reiniciar (límite 5 s)
 //   b  gira para siempre sin ceder (bucle mal hecho)       -> reinicia a los ~5 s («loop() trabado»)
 //   l  loop1() gira para siempre sin ceder                 -> reinicia a los ~5 s («loop1() trabado»)
@@ -57,7 +58,7 @@ void setup()
     rs485.setAutoDirection();
     modbus.setQueuedTxEnabled(false);
     modbus.begin(247, 115200, SERIAL_8N1);
-    Serial.println("Comandos: d, e, w, b, l, c, r, s");
+    Serial.println("Comandos: d, e, i, w, b, l, c, r, s");
 }
 
 void loop()
@@ -81,6 +82,15 @@ void loop()
         while (millis() - t < 8000)
             delay(1);
         Serial.println("OK: sigue vivo");
+    }
+    else if (c == 'i')
+    {
+        Serial.println("8 s de while leyendo I0_0, sin delay...");
+        const uint32_t t = millis();
+        uint32_t n = 0;
+        while (millis() - t < 8000)
+            n += digitalRead(I0_0);
+        Serial.printf("OK: sigue vivo (%lu)\n", (unsigned long)n);
     }
     else if (c == 'l')
     {

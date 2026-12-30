@@ -111,7 +111,17 @@ enum View : uint8_t
     VIEW_LIST = 0, // el programa actual y las versiones de la microSD
     VIEW_ASK,      // revisar antes de restaurar o arrancar
     VIEW_STATUS,   // carga, restauración, pedido de la red o error
+    VIEW_SAFE,     // llegó por el modo seguro del programa: por qué se detuvo (v3, A22_11)
 };
+
+// Modo seguro (core main.cpp, v3): el programa se cayó 3 veces seguidas y dejó en «jwrec» el motivo, la causa
+// de la última caída y el tiempo del vigilante. Se lee y se borra al arrancar; la pantalla se muestra una vez.
+struct SafeStop
+{
+    uint8_t causa = 0;    // 1 loop() trabado, 2 loop1() trabado, 3 error del programa, 4 watchdog del sistema
+    uint32_t limite = 0;  // ms del vigilante (Herramientas)
+};
+SafeStop safeStop;
 constexpr uint8_t MENU_ROWS = 6; // máximo; las que entran salen del alto de la TFT
 struct MenuRow
 {
@@ -787,6 +797,20 @@ void serviceMenu(bool ok, bool esc, bool up, bool down)
         buildMenu(); // el historial cambió por la red
     seenRevision = ui.revision;
 
+    if (menu.view == VIEW_SAFE)
+    {
+        if (ok)
+            openView(VIEW_LIST);
+        else if (esc && platform.app0State() != APP0_EMPTY)
+        {
+            menu.sel = 0;
+            menu.askId = 0;
+            formatCurrent(menu.ask);
+            formatCurrent(menu.now);
+            openView(VIEW_ASK); // arrancar igual, con el aviso de salidas
+        }
+        return;
+    }
     if (menu.view == VIEW_ASK)
     {
         if (esc)
@@ -1026,6 +1050,77 @@ void drawAsk()
     footer("ESC VOLVER", boot ? "OK ARRANCAR" : "OK RESTAURAR", COL_AMBER);
 }
 
+// Llegó por el modo seguro: motivo, qué pasó y cómo seguir (maqueta aprobada por el propietario el 30/12/2026).
+void drawSafe(bool force)
+{
+    static uint32_t ipDrawn = 0xFFFFFFFF;
+    const bool tall = screenH >= 240;
+    const int16_t step = tall ? 50 : 34;
+    const uint32_t ip = netUp ? ui.ip : 0;
+    char ipText[20] = "";
+    if (ip != 0)
+        formatIp(ipText, sizeof(ipText), ip);
+    if (force)
+    {
+        header("DETENIDO", "MODO SEGURO", true);
+        drawNet(true);
+        const char *titulo = "CAIDAS SEGUIDAS";
+        char info[48] = "EL PROGRAMA SE REINICIO VARIAS VECES";
+        switch (safeStop.causa)
+        {
+        case 1:
+        case 2:
+        {
+            titulo = safeStop.causa == 1 ? "LOOP() TRABADO" : "LOOP1() TRABADO";
+            const uint32_t ms = safeStop.limite;
+            if (ms >= 1000 && ms % 1000 == 0)
+                snprintf(info, sizeof(info), "GIRO MAS DE %lu S SIN TERMINAR NI ESPERAR", (unsigned long)(ms / 1000));
+            else if (ms > 0)
+                snprintf(info, sizeof(info), "GIRO MAS DE %lu,%lu S SIN TERMINAR NI ESPERAR", (unsigned long)(ms / 1000),
+                         (unsigned long)(ms % 1000 / 100));
+            else
+                snprintf(info, sizeof(info), "GIRO SIN TERMINAR NI ESPERAR");
+            break;
+        }
+        case 3:
+            titulo = "ERROR DEL PROGRAMA";
+            snprintf(info, sizeof(info), "PUNTERO NULO, DIVISION POR CERO O PILA LLENA");
+            break;
+        case 4:
+            titulo = "WATCHDOG DEL SISTEMA";
+            snprintf(info, sizeof(info), "UNA TAREA O INTERRUPCION NO SOLTO EL NUCLEO");
+            break;
+        }
+        MenuRow r = {};
+        snprintf(r.title, sizeof(r.title), "%s", titulo);
+        snprintf(r.info, sizeof(r.info), "%s", info);
+        int16_t y = (int16_t)(LIST_Y + (tall ? 8 : 2));
+        drawBlock(y, tall ? 1 : 0, "MOTIVO", r, COL_AMBER, COL_AMBER);
+        if (tall)
+        {
+            y = (int16_t)(y + step);
+            snprintf(r.title, sizeof(r.title), "3 CAIDAS SEGUIDAS");
+            snprintf(r.info, sizeof(r.info), "POR ESO NO SE ARRANCO. LAS SALIDAS ESTAN EN 0");
+            drawBlock(y, 1, "QUE PASO", r, COL_LINE, COL_TEXT);
+        }
+        footer(platform.app0State() != APP0_EMPTY ? "ESC ARRANCAR" : "", "OK LISTA", COL_ACCENT);
+        ipDrawn = 0xFFFFFFFF;
+    }
+    if (ip == ipDrawn)
+        return;
+    ipDrawn = ip;
+    const int16_t y = (int16_t)(LIST_Y + (tall ? 8 : 2) + (tall ? 2 : 1) * step);
+    JWPLC_TFT.fillRect(0, y, 320, tall ? 42 : 36, JWPLC_TFT_BLACK);
+    MenuRow r = {};
+    snprintf(r.title, sizeof(r.title), "SUBA EL PROGRAMA");
+    if (ip != 0)
+        snprintf(r.info, sizeof(r.info), "CORREGIDO POR USB, O EN LA WEB %s", ipText);
+    else
+        snprintf(r.info, sizeof(r.info), "CORREGIDO POR USB O POR RED");
+    drawBlock(y, tall ? 1 : 0, "COMO SEGUIR", r, COL_ACCENT, COL_ACCENT);
+    drawNet(false);
+}
+
 void drawStatus(bool force)
 {
     const bool confirm = ui.confirm;
@@ -1141,6 +1236,8 @@ void drawAll(bool force)
         drawList(force);
     else if (view == VIEW_STATUS)
         drawStatus(force);
+    else if (view == VIEW_SAFE)
+        drawSafe(force);
     else if (force)
         drawAsk();
 }
@@ -1250,6 +1347,27 @@ void setup()
     platform.history.begin();
     if (JWPLC_SysConfig.takeProgramsRequest()) // consume la marca: la lista de programas es la pantalla de inicio
         REC_LOGF("[REC] pedido del programa: abrir Programas\r\n");
+    {
+        Preferences nvs;
+        if (nvs.begin("jwrec", false))
+        {
+            if (nvs.getUChar("motivo", 0) == 1)
+            {
+                safeStop.causa = nvs.getUChar("causa", 0);
+                safeStop.limite = nvs.getULong("limite", 0);
+                menu.view = VIEW_SAFE;
+                REC_LOGF("[REC] modo seguro: causa %u, vigilante %lu ms\r\n", safeStop.causa,
+                         (unsigned long)safeStop.limite);
+            }
+            if (nvs.isKey("motivo"))
+            {
+                nvs.remove("motivo");
+                nvs.remove("causa");
+                nvs.remove("limite");
+            }
+            nvs.end();
+        }
+    }
     JWPLC_Buttons.clearPendingInput();
     tftReady = JWPLC_TFT.begin(100);
     const int16_t h = tftReady ? JWPLC_TFT.height() : 0;

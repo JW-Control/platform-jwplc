@@ -24,6 +24,9 @@ extern "C" bool jwplcEthernetProfileAvailable(void)
 extern "C" void ARDUINO_ISR_ATTR __pinMode(uint8_t pin, uint8_t mode);
 extern "C" void ARDUINO_ISR_ATTR __digitalWrite(uint8_t pin, uint8_t val);
 extern "C" int ARDUINO_ISR_ATTR __digitalRead(uint8_t pin);
+// Leer una entrada, un botón o una AI desde loop()/loop1() cuenta para el vigilante como «esperando» (v3,
+// main.cpp): un while que espera un sensor sin delay() es normal en Arduino y no debe reiniciar el equipo.
+extern "C" void jwplcLoopYieldHook(void);
 extern "C" uint32_t jwplcDisplayDesiredPeriod_ms(void);
 
 static JWPLC_IOState g_ioState = {};
@@ -349,6 +352,7 @@ void JWPLC_writeOutputs(uint8_t bitmap)
 
 uint8_t jwplc_digitalReadBlock(const uint16_t *pins, uint8_t count)
 {
+    jwplcLoopYieldHook();
     if (pins == nullptr || count == 0)
     {
         return 0;
@@ -819,6 +823,7 @@ int jwplc_digitalRead(uint16_t pin)
 
         if (jwplc_isInputChannel(channel))
         {
+            jwplcLoopYieldHook();
             uint8_t logicalBit = (uint8_t)(7u - channel);
             return (g_ioState.di_logical_bank0 & (1u << logicalBit)) ? HIGH : LOW;
         }
