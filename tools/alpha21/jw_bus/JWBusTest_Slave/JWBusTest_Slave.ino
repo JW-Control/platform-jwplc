@@ -26,6 +26,15 @@
 #define JWB_ISR 0
 #endif
 
+// 1 = el número de equipo se recibe por el puerto serie en vez de MY_DEVICE (jwb_varios.sh, varios esclavos).
+// Solo con el esclavo por interrupción.
+#ifndef JWB_DEV_SERIE
+#define JWB_DEV_SERIE 0
+#endif
+#if JWB_DEV_SERIE && !JWB_ISR
+#error "JWB_DEV_SERIE=1 necesita JWB_ISR=1"
+#endif
+
 #include "jwbus_test_common.h"
 #include <JWPLC_RS485.h>
 #if TEST_PROTOCOL == PROTO_RTU
@@ -253,8 +262,32 @@ static void printSlave()
 }
 #endif
 
+#if JWB_DEV_SERIE
+// «D<n>» + salto de línea: fija el número de equipo y responde «DEV=<n>».
+static void leerEquipo()
+{
+    static int num = -1;
+    while (Serial.available())
+    {
+        const char c = Serial.read();
+        if (c == 'D') num = 0;
+        else if (num >= 0 && c >= '0' && c <= '9') num = num * 10 + (c - '0');
+        else if (c == '\n' && num >= 0)
+        {
+            jwisr::setDevice((uint8_t)num);
+            Serial.printf("DEV=%d\n", num);
+            num = -1;
+        }
+        else num = -1;
+    }
+}
+#endif
+
 void loop()
 {
+#if JWB_DEV_SERIE
+    leerEquipo();
+#endif
 #if TEST_PROTOCOL == PROTO_RTU
     JWPLC_ModbusRTU.task();
 #elif JWB_ISR

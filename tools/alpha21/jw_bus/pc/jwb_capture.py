@@ -1,6 +1,6 @@
 """Captura maestro y esclavo (por defecto COM3 y COM7) hasta la linea FINAL del maestro.
 
-Uso: python -I jwb_capture.py <prefijo de logs> [puerto maestro] [puerto esclavo] [puerto esclavo 2]
+Uso: python -I jwb_capture.py <prefijo de logs> [puerto maestro] [puerto esclavo] [puerto esclavo 2] [...]
 Requiere pyserial. Abre los puertos sin tocar DTR/RTS para no reiniciar las placas.
 """
 import sys
@@ -12,7 +12,7 @@ import serial
 prefix = sys.argv[1]
 MASTER_PORT = sys.argv[2] if len(sys.argv) > 2 else "COM3"
 SLAVE_PORT = sys.argv[3] if len(sys.argv) > 3 else "COM7"
-SLAVE2_PORT = sys.argv[4] if len(sys.argv) > 4 else None
+OTROS_ESCLAVOS = sys.argv[4:]  # segundo esclavo en adelante: .slave2.log, .slave3.log, ...
 TIMEOUT_S = 360  # minimo; despues sigue mientras el maestro imprima (PARCIAL cada 10 s)
 # Con JWB_QUIET=1 el maestro no imprime PARCIAL: jwb_run.sh pasa la duracion de la corrida en JWB_DURACION_S para
 # no cortar antes de la linea FINAL (28/12, fin30 se corto a los 360 s).
@@ -55,8 +55,8 @@ threads = [
     threading.Thread(target=capture, args=(MASTER_PORT, prefix + ".master.log", True)),
     threading.Thread(target=capture, args=(SLAVE_PORT, prefix + ".slave.log", False)),
 ]
-if SLAVE2_PORT:
-    threads.append(threading.Thread(target=capture, args=(SLAVE2_PORT, prefix + ".slave2.log", False)))
+for i, puerto in enumerate(OTROS_ESCLAVOS, start=2):
+    threads.append(threading.Thread(target=capture, args=(puerto, "%s.slave%d.log" % (prefix, i), False)))
 for t in threads:
     t.start()
 t0 = time.time()

@@ -323,7 +323,7 @@ static bool begin(uint32_t baud)
     for (uint8_t s = 0; s < NUM_SLOTS; s++)
     {
         const SlotDef d = slotDef(s);
-        mine[s] = d.device == MY_DEVICE;
+        mine[s] = !JWB_DEV_SERIE && d.device == MY_DEVICE;
         inLen[s] = d.inLen;
         outLen[s] = d.outLen;
         outOff[s] = jwbOutOffset(s);
@@ -351,6 +351,13 @@ static bool begin(uint32_t baud)
     if (esp_intr_alloc(ETS_UART2_INTR_SOURCE, ESP_INTR_FLAG_LEVEL3, isr, nullptr, &intrHandle) != ESP_OK) return false;
     uart_ll_ena_intr_mask(HW, UART_INTR_RXFIFO_FULL | UART_INTR_RXFIFO_OVF);
     return true;
+}
+
+// JWB_DEV_SERIE: un mismo binario para todos los esclavos; el número de equipo llega por el puerto serie («D3»).
+// Sin número, o con uno >= NUM_DEVICES, el equipo escucha el bus y no transmite.
+static void setDevice(uint8_t dev)
+{
+    for (uint8_t s = 0; s < NUM_SLOTS; s++) mine[s] = slotDef(s).device == dev;
 }
 
 static void printCounters()
