@@ -760,6 +760,14 @@ namespace
     }
 #endif
 
+    // Cede el paso a loop() entre partes (solo v3).
+    void rest()
+    {
+#if defined(JWPLC_BASIC_V3)
+        jwplcSystemPause();
+#endif
+    }
+
     void loadDrafts()
     {
 #if defined(JWPLC_BASIC_V3)
@@ -1633,9 +1641,13 @@ void JWPLC_SysScreenClass::serviceOnce()
     const bool active = JWPLC_Display.systemActive();
     if (active && !wasActive)
     {
+        // Lo atiende la tarea del sistema: por partes, para no detener a loop() al abrir CONFIG.
         loadDrafts();
+        rest();
         updateStatus();
+        rest();
         updateEvents();
+        rest();
         statusAt = millis();
     }
     wasActive = active;
@@ -1652,6 +1664,7 @@ void JWPLC_SysScreenClass::serviceOnce()
     {
         statusAt = millis();
         updateStatus();
+        rest();
         updateEvents();
         // Fecha y hora: mientras no se edite, el borrador sigue al reloj.
         if (!rtcDirty)
