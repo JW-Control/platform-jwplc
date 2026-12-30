@@ -163,6 +163,12 @@ const src = join(aqui, "../src");
 rmSync(src, { recursive: true, force: true });
 mkdirSync(src);
 for (const f of readdirSync(r.libDir)) if (/^(iec_.*|generated|debug_table)\.hpp$|^(configuration|pou_.*)\.cpp$/.test(f)) cpSync(join(r.libDir, f), join(src, f));
+if (grandes) { // el de 400 corre desde la RAM interna si se compila con LADDER_400_EN_RAM (ver el .ino)
+  const g400 = join(src, "pou_G400.cpp");
+  writeFileSync(g400, readFileSync(g400, "utf8")
+    .replace('#include "generated.hpp"', '#include "generated.hpp"\n#include "../en_ram.h"')
+    .replace("void Program_G400::run()", "void LADDER_400_ATTR Program_G400::run()"));
+}
 console.log(`editor ${r.info.editor}, STruC++ ${r.info.strucpp}`);
 
 if (grandes) {

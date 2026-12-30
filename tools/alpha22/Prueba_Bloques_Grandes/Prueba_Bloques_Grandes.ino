@@ -9,7 +9,7 @@
     BLOQUES        motor del Runtime ensanchado a 800 (ancho.mjs), un solo programa, tablas en RAM interna
     BLOQUES_PSRAM  el mismo, con las tablas en PSRAM
     BLOQUES_HOY    el motor publicado, que llega a 64
-    LADDER         generado por la cadena del OpenPLC Editor (ladder/), sin tocarlo
+    LADDER         generado por la cadena del OpenPLC Editor (ladder/); el de 400 corre desde la RAM interna (en_ram.h)
     CPP            escrito a mano, con bucles
 
   Líneas (115200), en microsegundos:
@@ -20,6 +20,7 @@
 #include <JWPLC_Runtime.h>
 #include <esp_cpu.h>
 #include "programas.h"
+#include "en_ram.h"
 
 #ifndef MEDIR_MS
 #define MEDIR_MS 5000UL
@@ -54,6 +55,8 @@ void setup()
     Serial.println("Prueba_Bloques_Grandes");
     empezar();
     programaMemoria();
+    Serial.printf("MEMORIA | LADDER de 400 en %s | RAM interna libre %u B\n", LADDER_400_EN_RAM ? "RAM interna" : "flash",
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
 }
 
 void loop()
