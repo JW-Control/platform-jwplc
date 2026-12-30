@@ -471,8 +471,20 @@ bool Adafruit_SPIDevice::write_then_read(const uint8_t *write_buffer,
 #endif
 
   // do the reading
-  for (size_t i = 0; i < read_len; i++) {
-    read_buffer[i] = transfer(sendvalue);
+#if defined(ARDUINO_ARCH_ESP32)
+  if (_spi) {
+    // JWPLC: en bloque, como la escritura. Byte por byte, cada uno pagaba su
+    // propia transaccion y leer la FRAM tardaba varias veces mas que escribirla.
+    if (read_len > 0) {
+      memset(read_buffer, sendvalue, read_len);
+      _spi->transferBytes(read_buffer, read_buffer, read_len);
+    }
+  } else
+#endif
+  {
+    for (size_t i = 0; i < read_len; i++) {
+      read_buffer[i] = transfer(sendvalue);
+    }
   }
 
 #ifdef DEBUG_SERIAL

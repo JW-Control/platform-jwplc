@@ -17,7 +17,8 @@ A22_1_PLACA_V3_S3=IN_PROGRESS     # compila; falta prueba física (A22_1_PLACA_V
 
 ## 3. Librerías en modo fuente
 
-`SPI`, `JWPLC_TFT`, `JW_SD` (regenerar su `.a` de `src/esp32` al cierre). Las de `src/esp32s3` se regeneran si cambian.
+`SPI`, `JWPLC_TFT`, `JW_SD` (regenerar su `.a` de `src/esp32` al cierre) y `Adafruit_BusIO` (regenerar los de `src/esp32` y
+`src/esp32s3` al cierre). Las demás de `src/esp32s3` se regeneran si cambian.
 
 ## Para retomar
 
