@@ -380,6 +380,15 @@ static void safeModeAlArrancar(void)
   }
 }
 
+// yield() desde loop() (esp32-hal-misc.c) cuenta como ceder: las peticiones «Sync» de Modbus RTU/TCP esperan
+// la respuesta con while (busy) { task(); yield(); } y cada una tiene su timeout; varias seguidas a esclavos
+// apagados pueden sumar más de 5 s en una vuelta sana. Un while (true) { yield(); } ya no se detecta.
+extern "C" void jwplcLoopYieldHook(void)
+{
+  if (loopTaskHandle != NULL && xTaskGetCurrentTaskHandle() == loopTaskHandle)
+    ++g_loopVueltas;
+}
+
 // Desde jwplcSystemTask (prioridad 2, mismo núcleo que loop()): si loopTask corre, la desplaza.
 static void vigilarLoop(uint32_t now)
 {

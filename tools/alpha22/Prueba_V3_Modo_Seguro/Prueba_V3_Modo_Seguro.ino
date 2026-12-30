@@ -5,9 +5,15 @@
 //   b  gira para siempre sin ceder (bucle mal hecho)       -> reinicia a los ~5 s («loop() trabado»)
 //   c  falla de memoria (puntero nulo)                     -> reinicia al instante (pánico)
 //   r  ESP.restart()                                       -> reinicia, pero NO cuenta como caída
+//   s  8 lecturas Modbus RTU Sync a esclavos que no existen,
+//      1 s de espera cada una (8 s en una sola vuelta)     -> NO debe reiniciar (yield() cuenta como ceder)
 // Tres caídas seguidas (b o c, sin esperar 60 s entre ellas) -> arranca la recuperación en Programas.
 #include <Arduino.h>
 #include "esp_system.h"
+#include <JW_ModbusRTU.h>
+
+JW_RS485 rs485(Serial2, JWPLC_RS485_RX_PIN, JWPLC_RS485_TX_PIN);
+JW_ModbusRTU modbus(rs485);
 
 extern "C" uint8_t jwplcSafeModeFalls(void);
 
@@ -32,7 +38,10 @@ void setup()
     delay(1500);
     Serial.printf("\nModo seguro: arranque por %s, caidas seguidas %u de 3\n", motivo(esp_reset_reason()),
                   jwplcSafeModeFalls());
-    Serial.println("Comandos: d, w, b, c, r");
+    rs485.setAutoDirection();
+    modbus.setQueuedTxEnabled(false);
+    modbus.begin(247, 115200, SERIAL_8N1);
+    Serial.println("Comandos: d, w, b, c, r, s");
 }
 
 void loop()
@@ -72,6 +81,15 @@ void loop()
         Serial.flush();
         volatile uint32_t *p = nullptr;
         *p = 1;
+    }
+    else if (c == 's')
+    {
+        Serial.println("8 lecturas Sync a esclavos 200..207 (no existen), 1 s cada una...");
+        uint16_t v[2];
+        const uint32_t t = millis();
+        for (uint8_t id = 200; id < 208; ++id)
+            modbus.readHoldingRegistersSync(id, 0, 2, v, 1000);
+        Serial.printf("OK: sigue vivo tras %lu ms en una sola vuelta\n", (unsigned long)(millis() - t));
     }
     else if (c == 'r')
     {

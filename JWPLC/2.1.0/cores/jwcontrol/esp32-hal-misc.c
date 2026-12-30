@@ -114,7 +114,11 @@ float temperatureRead() {
 }
 #endif
 
+// La v3 la redefine (main.cpp, modo seguro): un yield() desde loop() cuenta como ceder para el vigilante.
+void __attribute__((weak)) jwplcLoopYieldHook(void) {}
+
 void __yield() {
+  jwplcLoopYieldHook();
   vPortYield();
 }
 
