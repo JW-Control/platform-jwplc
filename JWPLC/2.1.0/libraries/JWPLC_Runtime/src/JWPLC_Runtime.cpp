@@ -594,6 +594,20 @@ void scanIfDue()
     }
 }
 
+// Prioridades de la tarea del Runtime: la de siempre es igual a la de la tarea del sistema. Con ciclo fijo, solo el scan corre
+// una más arriba, para empezar a su hora aunque la pantalla esté trabajando.
+constexpr UBaseType_t TASK_PRIO = 2;
+bool g_scanFirst = false;
+
+void setScanFirst(bool on)
+{
+    if (g_scanFirst != on)
+    {
+        g_scanFirst = on;
+        vTaskPrioritySet(nullptr, on ? TASK_PRIO + 1 : TASK_PRIO);
+    }
+}
+
 void task(void *)
 {
     TickType_t last = xTaskGetTickCount();
@@ -602,12 +616,14 @@ void task(void *)
         QueuedCommand qc;
         while (xQueueReceive(g_queue, &qc, 0) == pdTRUE)
         {
+            setScanFirst(false);
             doCommand(qc);
         }
 
         if (core.mode == MODE_RUN)
         {
             scanOnce();
+            setScanFirst(false);
             if (core.engine.retainedDirty())
             {
                 g_retainPending = true;
@@ -643,6 +659,7 @@ void task(void *)
             JWPLC_Display.goIdle();
         }
         const bool run = core.mode == MODE_RUN;
+        setScanFirst(run && core.store.config().cycleMs != 0);
         if (run && core.store.config().cycleMs == 0 && FREE_CYCLE_MS == 1)
         {
             vTaskDelay(1);
@@ -819,7 +836,7 @@ bool JWPLC_RuntimeClass::begin()
         enterRun();
     }
 
-    xTaskCreatePinnedToCore(task, "jwplc_runtime", 6144, nullptr, 2, &g_task, 1);
+    xTaskCreatePinnedToCore(task, "jwplc_runtime", 6144, nullptr, TASK_PRIO, &g_task, 1);
     return g_task != nullptr;
 }
 
