@@ -10,9 +10,10 @@ static constexpr uint16_t CELDAS = 200;
 static constexpr uint8_t MARCHA[4] = {0, 3, 4, 5}; // I1, I4, I5, I6: cada grupo de 16 celdas arranca con la suya
 
 // ------------------------------------------------------------------------------------------------ bloques
-static jwrt::Engine g_interna, g_psram;
+jwrt::Engine g_interna; // irregular.cpp usa estos mismos dos motores
+static jwrt::Engine g_psram;
 static bool g_hayPsram = false;
-static jwancho::Engine g_antes; // el motor de antes (bloque por bloque), ensanchado a 800 para comparar
+jwancho::Engine g_antes; // el motor de antes (bloque por bloque), ensanchado a 800 para comparar
 
 namespace jwancho
 {

@@ -16,12 +16,22 @@
     MEMORIA | dónde está cada tabla y cuánto ocupa
     GRANDE  | bloques | versión | min | prom | max | us por bloque (prom) | vueltas | dif contra C++ | cambios de salida
   Cada tamaño dura 5 s y loop() vuelve en cada pasada: no dispara el vigilante. Total: unos 45 s.
+
+  Después, los programas irregulares (irregular.cpp) de 64, 256 y 800 bloques, solo con BLOQUES y BLOQUES_ANTES y cada motor
+  corriendo solo, unos 60 s. Con -DSOLO_IRREGULARES=1 se salta lo de arriba.
+    IRREGULAR | programa | bloques | columnas | grupos | bloques que se movieron | cambios por vuelta | dif entre motores
+    IRREGULAR | programa | bloques | motor | min | prom | max | max sin interrupciones | us por bloque (prom)
 */
 #include <JWPLC_Runtime.h>
 #include <esp_cpu.h>
 #include <esp_heap_caps.h>
 #include "programas.h"
 #include "en_ram.h"
+#include "irregular.h"
+
+#ifndef SOLO_IRREGULARES
+#define SOLO_IRREGULARES 0
+#endif
 
 #ifndef MEDIR_MS
 #define MEDIR_MS 5000UL
@@ -54,6 +64,7 @@ void setup()
     Serial.begin(115200);
     delay(5000);
     Serial.println("Prueba_Bloques_Grandes");
+    if (SOLO_IRREGULARES) { g_t = TAMANOS_TOTAL; g_inicioMs = millis(); return; }
     empezar();
     programaMemoria();
     Serial.printf("MEMORIA | LADDER de 400 en %s | RAM interna libre %u B\n", LADDER_400_EN_RAM ? "RAM interna" : "flash",
@@ -62,9 +73,12 @@ void setup()
 
 void loop()
 {
-    if (g_t == TAMANOS_TOTAL) { delay(100); return; }
-
     const uint32_t ms = millis();
+    if (g_t == TAMANOS_TOTAL)
+    {
+        if (!irregularPaso(entradas(ms - g_inicioMs), ms)) delay(100);
+        return;
+    }
     const uint8_t in = entradas(ms - g_inicioMs);
     uint32_t salida[V_TOTAL] = {0};
     for (uint8_t i = 0; i < V_TOTAL; i++)
