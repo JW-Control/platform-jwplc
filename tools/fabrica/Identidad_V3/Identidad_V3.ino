@@ -3,14 +3,12 @@
 // 1. Subir este programa y abrir el monitor serie a 115200.
 // 2. GRABAR <serie> <AI> <top> <bottom> <AAAA-MM>     p. ej.  GRABAR JWB3-000123 2 3.0.0 3.0.0 2026-12
 //    <AI> = 0, 2 o 4 (entradas analógicas montadas). Se guarda en la NVS («jwid»): se puede corregir grabando de nuevo.
-// 3. VER muestra la identidad vigente y de dónde sale (EFUSE, NVS o NINGUNA).
-// 4. BORRAR quita la de la NVS (la del eFuse no se puede borrar).
-// 5. EFUSE pasa la identidad de la NVS al eFuse del chip. ES IRREVERSIBLE: se graba una sola vez por placa y no se corrige.
-//    Pide confirmar escribiendo QUEMAR <serie>. Úsese solo en placas de venta, ya probadas.
-// Al subir el programa del cliente la identidad no se borra (la del eFuse tampoco con «Erase All Flash»).
+// 3. VER muestra la identidad vigente.
+// 4. BORRAR la quita (la placa vuelve a portarse como sin identidad: 4 AI).
+// Si a un cliente con 0 AI se le sueldan entradas después, se vuelve a GRABAR con la variante nueva.
+// Al subir el programa del cliente la identidad no se borra. Sí la borraría un borrado completo de la flash.
 
 static String linea;
-static String serieAQuemar;
 
 static void ver()
 {
@@ -22,7 +20,6 @@ static void ver()
     const JWPLC_IdentityRecord *r = jwplcIdentity();
     if (r)
         Serial.printf("Fabricada: %04u-%02u\n", 2000u + r->year, r->month);
-    Serial.printf("eFuse en blanco: %s\n", jwplcIdentityEfuseBlank() ? "SI" : "NO");
     Serial.println("FIN");
 }
 
@@ -79,7 +76,7 @@ static void grabar(const String &args)
 void setup()
 {
     Serial.begin(115200);
-    Serial.println("Identidad de fabrica JWPLC Basic v3. Comandos: VER, GRABAR, BORRAR, EFUSE");
+    Serial.println("Identidad de fabrica JWPLC Basic v3. Comandos: VER, GRABAR, BORRAR");
 }
 
 void loop()
@@ -100,30 +97,8 @@ void loop()
             grabar(linea.substring(7));
         else if (linea == "BORRAR")
             Serial.println(jwplcIdentityEraseNvs() ? "BORRADA DE LA NVS" : "ERROR al borrar");
-        else if (linea == "EFUSE")
-        {
-            if (jwplcIdentitySource() != JWPLC_ID_NVS)
-                Serial.println("ERROR: primero GRABAR en la NVS y revisar con VER (o el eFuse ya esta grabado)");
-            else
-            {
-                serieAQuemar = JWPLC_Identity.serial();
-                Serial.printf("IRREVERSIBLE. Para grabar en eFuse escriba: QUEMAR %s\n", serieAQuemar.c_str());
-            }
-        }
-        else if (linea.startsWith("QUEMAR "))
-        {
-            if (serieAQuemar.length() == 0 || linea.substring(7) != serieAQuemar)
-                Serial.println("ERROR: escriba primero EFUSE y luego QUEMAR con la misma serie");
-            else
-            {
-                const JWPLC_IdentityRecord r = *jwplcIdentity();
-                Serial.println(jwplcIdentityBurnEfuse(&r) ? "GRABADA EN EFUSE" : "ERROR: eFuse no estaba en blanco o fallo la escritura");
-                serieAQuemar = "";
-                ver();
-            }
-        }
         else if (linea.length() > 0)
-            Serial.println("Comandos: VER, GRABAR, BORRAR, EFUSE");
+            Serial.println("Comandos: VER, GRABAR, BORRAR");
         linea = "";
     }
     delay(5);

@@ -8,7 +8,6 @@
 #include <Arduino.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
-#include "esp_efuse.h"
 #include "nvs.h"
 
 static_assert(sizeof(JWPLC_IdentityRecord) == JWPLC_ID_RECORD_SIZE, "registro de identidad: 25 bytes");
@@ -17,7 +16,6 @@ namespace
 {
     constexpr const char *NVS_NS  = "jwid";
     constexpr const char *NVS_KEY = "rec";
-    constexpr size_t EFUSE_BITS   = JWPLC_ID_RECORD_SIZE * 8;  // bits 0..199 de USER_DATA (BLOCK3)
 
     JWPLC_IdentityRecord g_rec = {};
     uint8_t g_source = JWPLC_ID_NONE;
@@ -34,11 +32,6 @@ namespace
                 c = (c & 0x80u) ? (uint8_t)((c << 1) ^ 0x07u) : (uint8_t)(c << 1);
         }
         return c;
-    }
-
-    bool leerEfuse(JWPLC_IdentityRecord *out)
-    {
-        return esp_efuse_read_block(EFUSE_BLK3, out, 0, EFUSE_BITS) == ESP_OK && jwplcIdentityValid(out);
     }
 
     bool leerNvs(JWPLC_IdentityRecord *out)
@@ -58,9 +51,7 @@ namespace
             return;
         JWPLC_IdentityRecord r = {};
         uint8_t src = JWPLC_ID_NONE;
-        if (leerEfuse(&r))
-            src = JWPLC_ID_EFUSE;
-        else if (leerNvs(&r))
+        if (leerNvs(&r))
             src = JWPLC_ID_NVS;
         else
             memset(&r, 0, sizeof(r));
@@ -145,29 +136,6 @@ extern "C" bool jwplcIdentityEraseNvs(void)
     return ok;
 }
 
-extern "C" bool jwplcIdentityEfuseBlank(void)
-{
-    uint8_t b[JWPLC_ID_RECORD_SIZE] = {};
-    if (esp_efuse_read_block(EFUSE_BLK3, b, 0, EFUSE_BITS) != ESP_OK)
-        return false;
-    for (uint8_t i = 0; i < sizeof(b); ++i)
-        if (b[i] != 0)
-            return false;
-    return true;
-}
-
-extern "C" bool jwplcIdentityBurnEfuse(const JWPLC_IdentityRecord *rec)
-{
-    if (!jwplcIdentityValid(rec) || !jwplcIdentityEfuseBlank())
-        return false;
-    if (esp_efuse_write_block(EFUSE_BLK3, rec, 0, EFUSE_BITS) != ESP_OK)
-        return false;
-    JWPLC_IdentityRecord leido = {};
-    const bool ok = leerEfuse(&leido) && memcmp(&leido, rec, sizeof(leido)) == 0;
-    jwplcIdentityReload();
-    return ok;
-}
-
 // =====================================================
 // JWPLC_Identity
 // =====================================================
@@ -218,8 +186,6 @@ String JWPLC_IdentityClass::source()
 {
     switch (jwplcIdentitySource())
     {
-    case JWPLC_ID_EFUSE:
-        return String("EFUSE");
     case JWPLC_ID_NVS:
         return String("NVS");
     default:
