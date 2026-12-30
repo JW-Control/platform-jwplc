@@ -56,4 +56,7 @@ struct JWPLC_FrameStats
     bool dma;            // true = GDMA, false = CPU
 };
 void jwplcFrameStats(JWPLC_FrameStats *out, bool reset);
+// Espera a que no quede nada por enviar y devuelve una huella de lo dibujado (0 = no terminó en timeoutMs).
+// different: píxeles que el envío dio por mostrados y no coinciden con lo dibujado; debe ser 0.
+uint32_t jwplcFrameHash(uint32_t *different, uint32_t timeoutMs);
 #endif

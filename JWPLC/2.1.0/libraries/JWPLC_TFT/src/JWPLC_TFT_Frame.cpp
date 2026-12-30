@@ -892,6 +892,39 @@ void jwplcFrameStats(JWPLC_FrameStats *out, bool reset)
     }
 }
 
+uint32_t jwplcFrameHash(uint32_t *different, uint32_t timeoutMs)
+{
+    const uint32_t t0 = millis();
+    while (jwplcFrameOn)
+    {
+        xSemaphoreTake(g_lock, portMAX_DELAY);
+        if (!g_opCount && !g_dirty && !g_sending)
+        {
+            uint32_t hash = 2166136261UL;
+            uint32_t wrong = 0;
+            const uint32_t n = (uint32_t)g_w * (uint32_t)g_h;
+            for (uint32_t i = 0; i < n; i++)
+            {
+                hash = (hash ^ g_frame[i]) * 16777619UL;
+                wrong += g_frame[i] != g_shown[i];
+            }
+            xSemaphoreGive(g_lock);
+            if (different != nullptr)
+            {
+                *different = wrong;
+            }
+            return hash == 0 ? 1 : hash;
+        }
+        xSemaphoreGive(g_lock);
+        if ((uint32_t)(millis() - t0) >= timeoutMs)
+        {
+            break;
+        }
+        delay(1);
+    }
+    return 0;
+}
+
 bool jwplcFrameStart(uint16_t width, uint16_t height)
 {
     if (jwplcFrameOn)

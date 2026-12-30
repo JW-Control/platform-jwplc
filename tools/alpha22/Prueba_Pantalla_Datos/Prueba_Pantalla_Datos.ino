@@ -20,6 +20,10 @@
   Linea: DATOS | caso | vueltas por segundo | costo % frente a QUIETA | us de CPU por actualizacion | paro maximo us |
          vueltas > 1 ms | envios | pixeles
 
+  Linea NUCLEOS: % de cada nucleo, por caso. n0 = todo lo que corre en el nucleo 0 (WiFi incluido); tft = la tarea de pantalla;
+  sis = la tarea del sistema (nucleo 1, donde dibujaba todo antes). "extra0" = n0 menos lo que tenia en QUIETA.
+  El sketch compila tambien con el package desde f1eb1fc8, para comparar versiones con la misma prueba.
+
   Nucleo de la pantalla: 0 de fabrica; para comparar, compilar con -DJWPLC_TFT_FRAME_CORE=1.
   WiFi: con prueba_wifi_cred.h (git lo ignora; PRUEBA_WIFI_RED y PRUEBA_WIFI_CLAVE), RED_LENTA va por WiFi y durante todos
   los casos hay un servidor de eco UDP en el puerto 5005. Solo en placas con la antena puesta.
@@ -29,6 +33,7 @@
 #include <Ticker.h>
 #include <JWPLC_HTTP.h>
 #include <JWPLC_Display_H3E1_Profile.h>
+#include "dibujados.h"
 #if __has_include("prueba_wifi_cred.h")
 #include "prueba_wifi_cred.h"
 #endif
@@ -77,6 +82,50 @@ static uint32_t g_n = 0;
 static float g_base = 0; // vueltas por segundo de QUIETA
 static uint32_t g_eco = 0;
 
+// Tiempo de CPU acumulado por tarea, en us (contador de FreeRTOS de 32 bits: basta con la resta).
+struct Cpu { uint32_t us, libre0, tft, sis; };
+static Cpu g_cpu;
+static float g_n0Quieta = 0;
+
+static uint32_t tiempoDe(TaskHandle_t t)
+{
+#if defined(JWSIM)
+    (void)t;
+    return 0;
+#else
+    TaskStatus_t e = {};
+    if (t != nullptr) vTaskGetInfo(t, &e, pdFALSE, eRunning);
+    return (uint32_t)e.ulRunTimeCounter;
+#endif
+}
+
+static Cpu leerCpu()
+{
+    Cpu c = {};
+#if !defined(JWSIM)
+    static TaskHandle_t tft = nullptr, sis = nullptr;
+    if (tft == nullptr) tft = xTaskGetHandle("jwplcTFT");
+    if (sis == nullptr) sis = xTaskGetHandle("jwplcSystemTask");
+    c.us = micros();
+    c.libre0 = tiempoDe(xTaskGetIdleTaskHandleForCore(0));
+    c.tft = tiempoDe(tft);
+    c.sis = tiempoDe(sis);
+#endif
+    return c;
+}
+
+static void informeNucleos()
+{
+    const Cpu c = leerCpu();
+    const float t = (float)(uint32_t)(c.us - g_cpu.us) / 100.0f;
+    if (t <= 0) return;
+    const float n0 = 100.0f - (uint32_t)(c.libre0 - g_cpu.libre0) / t;
+    if (g_caso == 0) g_n0Quieta = n0;
+    Serial.printf("NUCLEOS | %-8s | n0=%.2f%% extra0=%.2f%% | tft=%.2f%% (nucleo %d) | sis=%.2f%% (nucleo 1)\n", CASOS[g_caso].nombre,
+                  n0, n0 - g_n0Quieta, (uint32_t)(c.tft - g_cpu.tft) / t, (int)JWPLC_TFT_FRAME_CORE,
+                  (uint32_t)(c.sis - g_cpu.sis) / t);
+}
+
 static void ponerValores()
 {
     g_n++;
@@ -102,8 +151,9 @@ static void informe(uint32_t ms)
     Serial.printf("DATOS | %-8s | v/s=%.0f | costo=%.2f%% | us/act=%.0f | max=%lu us | >1ms=%lu | envios=%lu | px=%lu dibujados=%lu"
                   " | act=%lu eco=%lu dmaErr=%lu\n",
                   CASOS[g_caso].nombre, porSeg, costo, us, (unsigned long)g_max, (unsigned long)g_mas1, (unsigned long)s.rects,
-                  (unsigned long)s.pixels, (unsigned long)s.drawn, (unsigned long)g_cambios, (unsigned long)g_eco, (unsigned long)s.dmaErrors);
+                  (unsigned long)s.pixels, dibujados(s, 0), (unsigned long)g_cambios, (unsigned long)g_eco, (unsigned long)s.dmaErrors);
     g_eco = 0;
+    informeNucleos();
 #if PRUEBA_PERFIL
     if (g_cambios && CASOS[g_caso].que == 1)
     {
@@ -122,7 +172,7 @@ static void informe(uint32_t ms)
                       (unsigned long)(p.draw_dirty.total_us / g_cambios), (unsigned long)(limpiar / g_cambios),
                       (unsigned long)(alinear / g_cambios), (unsigned long)(escribir / g_cambios),
                       (unsigned long)(p.spi_wait.total_us / g_cambios), (unsigned long)(p.release_bus.total_us / g_cambios),
-                      (unsigned long)p.refresh_total.calls, (unsigned long)(s.drawn / g_cambios));
+                      (unsigned long)p.refresh_total.calls, dibujados(s, 0) / g_cambios);
     }
 #endif
 }
@@ -237,6 +287,7 @@ void loop()
             jwplcH3E1Reset();
 #endif
             g_vueltas = g_max = g_mas1 = g_cambios = 0;
+            g_cpu = leerCpu();
             g_previo = micros();
         }
         return;
