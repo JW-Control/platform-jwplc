@@ -27,3 +27,11 @@ text	KEYWORD2
 byteAt	KEYWORD2
 copyTo	KEYWORD2
 transferred	KEYWORD2
+JWPLCDataLog	KEYWORD1
+writeLine	KEYWORD2
+addColumn	KEYWORD2
+addPin	KEYWORD2
+start	KEYWORD2
+stop	KEYWORD2
+isRunning	KEYWORD2
+lostRecords	KEYWORD2

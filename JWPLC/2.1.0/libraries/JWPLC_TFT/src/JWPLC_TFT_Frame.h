@@ -34,6 +34,10 @@ bool jwplcFrameStart(uint16_t width, uint16_t height);
 bool jwplcFrameLock(uint32_t timeoutMs);
 void jwplcFrameUnlock(); // despierta el envío si algo cambió
 
+// Pantalla pedida desde loop() que todavía no se dibujó: si loop() dibuja antes de que lo haga la tarea del sistema, se
+// llama a esta función primero, así lo del programa queda encima. nullptr = nada pendiente.
+void jwplcFrameSetPending(void (*draw)());
+
 // Medidas para el banco.
 struct JWPLC_FrameStats
 {

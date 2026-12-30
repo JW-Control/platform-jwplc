@@ -424,9 +424,41 @@ Ejemplo: `JWPLC_GlobalPeripherals/09.microSD_Sin_Detener_Loop`.
 
 ---
 
-## DataLog buffered — Alpha12
+## Registro automático: configurar una vez y olvidarse
 
-Alpha12 añade un logger de alto nivel diseñado para no escribir cada registro
+```cpp
+JWPLCDataLog registro;
+float temperatura = 24.0;   // las variables registradas son globales
+
+void setup()
+{
+    registro.begin(JWPLC_SD, "/proceso.csv");
+    registro.addColumn("Temp", temperatura, 1);   // 1 decimal
+    registro.addPin("Bomba", Q0_0);
+    registro.start(1000);                         // un registro cada 1000 ms
+}
+```
+
+```text
+Fecha,Hora,Temp,Bomba
+2026-12-30,10:15:00,24.5,1
+2026-12-30,10:15:01,24.6,1
+```
+
+- `addColumn()` acepta `bool`, enteros de hasta 32 bits y `float`; hasta 16 columnas. Periodo mínimo: 10 ms.
+- `loop()` no llama a nada ni espera a la tarjeta. Un atraso no corre los registros siguientes.
+- La fecha y la hora salen del RTC. Si no tiene hora: `SIN HORA` y el tiempo desde el encendido.
+- `stop()` detiene, `start()` sigue en el mismo archivo, `isRunning()` informa y `lostRecords()` cuenta los que no se guardaron.
+- Sin tarjeta, los registros esperan en RAM (4 KB de fábrica) y se graban al volver a ponerla.
+- Si se corta la energía se pierde como mucho cerca del último segundo. Con `ESP.restart()` o una OTA, primero se graba.
+
+Ejemplo: `JWPLC_GlobalPeripherals/10.DataLog_Automatico`.
+
+## DataLog con líneas propias
+
+Sin más parámetros, `begin(JWPLC_SD, "/archivo.csv")` graba al juntar 512 bytes o al cumplir 1 segundo.
+
+Es un logger de alto nivel diseñado para no escribir cada registro
 directamente sobre la microSD desde el camino caliente de la aplicación.
 
 Clase:

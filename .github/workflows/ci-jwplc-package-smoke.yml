@@ -28,7 +28,7 @@ permissions:
 env:
   # Commit de jwplc-ide (rama v2.1.0-alpha.21/JWPLC-Sim/feature/soporte-alpha21; privado, lo descarga sim-regression-ide.yml con JWPLC_IDE_TOKEN) del gate SIM_REGRESSION. Debe ser el mismo que el de
   # «sim_ref» del job sim-regression (y el de release-jwplc-package.yml).
-  JWSIM_REF: "f7a743dfd8cc91a2034e2d75834ac7362e9cb27f"
+  JWSIM_REF: "1c223a8b2df0c3e64e40d85c015e0db2541f74be"
   ARDUINO_CLI_VERSION: "1.x"
   # Última alpha publicada usada únicamente como bootstrap del toolchain.
   # El árbol completo JWPLC/2.1.0 del PR se superpone después con rsync --delete.
@@ -195,7 +195,7 @@ jobs:
     if: ${{ needs.sim-cache.outputs.reuse != 'true' }}
     uses: ./.github/workflows/sim-regression-ide.yml
     with:
-      sim_ref: f7a743dfd8cc91a2034e2d75834ac7362e9cb27f
+      sim_ref: 1c223a8b2df0c3e64e40d85c015e0db2541f74be
     secrets:
       # jwplc-ide es privado: token de solo lectura (Contents: read) en los secretos de este repo.
       ide_token: ${{ secrets.JWPLC_IDE_TOKEN }}

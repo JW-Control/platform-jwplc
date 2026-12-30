@@ -80,5 +80,11 @@ Simulados pasan, pero el simulador no cobra tiempo de CPU: los tiempos válidos 
   tarea de la microSD). Se eligió no aplazar la lectura: devolver vacío mientras carga haría creer que el archivo está vacío.
 - `JWPLCFileJob` (JW_SD), opcional para archivos grandes: lee, guarda o agrega a un archivo completo por partes. v3: 4 KB por vuelta en la tarea `jwplcSD`
   (núcleo 0, prioridad 1); v2: 1 KB por vuelta en la tarea del sistema, porque comparte el SPI.
+- `enterUserUI()` desde `loop()` (v3): solo deja el pedido y dibuja la tarea del sistema por partes. Si `loop()` dibuja con
+  `JWPLC_TFT` antes, se completa primero la página (`jwplcFrameSetPending()`), así lo del programa queda encima. La v2 dibuja
+  directo, como antes.
+- `JWPLCDataLog`: graba cada 1 s (antes 5 s) y tiene registro automático (`addColumn()`, `addPin()`, `start(ms)`). Toma los
+  datos la tarea del sistema y no la que graba, para que una pausa de la tarjeta no atrase los registros.
+- Banco de la pantalla con 16 valores y red que no responde: `tools/alpha22/Prueba_Pantalla_Datos`.
 - En la v2 los dos primeros se activan al regenerar el core precompilado, en el cierre de la alpha.
-- Banco: `tools/alpha22/Prueba_microSD_Pedidos`. Estado: simulado y compilado en v2 y v3; falta la placa.
+- Banco: `tools/alpha22/Prueba_microSD_Pedidos`. Estado: PASS_PHYSICAL en la v3; falta la v2.

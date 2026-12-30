@@ -7,6 +7,7 @@
 #include "JWPLC_UI_SystemHooks.h"
 
 #include <cstring>
+#include <JWPLC_TFT_Frame.h>
 
 
 extern "C"
@@ -170,6 +171,61 @@ static bool pauseIdleDraw()
     {
     }
     return g_displayMode == DISPLAY_MODE_IDLE;
+}
+
+// Página USER completa, con el bus de dibujo tomado.
+static void drawUserEntry()
+{
+    JWPLC_TFT.fillScreen(JWPLC_TFT_BLACK);
+
+    jwplcUserDisplayEnterCallback();
+    jwplcUIEnter();
+    jwplcUIPageEnter(jwplcUIRuntimeCurrentPage());
+
+    jwplcUIRuntimeDrawStatic(&JWPLC_TFT);
+    jwplcUIRuntimeDrawDirty(&JWPLC_TFT);
+    jwplcUIOverlayDraw(&JWPLC_TFT, true);
+    jwplcUIRuntimeConsumePageRedrawPending();
+    jwplcUIRuntimeConsumeRefreshRequest();
+
+    g_userRefreshForced = false;
+}
+
+#if defined(JWPLC_TFT_HAS_FRAME)
+extern TaskHandle_t loopTaskHandle;
+static volatile bool g_systemRefreshRunning = false;
+static volatile bool g_userEntryPending = false;
+
+// La dibuja quien llegue primero: la tarea del sistema o loop(), si dibuja en la TFT justo después de enterUserUI().
+static void drawPendingUserEntry()
+{
+    if (!acquireTFTBus(200))
+    {
+        return; // sigue pendiente: se intenta en el próximo ciclo de pantalla
+    }
+    if (g_userEntryPending)
+    {
+        g_userEntryPending = false;
+        drawUserEntry();
+        jwplcFrameSetPending(nullptr);
+    }
+    releaseTFTBus();
+}
+#endif
+
+// Sale de USER. Si la página pedida no llegó a dibujarse, tampoco hubo entrada que cerrar.
+static void leaveUserUI()
+{
+#if defined(JWPLC_TFT_HAS_FRAME)
+    if (g_userEntryPending)
+    {
+        g_userEntryPending = false;
+        jwplcFrameSetPending(nullptr);
+        return;
+    }
+#endif
+    jwplcUserDisplayExitCallback();
+    jwplcUIExit();
 }
 
 static void resetDisplayState()
@@ -852,21 +908,21 @@ namespace JWPLCDisplay
 
         jwplcUIRuntimePrepareEnter();
 
+#if defined(JWPLC_TFT_HAS_FRAME)
+        // v3: pedida desde loop(), la dibuja la tarea del sistema por partes y loop() sigue. Durante setup() esa tarea aún
+        // no corre: se dibuja aquí.
+        if (g_systemRefreshRunning && jwplcFrameOn && xTaskGetCurrentTaskHandle() == loopTaskHandle)
+        {
+            g_userEntryPending = true;
+            jwplcFrameSetPending(drawPendingUserEntry);
+            jwplcSystemForceDisplayRefresh();
+            return;
+        }
+#endif
+
         if (acquireTFTBus(100))
         {
-            JWPLC_TFT.fillScreen(JWPLC_TFT_BLACK);
-
-            jwplcUserDisplayEnterCallback();
-            jwplcUIEnter();
-            jwplcUIPageEnter(jwplcUIRuntimeCurrentPage());
-
-            jwplcUIRuntimeDrawStatic(&JWPLC_TFT);
-            jwplcUIRuntimeDrawDirty(&JWPLC_TFT);
-            jwplcUIOverlayDraw(&JWPLC_TFT, true);
-            jwplcUIRuntimeConsumePageRedrawPending();
-            jwplcUIRuntimeConsumeRefreshRequest();
-
-            g_userRefreshForced = false;
+            drawUserEntry();
             releaseTFTBus();
         }
 
@@ -880,8 +936,7 @@ namespace JWPLCDisplay
         g_systemFromUser = (g_displayMode == DISPLAY_MODE_USER);
         if (g_displayMode == DISPLAY_MODE_USER)
         {
-            jwplcUserDisplayExitCallback();
-            jwplcUIExit();
+            leaveUserUI();
         }
         g_displayMode = DISPLAY_MODE_SYSTEM;
         g_userRefreshForced = false;
@@ -900,8 +955,7 @@ namespace JWPLCDisplay
     {
         if (g_displayMode == DISPLAY_MODE_USER)
         {
-            jwplcUserDisplayExitCallback();
-            jwplcUIExit();
+            leaveUserUI();
         }
         else if (g_displayMode == DISPLAY_MODE_SYSTEM)
         {
@@ -1345,6 +1399,15 @@ extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC
 
     // Antes de tomar el bus de la TFT: puede escribir la NVS o reiniciar (cambios guardados en CONFIG).
     jwplcSysScreenAutoService();
+
+#if defined(JWPLC_TFT_HAS_FRAME)
+    g_systemRefreshRunning = true;
+    if (g_userEntryPending)
+    {
+        drawPendingUserEntry();
+        return;
+    }
+#endif
 
     // Una pregunta pedida desde fuera (systemAsk) enciende la luz y se abre desde cualquier vista.
     if (jwplcSysScreenAsking() && jwplcSysScreenAvailable())

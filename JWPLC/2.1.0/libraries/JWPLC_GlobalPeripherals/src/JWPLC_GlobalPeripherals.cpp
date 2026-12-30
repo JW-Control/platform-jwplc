@@ -594,6 +594,7 @@ static bool startSdTask()
 
 extern "C" void jwplcDataLogTickCallback(void)
 {
+    JWPLC_SD.sampleDataLogs();
     if (!startSdTask())
     {
         JWPLC_SD.serviceDataLogs(); // sin RAM para la tarea: se atiende aqui, como en la v2
@@ -602,6 +603,7 @@ extern "C" void jwplcDataLogTickCallback(void)
 #else
 extern "C" void jwplcDataLogTickCallback(void)
 {
+    JWPLC_SD.sampleDataLogs();
     JWPLC_SD.serviceDataLogs();
 }
 #endif

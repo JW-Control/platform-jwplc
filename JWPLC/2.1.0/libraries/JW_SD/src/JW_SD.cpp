@@ -26,6 +26,14 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <esp_system.h>
+#if __has_include("jwplc_peripherals.h")
+#include "jwplc_peripherals.h"
+#define JW_SD_HAS_CLOCK 1
+#endif
+#include <time.h>
+
+// Hay un reinicio por programa en curso: los DataLog graban ya, sin esperar su plazo.
+static volatile bool s_restarting = false;
 
 extern TaskHandle_t loopTaskHandle; // main.cpp del core
 #endif
@@ -1390,6 +1398,8 @@ bool JW_SD::registerDataLog(
         return false;
     }
 
+    finishBeforeRestart();
+
     lockDataLogRegistry();
 
     for (
@@ -1545,6 +1555,8 @@ JWPLCDataLog::JWPLCDataLog()
 
 JWPLCDataLog::~JWPLCDataLog()
 {
+    stop();
+
     JW_SD *storage =
         _storage;
 
@@ -2122,6 +2134,7 @@ bool JWPLCDataLog::shouldCommitUnsafe(
     }
 
     if (
+        s_restarting ||
         _count >=
         _commitThresholdBytes)
     {
@@ -2298,6 +2311,16 @@ bool JWPLCDataLog::commitInternal(
         }
     }
 
+    // Encabezado del registro automático: solo si el archivo es nuevo, también tras cambiar la tarjeta.
+    if (_header.length() > 0 && _headerGeneration != _fileGeneration)
+    {
+        if (_file.size() == 0)
+        {
+            _file.print(_header);
+        }
+        _headerGeneration = _fileGeneration;
+    }
+
     size_t remaining =
         snapshotCount;
 
@@ -2432,9 +2455,232 @@ bool JWPLCDataLog::commitInternal(
     return true;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Registro automático
+// ---------------------------------------------------------------------------------------------------------------------
+// Toma los datos la tarea del sistema, no la que graba: una pausa de la tarjeta no atrasa los registros.
+
+static constexpr uint8_t MAX_SAMPLERS = 4;
+static JWPLCDataLog *s_samplers[MAX_SAMPLERS] = {};
+
+static SemaphoreHandle_t samplersMutex()
+{
+    static SemaphoreHandle_t mutex = xSemaphoreCreateMutex();
+    return mutex;
+}
+
+bool JWPLCDataLog::addSource(const char *name, char type, uint8_t size, const void *source, uint16_t pin, uint8_t decimals)
+{
+    if (name == nullptr || _periodMs != 0 || _columns.size() >= MAX_COLUMNS)
+    {
+        setError(JW_SD_ERR_DATALOG_INVALID_CONFIG);
+        return false;
+    }
+    _columns.push_back({String(name), source, pin, type, size, decimals > 6 ? (uint8_t)6 : decimals});
+    return true;
+}
+
+bool JWPLCDataLog::addPin(const char *name, uint16_t pin)
+{
+    return addSource(name, 'p', 1, nullptr, pin, 0);
+}
+
+bool JWPLCDataLog::start(uint32_t periodMs)
+{
+    if (!isActive())
+    {
+        setError(JW_SD_ERR_DATALOG_NOT_ACTIVE);
+        return false;
+    }
+    if (periodMs < 10 || _columns.empty())
+    {
+        setError(JW_SD_ERR_DATALOG_INVALID_CONFIG);
+        return false;
+    }
+    stop();
+
+    _header = "Fecha,Hora";
+    for (const Column &column : _columns)
+    {
+        _header += ',';
+        _header += column.name;
+    }
+    _header += '\n';
+    _headerGeneration = _fileGeneration - 1;
+    _clockMs = 0;
+    _lostRecords = 0;
+    _nextMs = millis();
+
+    bool added = false;
+    xSemaphoreTake(samplersMutex(), portMAX_DELAY);
+    for (JWPLCDataLog *&slot : s_samplers)
+    {
+        if (slot == nullptr)
+        {
+            slot = this;
+            _periodMs = periodMs;
+            added = true;
+            break;
+        }
+    }
+    xSemaphoreGive(samplersMutex());
+    if (!added)
+    {
+        setError(JW_SD_ERR_DATALOG_NO_SLOT);
+    }
+    return added;
+}
+
+void JWPLCDataLog::stop()
+{
+    if (_periodMs == 0)
+    {
+        return;
+    }
+    xSemaphoreTake(samplersMutex(), portMAX_DELAY);
+    for (JWPLCDataLog *&slot : s_samplers)
+    {
+        if (slot == this)
+        {
+            slot = nullptr;
+        }
+    }
+    _periodMs = 0;
+    xSemaphoreGive(samplersMutex());
+}
+
+bool JWPLCDataLog::isRunning() const
+{
+    return _periodMs != 0;
+}
+
+uint32_t JWPLCDataLog::lostRecords() const
+{
+    return _lostRecords;
+}
+
+// Hora del RTC en ms desde 1970, sin zona horaria; 0 si el reloj no tiene hora.
+static int64_t clockNowMs(uint32_t now)
+{
+#if defined(JW_SD_HAS_CLOCK)
+    const JWPLC_RTCState *rtc = jwplcGetRTCState();
+    if (rtc != nullptr && rtc->valid && rtc->year >= 2000 && rtc->month >= 1 && rtc->month <= 12)
+    {
+        const int32_t y = rtc->year - (rtc->month <= 2 ? 1 : 0);
+        const uint32_t yoe = (uint32_t)(y % 400);
+        const uint32_t doy = (153u * (rtc->month + (rtc->month > 2 ? -3 : 9)) + 2) / 5 + rtc->day - 1;
+        const int64_t days = (int64_t)(y / 400) * 146097 + (yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468;
+        const int64_t seconds = days * 86400 + rtc->hour * 3600 + rtc->minute * 60 + rtc->second;
+        return seconds * 1000 + (uint32_t)(now - rtc->last_update_ms);
+    }
+#endif
+    (void)now;
+    return 0;
+}
+
+void JWPLCDataLog::sample(uint32_t now)
+{
+    if ((int32_t)(now - _nextMs) < 0)
+    {
+        return;
+    }
+    // Se cuenta desde la hora prevista: un atraso no corre los siguientes. Si se pasó más de un periodo, se anota.
+    const uint32_t late = (now - _nextMs) / _periodMs;
+    _lostRecords += late;
+    _nextMs += (late + 1) * _periodMs;
+
+    char line[320];
+    size_t n;
+    const int64_t rtcMs = clockNowMs(now);
+    if (rtcMs != 0)
+    {
+        // La copia del RTC avanza de a un segundo: la hora del registro sigue el periodo y se corrige si difieren.
+        _clockMs += (int64_t)(late + 1) * _periodMs;
+        if (_clockMs - rtcMs > 1500 || rtcMs - _clockMs > 1500)
+        {
+            _clockMs = rtcMs / 1000 * 1000;
+        }
+        const time_t seconds = (time_t)(_clockMs / 1000);
+        struct tm t;
+        gmtime_r(&seconds, &t);
+        n = strftime(line, sizeof(line), "%Y-%m-%d,%H:%M:%S", &t);
+        if (_periodMs % 1000 != 0)
+        {
+            n += snprintf(line + n, sizeof(line) - n, ".%03u", (unsigned)(_clockMs % 1000));
+        }
+    }
+    else
+    {
+        // Sin hora en el RTC: tiempo desde el encendido.
+        _clockMs = 0;
+        const uint32_t s = now / 1000;
+        n = snprintf(line, sizeof(line), "SIN HORA,%lu:%02u:%02u.%03u", (unsigned long)(s / 3600), (unsigned)(s / 60 % 60),
+                     (unsigned)(s % 60), (unsigned)(now % 1000));
+    }
+
+    for (const Column &column : _columns)
+    {
+        if (n + 48 >= sizeof(line))
+        {
+            break;
+        }
+        int32_t value = 0;
+        switch (column.type)
+        {
+        case 'f':
+            n += snprintf(line + n, sizeof(line) - n, ",%.*f", column.decimals, (double)*(const volatile float *)column.source);
+            continue;
+        case 'p':
+            value = digitalRead(column.pin);
+            break;
+        case 'b':
+            value = *(const volatile bool *)column.source;
+            break;
+        case 'u':
+            n += snprintf(line + n, sizeof(line) - n, ",%lu",
+                          (unsigned long)(column.size == 1   ? *(const volatile uint8_t *)column.source
+                                          : column.size == 2 ? *(const volatile uint16_t *)column.source
+                                                             : *(const volatile uint32_t *)column.source));
+            continue;
+        default:
+            value = column.size == 1   ? *(const volatile int8_t *)column.source
+                    : column.size == 2 ? *(const volatile int16_t *)column.source
+                                       : *(const volatile int32_t *)column.source;
+            break;
+        }
+        n += snprintf(line + n, sizeof(line) - n, ",%ld", (long)value);
+    }
+
+    if (writeLine(line) == 0)
+    {
+        _lostRecords = _lostRecords + 1;
+    }
+}
+
+void JWPLCDataLog::sampleAll()
+{
+    xSemaphoreTake(samplersMutex(), portMAX_DELAY);
+    const uint32_t now = millis();
+    for (JWPLCDataLog *log : s_samplers)
+    {
+        if (log != nullptr)
+        {
+            log->sample(now);
+        }
+    }
+    xSemaphoreGive(samplersMutex());
+}
+
+void JW_SD::sampleDataLogs()
+{
+    JWPLCDataLog::sampleAll();
+}
+
 bool JWPLCDataLog::close(
     bool commitPending)
 {
+    stop();
+
     if (!ensureStateMutex())
     {
         return false;
@@ -2512,6 +2758,7 @@ bool JWPLCDataLog::close(
 
     lockState();
 
+    _columns.clear();
     resetState(true);
 
     setError(JW_SD_OK);
@@ -2877,6 +3124,8 @@ void JWPLCDataLog::resetState(
     _path[0] =
         '\0';
 
+    _header = "";
+
     _acceptedWrites = 0;
     _acceptedBytes = 0;
     _committedBytes = 0;
@@ -3000,19 +3249,41 @@ static JW_SD *s_writeBehindCard = nullptr;
 
 static void finishWritesBeforeRestart()
 {
-    for (uint16_t ms = 0; ms < 3000 && s_writeBehindCard->writesPending(); ++ms)
+    s_restarting = true;
+    for (uint16_t ms = 0; ms < 3000 && (s_writeBehindCard->writesPending() || s_writeBehindCard->dataLogsPending()); ++ms)
     {
         vTaskDelay(1);
     }
 }
 
-std::shared_ptr<JW_SDWriter> JW_SD::startWriter(const char *path, bool append)
+void JW_SD::finishBeforeRestart()
 {
     if (s_writeBehindCard == nullptr)
     {
         s_writeBehindCard = this;
         esp_register_shutdown_handler(finishWritesBeforeRestart);
     }
+}
+
+bool JW_SD::dataLogsPending() const
+{
+    if (!_ready)
+    {
+        return false;
+    }
+    for (JWPLCDataLog *log : _dataLogs)
+    {
+        if (log != nullptr && log->pendingBytes() > 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::shared_ptr<JW_SDWriter> JW_SD::startWriter(const char *path, bool append)
+{
+    finishBeforeRestart();
 
     auto writer = std::make_shared<JW_SDWriter>();
     if (!writer->allocate())

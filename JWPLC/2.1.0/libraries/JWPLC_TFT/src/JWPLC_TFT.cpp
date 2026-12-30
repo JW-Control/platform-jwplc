@@ -111,6 +111,16 @@ const JWPLC_TFTFont JWPLC_FONT_MONO_BOLD_18 = {1, &FreeMonoBold18pt7b};
 const JWPLC_TFTFont JWPLC_FONT_MONO_24 = {1, &FreeMono24pt7b};
 const JWPLC_TFTFont JWPLC_FONT_MONO_BOLD_24 = {1, &FreeMonoBold24pt7b};
 
+#if defined(JWPLC_TFT_HAS_FRAME)
+extern TaskHandle_t loopTaskHandle;
+static std::atomic<void (*)()> g_pendingDraw{nullptr};
+
+void jwplcFrameSetPending(void (*draw)())
+{
+    g_pendingDraw.store(draw, std::memory_order_release);
+}
+#endif
+
 namespace
 {
     // Candado de dibujo. v2: el bus SPI compartido. v3: el búfer en PSRAM o, si no hay búfer, el bus de la TFT y la
@@ -120,6 +130,14 @@ namespace
 #if defined(JWPLC_TFT_HAS_FRAME)
         if (jwplcFrameOn)
         {
+            if (g_pendingDraw.load(std::memory_order_acquire) != nullptr && xTaskGetCurrentTaskHandle() == loopTaskHandle)
+            {
+                void (*draw)() = g_pendingDraw.exchange(nullptr);
+                if (draw != nullptr)
+                {
+                    draw();
+                }
+            }
             return jwplcFrameLock(timeoutMs);
         }
         if (!jwplcPanelSPI_acquire(timeoutMs))

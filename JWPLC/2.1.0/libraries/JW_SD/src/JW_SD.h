@@ -5,6 +5,8 @@
 #include <SPI.h>
 #include <SD.h>
 #include <memory>
+#include <type_traits>
+#include <vector>
 #if defined(JWPLC_BASIC_V3)
 #include <SD_MMC.h> // v3: microSD por SDMMC (A22)
 #endif
@@ -45,7 +47,7 @@ struct JW_SDDataLogConfig
 {
     static constexpr size_t DEFAULT_BUFFER_SIZE = 4096;
     static constexpr size_t DEFAULT_COMMIT_THRESHOLD_BYTES = 512;
-    static constexpr uint32_t DEFAULT_COMMIT_TIMEOUT_MS = 5000;
+    static constexpr uint32_t DEFAULT_COMMIT_TIMEOUT_MS = 1000;
 
     size_t bufferSize;
     size_t commitThresholdBytes;
@@ -198,6 +200,36 @@ public:
     size_t writeLine(
         const char *text);
 
+    // Registro automático: se eligen las columnas una vez y start() guarda una línea por periodo, con fecha y hora.
+    //
+    //   registro.begin(JWPLC_SD, "/proceso.csv");
+    //   registro.addColumn("Temp", temperatura);   // variable global
+    //   registro.addPin("Bomba", Q0_0);
+    //   registro.start(1000);
+    //
+    // La variable se lee en cada registro: tiene que ser global (no una local de setup()).
+    template <typename T>
+    bool addColumn(const char *name, T &variable, uint8_t decimals = 2)
+    {
+        typedef typename std::remove_cv<T>::type V;
+        static_assert(!std::is_const<T>::value, "addColumn() necesita una variable, no una constante");
+        static_assert(std::is_same<V, float>::value || ((std::is_integral<V>::value || std::is_enum<V>::value) && sizeof(V) <= 4),
+                      "addColumn() acepta bool, enteros de hasta 32 bits y float (usa float en vez de double)");
+        const char type = std::is_same<V, float>::value ? 'f'
+                          : std::is_same<V, bool>::value ? 'b'
+                          : std::is_unsigned<V>::value   ? 'u'
+                                                         : 'i';
+        return addSource(name, type, sizeof(V), const_cast<const V *>(&variable), 0, decimals);
+    }
+
+    // Estado de una entrada o salida (0 o 1).
+    bool addPin(const char *name, uint16_t pin);
+
+    bool start(uint32_t periodMs);
+    void stop();
+    bool isRunning() const;
+    uint32_t lostRecords() const; // registros que no se guardaron: búfer lleno (sin tarjeta) o un periodo que no se alcanzó
+
     // Servicio manual opcional. El runtime JWPLC ya atiende automáticamente
     // los DataLogs registrados mediante jwplcDataLogTickCallback().
     void service();
@@ -234,6 +266,28 @@ private:
     friend class JW_SD;
 
     static constexpr size_t MAX_PATH = 96;
+    static constexpr size_t MAX_COLUMNS = 16;
+
+    struct Column
+    {
+        String name;
+        const void *source;
+        uint16_t pin;
+        char type; // 'b' bool, 'i' con signo, 'u' sin signo, 'f' float, 'p' pin
+        uint8_t size;
+        uint8_t decimals;
+    };
+    std::vector<Column> _columns;
+    String _header;
+    uint32_t _headerGeneration = 0;
+    volatile uint32_t _periodMs = 0; // 0 = registro automático detenido
+    uint32_t _nextMs = 0;
+    int64_t _clockMs = 0; // hora del último registro, en ms
+    volatile uint32_t _lostRecords = 0;
+
+    bool addSource(const char *name, char type, uint8_t size, const void *source, uint16_t pin, uint8_t decimals);
+    void sample(uint32_t now);
+    static void sampleAll();
 
     JW_SD *_storage = nullptr;
 
@@ -458,6 +512,9 @@ public:
 
     void serviceDataLogs();
 
+    // Toma los registros automáticos que tocan. La llama el runtime; no espera a la tarjeta.
+    void sampleDataLogs();
+
     uint8_t activeDataLogs() const;
 
     // Atiende una parte del pedido JWPLCFileJob en curso. serviceDataLogs() ya la llama.
@@ -466,6 +523,7 @@ public:
 
     // Archivos que print(), write() y close() dejaron pendientes, y cuántos no se pudieron grabar desde el arranque.
     bool writesPending() const;
+    bool dataLogsPending() const; // hay registros de un DataLog sin grabar
     uint32_t failedWrites() const;
 
     // Herramientas avanzadas de bloqueo manual.
@@ -523,6 +581,8 @@ private:
     uint32_t _operationTimeoutMs;
 
     JW_SDError _lastError;
+
+    void finishBeforeRestart(); // ESP.restart() y OTA: primero se graba lo pendiente
 
     JWPLCDataLog *_dataLogs[MAX_DATALOGS] =
         {nullptr};

@@ -148,7 +148,8 @@ JWPLC_Display.enterUserUI();
 JWPLC_Display.goIdle();
 ```
 
-para cambios explícitos desde el sketch.
+para cambios explícitos desde el sketch. En la v3, `enterUserUI()` llamada desde `loop()` no espera al dibujo: la página
+la pinta la tarea del sistema. Si el sketch dibuja con `JWPLC_TFT` justo después, la página se completa antes.
 
 ### Qué genera HMI Designer
 
