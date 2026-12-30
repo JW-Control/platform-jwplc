@@ -25,6 +25,7 @@
   El sketch compila tambien con el package desde f1eb1fc8, para comparar versiones con la misma prueba.
 
   Nucleo de la pantalla: 0 de fabrica; para comparar, compilar con -DJWPLC_TFT_FRAME_CORE=1.
+  Buzzer: con -DPRUEBA_MEZCLA=1 suenan 4 notas mezcladas, muy bajo, durante todos los casos.
   WiFi: con prueba_wifi_cred.h (git lo ignora; PRUEBA_WIFI_RED y PRUEBA_WIFI_CLAVE), RED_LENTA va por WiFi y durante todos
   los casos hay un servidor de eco UDP en el puerto 5005. Solo en placas con la antena puesta.
 */
@@ -243,11 +244,24 @@ void setup()
     Serial.printf("DATOS | WiFi %s\n", WiFi.localIP().toString().c_str());
 #endif
     Serial.printf("DATOS | pantalla en el nucleo %d\n", (int)JWPLC_TFT_FRAME_CORE);
+#if PRUEBA_MEZCLA
+    JWPLC_Buzzer.setVolume(1);
+    JWPLC_Buzzer.setMode(JWPLC_BUZZER_MIX);
+    Serial.println("DATOS | mezcla del buzzer sonando");
+#endif
     empezar();
 }
 
 void loop()
 {
+#if PRUEBA_MEZCLA
+    static uint32_t acorde = 0;
+    if (acorde == 0 || millis() - acorde >= 20000)
+    {
+        acorde = millis();
+        JWPLC_Buzzer.chord(30000, 262, 330, 392, 523);
+    }
+#endif
     const uint32_t us = micros();
     const uint32_t d = us - g_previo;
     g_previo = us;
