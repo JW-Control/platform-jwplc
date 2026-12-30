@@ -14,6 +14,8 @@
     DI     | cada cambio: entrada, ON u OFF y cuantas estan encendidas a la vez
     VISTAS | entradas que ya encendieron y apagaron, y las que faltan (cada 5 s)
     AI     | por canal: promedio, minimo y maximo del ultimo segundo en voltios, y falla
+    CRUDO  | por canal: voltios sin la calibracion (tope 12,288) y variacion pico a pico en mV, ultimos 640 ms
+    CAL    | al arrancar: puntos guardados por el usuario y de fabrica en tension y en corriente (0 = sin calibrar)
 */
 static uint8_t g_antes = 0, g_on = 0, g_off = 0;
 static float g_suma[4], g_min[4], g_max[4];
@@ -46,12 +48,22 @@ static uint8_t leerDI()
     return v;
 }
 
+static unsigned puntos(uint8_t c, uint8_t tipo, bool fabrica)
+{
+    JWPLC_AICalTable t;
+    return jwplcAnalogCalGetStored(c, tipo, fabrica, &t) ? jwplcAnalogCalCount(&t) : 0;
+}
+
 void setup()
 {
     Serial.begin(115200);
     delay(3000);
     Serial.printf("INICIO | E/S listo=%d falla=%u | ADS1115=%s | AI=%u\n", JWPLC_IO.ready() ? 1 : 0, JWPLC_IO.fault(),
                   JWPLC_AI.present() ? "si" : "no", (unsigned)JWPLC_Identity.analogInputs());
+    for (uint8_t c = 0; c < 4; c++)
+        Serial.printf("CAL    | AI0_%u | tension: usuario=%u fabrica=%u | corriente: usuario=%u fabrica=%u\n", c,
+                      puntos(c, JWPLC_AI_CAL_V, false), puntos(c, JWPLC_AI_CAL_V, true), puntos(c, JWPLC_AI_CAL_MA, false),
+                      puntos(c, JWPLC_AI_CAL_MA, true));
     vaciar();
     g_antes = leerDI();
 }
@@ -97,6 +109,15 @@ void loop()
         for (uint8_t c = 0; c < 4; c++)
             Serial.printf("%s AI0_%u %.3f (%.3f a %.3f) f%u", c ? " |" : "AI     |", c, g_suma[c] / g_n, g_min[c], g_max[c],
                           JWPLC_AI.fault(AI0_X[c]));
+        Serial.println();
+        for (uint8_t c = 0; c < 4; c++)
+        {
+            int32_t uv = 0, pp = 0;
+            const bool hay = jwplcAnalogCalSample(c, &uv, &pp);
+            Serial.printf("%s AI0_%u ", c ? " |" : "CRUDO  |", c);
+            if (hay) Serial.printf("%.4f V pp=%.2f mV", uv / 1e6f, pp / 1000.0f);
+            else Serial.print("sin dato");
+        }
         Serial.println();
         vaciar();
     }
