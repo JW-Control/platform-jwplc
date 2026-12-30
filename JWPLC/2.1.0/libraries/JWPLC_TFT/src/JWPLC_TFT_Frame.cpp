@@ -215,6 +215,7 @@ struct DrawOp
     const uint8_t *bits;       // en la flash
 };
 constexpr uint16_t MAX_OPS = 192;
+constexpr uint16_t MAX_FILL = 4096; // píxeles de un relleno que se dibujan de una vez
 DrawOp g_ops[MAX_OPS];
 uint16_t g_opHead = 0; // siguiente por dibujar
 volatile uint16_t g_opCount = 0;
@@ -304,12 +305,25 @@ bool drawPending(uint32_t maxUs)
     uint32_t work = 0; // píxeles más un costo fijo: el reloj no se mira en cada operación
     while (g_opCount)
     {
-        const DrawOp &op = g_ops[g_opHead];
+        DrawOp &next = g_ops[g_opHead];
+        DrawOp op = next;
+        // Un relleno grande (el fondo de una página son ~8 ms) va por franjas, para soltar el candado entre una y otra.
+        const uint16_t strip = op.w >= MAX_FILL ? 1 : (uint16_t)(MAX_FILL / op.w);
+        const bool partial = op.size == 0 && op.h > strip;
+        if (partial)
+        {
+            op.h = strip;
+            next.y = (int16_t)(next.y + strip);
+            next.h = (uint16_t)(next.h - strip);
+        }
         drawOp(op);
         const uint32_t scale = op.size == 0 ? 1 : op.size;
         work += 16 + (uint32_t)op.w * op.h * scale * scale;
-        g_opHead = (uint16_t)((g_opHead + 1) % MAX_OPS);
-        g_opCount = (uint16_t)(g_opCount - 1);
+        if (!partial)
+        {
+            g_opHead = (uint16_t)((g_opHead + 1) % MAX_OPS);
+            g_opCount = (uint16_t)(g_opCount - 1);
+        }
         if (work >= 512)
         {
             work = 0;
@@ -336,7 +350,7 @@ void addOp(const DrawOp &op)
 {
     // Anotar no pinta, pero preparar una página entera (textos, formatos) también es tiempo que se le quita a loop().
     worked(OP_WORK);
-    if (g_opCount == MAX_OPS)
+    while (g_opCount == MAX_OPS)
     {
         drawPending(0); // solo hace lugar: el resto lo sigue dibujando el otro núcleo
         worked(512);
