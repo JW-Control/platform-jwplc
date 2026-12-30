@@ -328,7 +328,12 @@ bool USBCDC::rebootEnabled(void) {
   return reboot_enable;
 }
 
+// Mirar si llegó un dato desde loop()/loop1() cuenta como «esperando» para el vigilante de la v3 (main.cpp):
+// while (!Serial.available()) {} esperando el monitor serie no reinicia (aprobado por el propietario 30/12/2026).
+extern "C" void jwplcLoopYieldHook(void);
+
 int USBCDC::available(void) {
+  jwplcLoopYieldHook();
   if (itf >= CFG_TUD_CDC || rx_queue == NULL) {
     return -1;
   }

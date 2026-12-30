@@ -559,7 +559,12 @@ size_t HWCDC::setRxBufferSize(size_t rx_queue_len) {
   return rx_queue_len;
 }
 
+// Mirar si llegó un dato desde loop()/loop1() cuenta como «esperando» para el vigilante de la v3 (main.cpp):
+// while (!Serial.available()) {} esperando el monitor serie no reinicia (aprobado por el propietario 30/12/2026).
+extern "C" void jwplcLoopYieldHook(void);
+
 int HWCDC::available(void) {
+  jwplcLoopYieldHook();
   if (rx_queue == NULL) {
     return -1;
   }

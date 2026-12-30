@@ -552,7 +552,12 @@ void HardwareSerial::setDebugOutput(bool en) {
   }
 }
 
+// Mirar si llegó un dato desde loop()/loop1() cuenta como «esperando» para el vigilante de la v3 (main.cpp):
+// while (!Serial.available()) {} esperando el monitor serie no reinicia (aprobado por el propietario 30/12/2026).
+extern "C" void jwplcLoopYieldHook(void);
+
 int HardwareSerial::available(void) {
+  jwplcLoopYieldHook();
   return uartAvailable(_uart);
 }
 int HardwareSerial::availableForWrite(void) {
