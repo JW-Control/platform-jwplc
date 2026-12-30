@@ -62,8 +62,8 @@ const JWPLC_RTCState* jwplcGetRTCState(void);
 void jwplcSystemInitState(void);
 void jwplcSystemSetIOReady(bool ready);
 void jwplcSystemScanIO(void);
-// Termina la primera pantalla IDLE antes de setup() (ver jwplc_peripherals.cpp).
-void jwplcSystemFinishFirstFrame(void);
+// Muestra la primera pantalla IDLE, completa, al terminar setup().
+void jwplcSystemShowFirstFrame(void);
 #if defined(JWPLC_BASIC_V3)
 // v3: el TCA6424A avisa por TCA-INT y una tarea lee las entradas en el momento. La lectura periodica queda de respaldo.
 void jwplcSystemStartInputInterrupt(void);
@@ -91,6 +91,8 @@ bool jwplcSystemConsumeDisplayDirty(void);
 // Hooks de display para implementar desde el sketch si se desea
 bool jwplcDisplayBeginCallback(void);
 void jwplcDisplayRefreshCallback(const JWPLC_IOState* io, const JWPLC_RTCState* rtc);
+// Dibuja la IDLE completa de una sola vez. No hace nada si el sketch ya entro a USER en setup().
+void jwplcDisplayFirstFrameCallback(const JWPLC_IOState* io, const JWPLC_RTCState* rtc);
 
 // Hooks de RTC para implementar desde el sketch si se desea
 bool jwplcRTCBeginCallback(void);

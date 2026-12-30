@@ -180,6 +180,13 @@ bool jwplcDisplayBeginCallback(void)
     return false;
 }
 
+void jwplcDisplayFirstFrameCallback(const JWPLC_IOState *io, const JWPLC_RTCState *rtc) __attribute__((weak));
+void jwplcDisplayFirstFrameCallback(const JWPLC_IOState *io, const JWPLC_RTCState *rtc)
+{
+    (void)io;
+    (void)rtc;
+}
+
 void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC_RTCState *rtc) __attribute__((weak));
 void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC_RTCState *rtc)
 {
@@ -561,15 +568,12 @@ void jwplcSystemScanIO(void)
 #endif
 }
 
-void jwplcSystemFinishFirstFrame(void)
+void jwplcSystemShowFirstFrame(void)
 {
-    // La IDLE se dibuja en 4 partes, una por llamada; initPeripherals() hace la primera (marco y divisiones). El resto
-    // quedaba para jwplcSystemTask, que espera a que termine setup(): con un setup() largo se veian solo las lineas.
-    // Sin TFT la llamada no hace nada.
-    for (uint8_t part = 1; part < 4; ++part)
-    {
-        jwplcDisplayRefreshCallback(&g_ioState, &g_rtcState);
-    }
+    // jwplcSystemTask todavia espera a que termine setup(): nadie mas lee entradas, reloj ni dibuja la IDLE.
+    jwplcSystemScanIO();
+    jwplcSystemTickRTC();
+    jwplcDisplayFirstFrameCallback(&g_ioState, &g_rtcState);
 }
 
 void jwplcSystemTickRTC(void)

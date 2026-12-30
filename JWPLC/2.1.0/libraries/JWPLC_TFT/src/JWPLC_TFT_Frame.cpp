@@ -9,6 +9,7 @@
 
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <esp32-hal-periman.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -523,9 +524,11 @@ void frameTask(void *)
 #if !defined(JWSIM)
     g_stats.dma = JWPLC_TFT_FRAME_DMA && dmaBegin();
 #endif
+    bool lit = false;
     for (;;)
     {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        bool sent = false;
         bool more = true;
         while (more)
         {
@@ -544,7 +547,17 @@ void frameTask(void *)
             if (found)
             {
                 sendRect(r);
+                sent = true;
                 jwplcPanelSPI_yield();
+            }
+        }
+        if (sent && !lit)
+        {
+            // Primera imagen completa: recién ahora la luz. Si JWPLC_Display ya la maneja por PWM, esto no la cambia.
+            lit = true;
+            if (perimanGetPinBusType(JWPLC_TFT_BL) == ESP32_BUS_TYPE_GPIO)
+            {
+                digitalWrite(JWPLC_TFT_BL, HIGH);
             }
         }
     }

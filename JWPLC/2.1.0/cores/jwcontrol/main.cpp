@@ -299,7 +299,6 @@ void loopTask(void *pvParameters)
 
   initPeripherals();
   jwplcSystemScanIO(); // dejar inputs ya disponibles antes de setup()
-  jwplcSystemFinishFirstFrame();
 #endif
   setup();
 
@@ -317,6 +316,11 @@ void loopTask(void *pvParameters)
     printAfterSetupInfo();
   }
 #endif
+#endif
+
+#if !defined(JWPLC_RECOVERY_BUILD)
+  // Regla del propietario (29/12/2026): la IDLE aparece completa recien al terminar setup(). Antes quedaba a medias.
+  jwplcSystemShowFirstFrame();
 #endif
 
   if (initSemaphore != NULL)

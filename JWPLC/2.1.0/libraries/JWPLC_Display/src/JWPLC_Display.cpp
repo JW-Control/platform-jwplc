@@ -1312,6 +1312,30 @@ void JWPLC_DisplayClass::setSystemIdleReturn(uint16_t seconds)
     g_boardIdleSec = seconds;
 }
 
+extern "C" void jwplcDisplayFirstFrameCallback(const JWPLC_IOState *io, const JWPLC_RTCState *rtc)
+{
+    if (!g_tftReady || g_displayMode != DISPLAY_MODE_IDLE)
+    {
+        return; // el sketch ya muestra lo suyo
+    }
+
+    jwplcSysScreenAutoService(); // puede escribir la NVS: antes de tomar el bus
+
+    // La IDLE se dibuja en 4 partes, una por llamada. En la v3 el búfer se envía recién al soltar el bus; en la v2, que
+    // dibuja directo, el panel queda apagado mientras tanto. Así aparece completa de una vez.
+    if (!acquireTFTBus(200))
+    {
+        return;
+    }
+    JWPLC_TFT.setPanelOn(false);
+    for (uint8_t part = 0; part < 4; ++part)
+    {
+        jwplcDisplayRefreshCallback(io, rtc);
+    }
+    JWPLC_TFT.setPanelOn(true);
+    releaseTFTBus();
+}
+
 extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC_RTCState *rtc)
 {
     if (!g_tftReady)

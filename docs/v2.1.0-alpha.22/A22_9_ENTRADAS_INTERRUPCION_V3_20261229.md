@@ -54,10 +54,14 @@ Medido en placa: los paros de `loop()` al cambiar de página bajaron, sin errore
 
 ## Primera pantalla al encender (v2 y v3)
 
-La IDLE se dibuja en 4 partes. Antes de `setup()` solo salía la primera (marco y divisiones) y el resto esperaba a que
-`setup()` terminara: con `delay(1500)` se veían solo las líneas ese tiempo. `jwplcSystemFinishFirstFrame()` termina las 4
-antes de `setup()`, con las entradas ya leídas. Simulado: completa a los 1200 ms, con `setup()` aún en curso; en la v2
-`setup()` empieza unos 9 ms después. Durante un `setup()` largo la IDLE se ve completa, pero no se actualiza.
+Regla del propietario (29/12/2026): la pantalla queda en negro durante `setup()` y la IDLE aparece completa al terminar.
+Antes `initPeripherals()` dibujaba solo la primera de sus 4 partes y se veían las líneas hasta que `setup()` acababa.
+
+- `jwplcSystemShowFirstFrame()` (loopTask, después de `setup()`) lee entradas y reloj y dibuja las 4 partes con el bus tomado.
+- v3: el búfer se envía al soltar el bus y la luz (IO45) se enciende después del primer envío.
+- v2: dibuja directo, así que el panel se apaga (DISPOFF) mientras tanto.
+- Lo que el sketch dibuje en `setup()` se ve: si entra a USER, la IDLE no lo reemplaza; si usa `JWPLC_TFT` directo, se ve
+  hasta que termina `setup()`.
 
 ## Benchmarks para la placa
 

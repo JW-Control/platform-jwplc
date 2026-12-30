@@ -213,13 +213,9 @@ void initPeripherals(void)
     // contiene esperas obligatorias del ST7789 y aquí no compite
     // con accesos concurrentes del sketch a FRAM o microSD.
     //
-    // Alpha11: si la inicialización física termina correctamente, dibujar el
-    // primer frame IDLE aquí mismo. Así la pantalla no depende del primer turno
-    // de jwplcSystemTask para abandonar el contenido indeterminado de GRAM.
-    if (jwplcDisplayBeginCallback())
-    {
-        jwplcDisplayRefreshCallback(jwplcGetIOState(), jwplcGetRTCState());
-    }
+    // JWPLC_TFT.begin() deja la pantalla en negro. La IDLE aparece completa al terminar setup()
+    // (jwplcSystemShowFirstFrame): durante un setup() largo se veria detenida o a medias.
+    (void)jwplcDisplayBeginCallback();
 
     const uint8_t fault = jwplcStartExpander();
 

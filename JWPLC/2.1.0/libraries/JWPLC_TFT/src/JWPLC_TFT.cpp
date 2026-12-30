@@ -68,6 +68,7 @@ namespace
     TFT_eSPI g_backend = TFT_eSPI();
 
     static constexpr uint8_t ACTIVE_ROTATION = 1;
+    static constexpr uint8_t ST7789_CMD_DISPOFF = 0x28;
     static constexpr uint8_t ST7789_CMD_DISPON = 0x29;
 #if defined(JWPLC_BASIC_V3)
     static constexpr uint16_t NATIVE_WIDTH = 240;
@@ -226,10 +227,10 @@ bool JWPLC_TFTClass::begin(uint32_t timeoutMs)
     delay(120);
 
 #if defined(JWPLC_BASIC_V3)
-    // v3: la luz de la pantalla tiene control (IO45 -> AO6604). Se enciende recién con la GRAM en negro,
-    // así no se ve basura al arrancar. IO45 es pin de arranque: el hardware lo deja en bajo al encender.
+    // v3: la luz de la pantalla tiene control (IO45 -> AO6604). La enciende la tarea del búfer después del primer envío, así
+    // no se ve nada hasta tener una imagen. IO45 es pin de arranque: el hardware lo deja en bajo al encender.
     pinMode(JWPLC_TFT_BL, OUTPUT);
-    digitalWrite(JWPLC_TFT_BL, HIGH);
+    digitalWrite(JWPLC_TFT_BL, LOW);
 #endif
 
     syncTextState();
@@ -239,7 +240,10 @@ bool JWPLC_TFTClass::begin(uint32_t timeoutMs)
 
 #if defined(JWPLC_TFT_HAS_FRAME)
     // El panel ya está iniciado y en negro, igual que el búfer recién reservado.
-    jwplcFrameStart(LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    if (!jwplcFrameStart(LOGICAL_WIDTH, LOGICAL_HEIGHT))
+    {
+        digitalWrite(JWPLC_TFT_BL, HIGH); // sin búfer se dibuja directo
+    }
 #endif
 
     _ready =
@@ -247,6 +251,16 @@ bool JWPLC_TFTClass::begin(uint32_t timeoutMs)
         g_backend.height() == LOGICAL_HEIGHT;
 
     return _ready;
+}
+
+void JWPLC_TFTClass::setPanelOn(bool on)
+{
+    // Con búfer (v3) no hace falta: la imagen sale completa al soltar el bus.
+    if (acquireForOperation(200))
+    {
+        g_backend.writecommand(on ? ST7789_CMD_DISPON : ST7789_CMD_DISPOFF);
+        releaseAfterOperation();
+    }
 }
 
 bool JWPLC_TFTClass::isReady() const
