@@ -83,7 +83,7 @@ Simulados pasan, pero el simulador no cobra tiempo de CPU: los tiempos válidos 
 - Abrir CONFIG (v3): la tarea del sistema lee los ajustes de la NVS y arma los textos por partes, cediendo el paso cada 1 ms.
 - microSD con las funciones de siempre: desde `loop()`, `JWPLCFile` guarda por detrás (cola circular en RAM y la
   tarea de la microSD). Se eligió no aplazar la lectura: devolver vacío mientras carga haría creer que el archivo está vacío.
-- `JWPLCFileJob` (JW_SD), opcional para archivos grandes: lee, guarda o agrega a un archivo completo por partes. v3: 4 KB por vuelta en la tarea `jwplcSD`
+- `JWPLCFileJob` (JW_SD), opcional para archivos grandes: lee, guarda o agrega a un archivo completo por partes. v3: 32 KB por vuelta (16 o 4 si falta RAM interna) en la tarea `jwplcSD`
   (núcleo 0, prioridad 1); v2: 1 KB por vuelta en la tarea del sistema, porque comparte el SPI.
 - `enterUserUI()` desde `loop()` (v3): solo deja el pedido y dibuja la tarea del sistema por partes. Si `loop()` dibuja con
   `JWPLC_TFT` antes, se completa primero la página (`jwplcFrameSetPending()`), así lo del programa queda encima. La v2 dibuja

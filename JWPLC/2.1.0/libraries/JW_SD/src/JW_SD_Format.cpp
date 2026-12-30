@@ -145,7 +145,8 @@ bool jwSdFormatFat32(int clk, int cmd, int d0, uint32_t clusterBytes)
     options.fmt = large ? FM_FAT32 : (FM_FAT | FM_FAT32);
     options.n_fat = 2;
     options.align = large ? 8192 : 0;
-    options.au_size = clusterBytes; // 0 = lo elige FatFs según el tamaño
+    // 0 = de fábrica: bloque de 32 KB, el más rápido de los medidos que toda PC acepta; en las menores lo elige FatFs.
+    options.au_size = clusterBytes != 0 ? clusterBytes : (large ? 32768 : 0);
     const FRESULT result = f_mkfs(raw.drive, &options, work, size);
     free(work);
     return result == FR_OK;

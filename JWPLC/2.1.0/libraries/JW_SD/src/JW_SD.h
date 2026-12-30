@@ -439,6 +439,7 @@ private:
     String _path;
     uint8_t *_data = nullptr;
     uint8_t *_chunk = nullptr;
+    size_t _chunkSize = 0;
     size_t _size = 0;
     size_t _transferred = 0;
     uint32_t _generation = 0;

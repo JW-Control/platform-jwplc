@@ -16,8 +16,8 @@ montan. FAT32 sí admite esos tamaños: lo que falta es una forma simple de form
   termina con error los archivos pendientes, para que `loop()` no se quede esperándolos.
 - Abre la tarjeta sin montarla (controlador SDMMC, tarjeta y unidad FatFs) y llama a `f_mkfs()`. Por eso sirve aunque no monte;
   `esp_vfs_fat_sdcard_format_cfg()` exige un volumen montado.
-- Más de 4 GB: FAT32, dos tablas y datos alineados a 4 MB. Menores: FAT16 o FAT32. El tamaño de bloque lo elige FatFs
-  (32 KB en 128 GB) hasta que el banco diga si conviene otro.
+- Más de 4 GB: FAT32, dos tablas y datos alineados a 4 MB. Menores: FAT16 o FAT32. Bloque de
+  32 KB en las de más de 4 GB: con partes de 32 KB fue de los más rápidos en placa y el formateo es mucho más corto que con 4 KB.
 - `needsFormat()` solo es `true` si la tarjeta se lee bien y no tiene FAT (`FR_NO_FILESYSTEM`). Un error de lectura no cuenta.
 - Ningún montaje formatea por su cuenta.
 

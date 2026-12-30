@@ -3297,7 +3297,10 @@ void JWPLCDataLog::setError(
 // Bytes por vuelta de servicio. v3: tarea propia y tarjeta sin bus compartido.
 // v2: va en la tarea del sistema y toma el SPI compartido, por eso la parte es más chica.
 #if defined(JWPLC_BASIC_V3)
-static constexpr size_t FILE_JOB_CHUNK = 4096;
+// Con partes de 32 KB la tarjeta graba más del doble de rápido que con 4 KB (medido el 30/12). Se piden solo mientras dura el
+// pedido y si después queda RAM interna para WiFi, TLS y la web; si no, se baja.
+static constexpr size_t FILE_JOB_SIZES[] = {32768, 16384, 4096};
+static constexpr size_t FILE_JOB_RESERVE = 96 * 1024;
 #else
 static constexpr size_t FILE_JOB_CHUNK = 1024;
 #endif
@@ -3855,11 +3858,26 @@ JW_SDError JWPLCFileJob::start(JW_SD &storage)
 
 #if defined(JWPLC_BASIC_V3)
     // El contenido va en PSRAM; la tarjeta trabaja con esta parte en RAM interna (DMA).
-    _chunk = static_cast<uint8_t *>(heap_caps_malloc(FILE_JOB_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    for (size_t size : FILE_JOB_SIZES)
+    {
+        if (size > 4096 && ((_operation != READ && size / 2 >= _size) ||
+                            heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) < size + FILE_JOB_RESERVE))
+        {
+            continue; // el archivo entra en una parte menor, o faltaría RAM
+        }
+        _chunk = static_cast<uint8_t *>(heap_caps_malloc(size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        if (_chunk != nullptr)
+        {
+            _chunkSize = size;
+            break;
+        }
+    }
     if (_chunk == nullptr)
     {
         return JW_SD_ERR_FILE_NO_MEMORY;
     }
+#else
+    _chunkSize = FILE_JOB_CHUNK;
 #endif
 
     if (_operation == WRITE)
@@ -3891,7 +3909,7 @@ JW_SDError JWPLCFileJob::start(JW_SD &storage)
 JW_SDError JWPLCFileJob::transfer()
 {
     const size_t remaining = _size - _transferred;
-    const size_t count = remaining < FILE_JOB_CHUNK ? remaining : FILE_JOB_CHUNK;
+    const size_t count = remaining < _chunkSize ? remaining : _chunkSize;
     uint8_t *data = _data + _transferred;
     uint8_t *io = _chunk != nullptr ? _chunk : data;
     size_t moved = 0;
