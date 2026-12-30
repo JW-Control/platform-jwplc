@@ -351,6 +351,9 @@ def main():
     ap.add_argument("--quitar", help="pistas a ignorar, p. ej. 4,5")
     ap.add_argument("--quitar-canal", help="canales a ignorar (el 10, batería, siempre se ignora)")
     ap.add_argument("--transponer", type=int, default=0, help="semitonos (+12 = una octava arriba)")
+    ap.add_argument("--subir-graves", type=int, default=0, metavar="HZ",
+                    help="sube de octava las notas por debajo de HZ (el buzzer casi no suena bajo 150-200 Hz)")
+    ap.add_argument("--vel-min", type=int, default=0, help="ignora notas más suaves que esto (1..127)")
     ap.add_argument("--velocidad", type=float, default=100, help="%% de velocidad (120 = más rápido)")
     ap.add_argument("--desde", type=float, default=0, help="segundo donde empieza (para recortar)")
     ap.add_argument("--hasta", type=float, default=0, help="segundo donde termina (0 = hasta el final)")
@@ -392,7 +395,12 @@ def main():
         if a.hasta:
             fin = min(fin, a.hasta * 1000)
         fin -= a.desde * 1000
-        n = dict(n, nota=n["nota"] + a.transponer, ms_ini=ini * escala, ms_fin=fin * escala)
+        if n["vel"] < a.vel_min:
+            continue
+        nota = n["nota"] + a.transponer
+        while a.subir_graves and frec(nota) < a.subir_graves:
+            nota += 12  # el buzzer casi no suena abajo de ~150-200 Hz: se sube de octava
+        n = dict(n, nota=nota, ms_ini=ini * escala, ms_fin=fin * escala)
         sel.append(n)
 
     if a.recortar_solapes:

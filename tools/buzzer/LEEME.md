@@ -17,6 +17,8 @@ voces 3 y 4 = las demás por fuerza. La batería (canal 10) se ignora.
 | `--melodia 2` / `--canal-melodia 1` | La melodía sale de esa pista o canal (si no, la nota más aguda). |
 | `--quitar 4,5` / `--quitar-canal 3` | Ignorar pistas o canales (acompañamientos que estorban). |
 | `--transponer 12` | Subir una octava (el buzzer casi no suena bajo 150–200 Hz). |
+| `--subir-graves 180` | Solo las notas por debajo de 180 Hz suben de octava (bajos que el buzzer no suena). |
+| `--vel-min 40` | Ignora notas suaves (útil con MIDIs sacados de un MP3). |
 | `--desde 10 --hasta 40` | Recortar (segundos). |
 | `--velocidad 120` | Más rápido (%). |
 | `--recortar-solapes 100` | En una misma pista, corta la nota anterior si la siguiente empieza hasta 100 ms antes (solapes de editar a mano). |
