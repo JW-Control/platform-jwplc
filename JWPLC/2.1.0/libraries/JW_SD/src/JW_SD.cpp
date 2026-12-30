@@ -51,6 +51,29 @@ static portMUX_TYPE s_fileJobMux = portMUX_INITIALIZER_UNLOCKED;
 #define JW_SD_JOBS_ENTER() portENTER_CRITICAL(&s_fileJobMux)
 #define JW_SD_JOBS_EXIT() portEXIT_CRITICAL(&s_fileJobMux)
 
+// De PSRAM a PSRAM la copia directa va a unos 10 MB/s, porque lectura y escritura se quitan la caché: 256 KB detenían a loop()
+// unos 25 ms. Pasando por un puente en la pila (RAM interna) cada mitad va a su velocidad.
+static void copyData(uint8_t *to, const uint8_t *from, size_t size)
+{
+#if defined(JWPLC_BASIC_V3)
+    if (size > 1024 && JW_SD_IN_PSRAM(to) && JW_SD_IN_PSRAM(from))
+    {
+        uint32_t bridge[256];
+        while (size > 0)
+        {
+            const size_t part = size < sizeof(bridge) ? size : sizeof(bridge);
+            memcpy(bridge, from, part);
+            memcpy(to, bridge, part);
+            from += part;
+            to += part;
+            size -= part;
+        }
+        return;
+    }
+#endif
+    memcpy(to, from, size);
+}
+
 #if defined(JWPLC_BASIC_V3)
 static constexpr size_t WRITER_CHUNK = 4096;
 static constexpr size_t WRITER_SIZES[] = {262144, 65536}; // PSRAM
@@ -126,7 +149,7 @@ struct JW_SDWriter
             size_t part = size - accepted;
             part = part < space ? part : space;
             part = part < capacity - head ? part : capacity - head;
-            memcpy(data + head, buffer + accepted, part);
+            copyData(data + head, buffer + accepted, part);
             head = (head + part) % capacity;
             count += part;
             accepted += part;
@@ -3722,7 +3745,7 @@ bool JWPLCFileJob::submitData(JW_SD &storage, Operation operation, const String 
         }
         if (copy)
         {
-            memcpy(_data, data, size);
+            copyData(_data, data, size);
         }
     }
     _size = size;
@@ -3829,7 +3852,7 @@ size_t JWPLCFileJob::copyTo(uint8_t *destination, size_t maxSize) const
         return 0;
     }
     const size_t count = _size < maxSize ? _size : maxSize;
-    memcpy(destination, _data, count);
+    copyData(destination, _data, count);
     return count;
 }
 
