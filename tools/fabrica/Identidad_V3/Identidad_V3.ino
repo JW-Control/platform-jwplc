@@ -10,6 +10,12 @@
 //   VER     identidad vigente en texto
 //   ID?     identidad en una línea para el grabador:  ID {"src":"NVS","top":"Bv3-0001",...,"mac":"AA:BB:..."}
 //   BORRAR  quita la identidad (la placa vuelve a portarse como sin identidad: 4 AI)
+//
+// Calibración de las entradas analógicas (para el registro de equipos):
+//   FABRICA  la calibración hecha en CONFIG (ESC + OK 3 s › AJUSTES DEL PLC › CALIBRACION AI) pasa a ser la de fábrica
+//   CAL?     una línea por tabla guardada:  CAL {"ch":0,"tipo":"V","tabla":"fabrica","shunt":500,"mask":63,"real":[...],"raw":[...]}
+//            y al final «CAL FIN». real = mV o µA reales; raw = µV que midió el ADC.
+//   CALFAB ch=0 tipo=V shunt=500 mask=63 real=0,2000,... raw=...   devuelve a la placa una tabla de fábrica del registro
 // Al subir el programa del cliente la identidad no se borra. Sí la borraría un borrado completo de la flash.
 
 static String linea;
@@ -153,10 +159,92 @@ static void grabar(String args)
     idLinea();
 }
 
+
+static const char *const TIPO[] = {"V", "mA"};
+
+static void calLinea(uint8_t ch, uint8_t k, bool fab)
+{
+    JWPLC_AICalTable t;
+    if (!jwplcAnalogCalGetStored(ch, k, fab, &t))
+        return;
+    Serial.printf("CAL {\"ch\":%u,\"tipo\":\"%s\",\"tabla\":\"%s\",\"shunt\":%u,\"mask\":%u,\"real\":[", ch, TIPO[k],
+                  fab ? "fabrica" : "usuario", t.shunt, t.mask);
+    for (uint8_t i = 0; i < JWPLC_AI_CAL_POINTS; ++i)
+        Serial.printf(i ? ",%ld" : "%ld", (long)t.real[i]);
+    Serial.print("],\"raw\":[");
+    for (uint8_t i = 0; i < JWPLC_AI_CAL_POINTS; ++i)
+        Serial.printf(i ? ",%ld" : "%ld", (long)t.raw[i]);
+    Serial.println("]}");
+}
+
+static void calibracion()
+{
+    for (uint8_t c = 0; c < JWPLC_AI_CHANNELS; ++c)
+        for (uint8_t k = 0; k < 2; ++k)
+        {
+            calLinea(c, k, true);
+            calLinea(c, k, false);
+        }
+    Serial.println("CAL FIN");
+}
+
+static bool lista(const String &txt, int32_t out[JWPLC_AI_CAL_POINTS])
+{
+    int desde = 0;
+    for (uint8_t i = 0; i < JWPLC_AI_CAL_POINTS; ++i)
+    {
+        const int coma = txt.indexOf(',', desde);
+        const String v = coma < 0 ? txt.substring(desde) : txt.substring(desde, coma);
+        if (v.length() == 0)
+            return false;
+        out[i] = (int32_t)strtol(v.c_str(), nullptr, 10);
+        if (coma < 0)
+            return i == JWPLC_AI_CAL_POINTS - 1;
+        desde = coma + 1;
+    }
+    return false;
+}
+
+static void calFab(String args)
+{
+    JWPLC_AICalTable t = {};
+    int ch = -1, k = -1;
+    bool real = false, raw = false;
+    args.trim();
+    while (args.length() > 0)
+    {
+        const int esp = args.indexOf(' ');
+        const String par = esp < 0 ? args : args.substring(0, esp);
+        args = esp < 0 ? String() : args.substring(esp + 1);
+        args.trim();
+        const int igual = par.indexOf('=');
+        const String c = par.substring(0, igual), v = par.substring(igual + 1);
+        if (c == "ch")
+            ch = v.toInt();
+        else if (c == "tipo")
+            k = v == "V" ? 0 : (v == "mA" ? 1 : -1);
+        else if (c == "shunt")
+            t.shunt = (uint16_t)v.toInt();
+        else if (c == "mask")
+            t.mask = (uint8_t)v.toInt();
+        else if (c == "real")
+            real = lista(v, t.real);
+        else if (c == "raw")
+            raw = lista(v, t.raw);
+    }
+    if (ch < 0 || ch >= JWPLC_AI_CHANNELS || k < 0 || !real || !raw)
+    {
+        Serial.println("ERROR formato CALFAB ch= tipo=V|mA shunt= mask= real=6 valores raw=6 valores");
+        return;
+    }
+    Serial.println(jwplcAnalogCalWriteFactory((uint8_t)ch, (uint8_t)k, &t) ? "OK CALFAB"
+                                                                           : "ERROR tabla invalida o fallo la NVS");
+}
+
 void setup()
 {
     Serial.begin(115200);
-    Serial.println("Identidad de fabrica JWPLC Basic v3. Comandos: VER, ID?, GRABAR clave=valor..., BORRAR");
+    Serial.println("Identidad de fabrica JWPLC Basic v3. Comandos: VER, ID?, GRABAR clave=valor..., BORRAR, CAL?, FABRICA, CALFAB");
 }
 
 void loop()
@@ -166,7 +254,7 @@ void loop()
         const char c = (char)Serial.read();
         if (c != '\n' && c != '\r')
         {
-            if (linea.length() < 160)
+            if (linea.length() < 240)
                 linea += c;
             continue;
         }
@@ -177,13 +265,22 @@ void loop()
             idLinea();
         else if (linea.startsWith("GRABAR "))
             grabar(linea.substring(7));
+        else if (linea == "CAL?")
+            calibracion();
+        else if (linea.startsWith("CALFAB "))
+            calFab(linea.substring(7));
+        else if (linea == "FABRICA")
+        {
+            Serial.println(jwplcAnalogCalSetFactory() ? "OK FABRICA" : "ERROR calibre y guarde en CONFIG primero");
+            calibracion();
+        }
         else if (linea == "BORRAR")
         {
             Serial.println(jwplcIdentityEraseNvs() ? "OK BORRADA" : "ERROR al borrar");
             idLinea();
         }
         else if (linea.length() > 0)
-            Serial.println("Comandos: VER, ID?, GRABAR clave=valor..., BORRAR");
+            Serial.println("Comandos: VER, ID?, GRABAR clave=valor..., BORRAR, CAL?, FABRICA, CALFAB");
         linea = "";
     }
     delay(5);

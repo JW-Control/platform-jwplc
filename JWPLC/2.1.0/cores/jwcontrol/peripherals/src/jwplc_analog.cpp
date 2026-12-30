@@ -348,6 +348,45 @@ extern "C" bool jwplcAnalogCalSetFactory(void)
     return ok;
 }
 
+extern "C" bool jwplcAnalogCalGetStored(uint8_t ch, uint8_t kind, bool factory, JWPLC_AICalTable *out)
+{
+    *out = JWPLC_AICalTable{};
+    if (ch >= JWPLC_AI_CHANNELS || kind > JWPLC_AI_CAL_MA)
+        return false;
+    if (!g_calLoaded)
+        cargarCalibracion();
+    portENTER_CRITICAL(&g_mux);
+    *out = factory ? g_fab.t[ch][kind] : g_cal.t[ch][kind];
+    portEXIT_CRITICAL(&g_mux);
+    return out->mask != 0;
+}
+
+extern "C" bool jwplcAnalogCalWriteFactory(uint8_t ch, uint8_t kind, const JWPLC_AICalTable *table)
+{
+    if (ch >= JWPLC_AI_CHANNELS || kind > JWPLC_AI_CAL_MA || jwplcAnalogCalCount(table) < JWPLC_AI_CAL_MIN_POINTS)
+        return false;
+    if (!g_calLoaded)
+        cargarCalibracion();
+    static CalStore nueva;
+    portENTER_CRITICAL(&g_mux);
+    nueva = g_fab;
+    portEXIT_CRITICAL(&g_mux);
+    nueva.version = CAL_VERSION;
+    nueva.t[ch][kind] = *table;
+    nvs_handle_t h;
+    if (nvs_open("jwcal", NVS_READWRITE, &h) != ESP_OK)
+        return false;
+    const bool ok = nvs_set_blob(h, "fab", &nueva, sizeof(nueva)) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    if (ok)
+    {
+        portENTER_CRITICAL(&g_mux);
+        g_fab = nueva;
+        portEXIT_CRITICAL(&g_mux);
+    }
+    return ok;
+}
+
 extern "C" int32_t jwplcAnalogCalApply(const JWPLC_AICalTable *t, uint8_t kind, uint16_t shunt, int32_t uv)
 {
     if (jwplcAnalogCalCount(t) < JWPLC_AI_CAL_MIN_POINTS || (kind == JWPLC_AI_CAL_MA && t->shunt != shunt))

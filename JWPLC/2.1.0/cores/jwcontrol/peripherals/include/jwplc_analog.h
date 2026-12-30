@@ -71,6 +71,10 @@ bool jwplcAnalogCalSave(uint8_t channel, uint8_t kind, const JWPLC_AICalTable *t
 // Solo la herramienta de fábrica de JW Control: guarda las tablas vigentes como calibración de fábrica y borra las del
 // usuario. Las entradas sin puntos conservan su tabla de fábrica anterior. false si no hay nada que guardar o falla la NVS.
 bool jwplcAnalogCalSetFactory(void);
+// Solo herramientas de JW Control (Identidad_V3 y el grabador): leer la tabla de fábrica o la del usuario de una entrada, y
+// devolver a la placa una tabla de fábrica guardada en el registro de equipos. false si no hay o falla la NVS.
+bool jwplcAnalogCalGetStored(uint8_t channel, uint8_t kind, bool factory, JWPLC_AICalTable *out);
+bool jwplcAnalogCalWriteFactory(uint8_t channel, uint8_t kind, const JWPLC_AICalTable *table);
 static inline uint8_t jwplcAnalogCalCount(const JWPLC_AICalTable *table)
 {
     return (uint8_t)__builtin_popcount(table->mask);
