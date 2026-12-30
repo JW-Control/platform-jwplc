@@ -10,10 +10,22 @@
 
   Lineas:
     SD | forma | accion | KB | ok | iguales | total ms | paro max de loop us | vueltas
+    SD | RAM | WiFi conectada (-1: sin WiFi) | RAM interna libre para DMA al empezar | la menor vista durante los pedidos
+  La diferencia entre las dos muestra el tamaño de parte que alcanzo a usar JWPLCFileJob.
+  WiFi (v3): con prueba_wifi_cred.h junto al sketch (git lo ignora). Solo en placas con la antena puesta.
   «iguales» compara cada byte leido con el patron. Al final: dos pedidos seguidos y «SD | FIN».
   Con la tarjeta retirada a mitad de un pedido debe salir «No card» y loop() seguir: escribir r en el monitor
   repite un guardado de 256 KB para retirarla durante ese tiempo.
 */
+#include <esp_heap_caps.h>
+#if defined(JWPLC_BASIC_V3) && __has_include("prueba_wifi_cred.h")
+#include "prueba_wifi_cred.h"
+#endif
+#if defined(PRUEBA_WIFI_RED)
+#include <JWPLC_WiFi.h>
+#include <WiFi.h>
+#endif
+
 #if defined(JWPLC_BASIC_V3)
 static const uint32_t TAMANOS[] = {1024, 16384, 262144};
 #else
@@ -26,8 +38,11 @@ static const uint32_t TAMANOS[] = {1024, 16384, 32768}; // la v2 no tiene PSRAM
 JWPLCFileJob guardar, leer;
 JWPLCDataLog registro;
 uint8_t *g_datos = nullptr;
-uint32_t g_vueltas = 0, g_max = 0, g_antes = 0, g_inicio = 0, g_ultimoLog = 0;
+uint32_t g_vueltas = 0, g_max = 0, g_antes = 0, g_inicio = 0, g_ultimoLog = 0, g_ultimaRam = 0;
+size_t g_ramInicio = 0, g_ramMenor = 0;
 uint8_t g_tam = 0, g_ronda = 0, g_paso = 0;
+
+size_t ramLibre() { return heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
 
 uint8_t patron(uint32_t i, uint8_t semilla) { return (uint8_t)((i * 31) ^ (i >> 8) ^ semilla); }
 
@@ -67,9 +82,15 @@ void setup()
     g_datos = (uint8_t *)ps_malloc(TAMANOS[2]);
 #endif
     if (g_datos == nullptr) g_datos = (uint8_t *)malloc(TAMANOS[2]);
+#if defined(PRUEBA_WIFI_RED)
+    JWPLC_WiFi.connect(PRUEBA_WIFI_RED, PRUEBA_WIFI_CLAVE);
+    for (uint8_t i = 0; i < 100 && WiFi.status() != WL_CONNECTED; i++) delay(200);
+    delay(1000);
+#endif
     const bool log = registro.begin(JWPLC_SD, "/p_log.txt");
     Serial.printf("SD | INICIO | listo=%d datalog=%d ram=%d\n", JWPLC_SD.isReady(), log, g_datos != nullptr);
     if (g_datos == nullptr || !JWPLC_SD.isReady()) g_paso = 99;
+    g_ramInicio = g_ramMenor = ramLibre();
 }
 
 void loop()
@@ -79,6 +100,15 @@ void loop()
     {
         g_ultimoLog = millis();
         registro.writeLine("0123456789012345678901234567890123456789");
+    }
+    if (g_paso < 4 || g_paso == 6)
+    {
+        if (millis() - g_ultimaRam >= 5)
+        {
+            g_ultimaRam = millis();
+            const size_t libre = ramLibre();
+            if (libre < g_ramMenor) g_ramMenor = libre;
+        }
     }
 
     const uint32_t tam = TAMANOS[g_tam];
@@ -152,7 +182,15 @@ void loop()
         informe("PEDIDO", "SEGUIDOS", guardar.done() && guardar.ok() && leer.ok(),
                 leer.size() == tam && leer.byteAt(tam - 1) == patron(tam - 1, g_ronda));
         leer.clear();
-        Serial.printf("SD | FIN | datalog fallas=%lu\n", (unsigned long)registro.failedCommits());
+    {
+        int wifi = -1;
+#if defined(PRUEBA_WIFI_RED)
+        wifi = WiFi.status() == WL_CONNECTED;
+#endif
+        Serial.printf("SD | RAM | %d | %u | %u\n", wifi, (unsigned)g_ramInicio, (unsigned)g_ramMenor);
+        Serial.printf("SD | FIN | datalog fallas=%lu perdidos=%lu\n", (unsigned long)registro.failedCommits(),
+                      (unsigned long)registro.lostRecords());
+    }
         g_paso = 4;
         break;
     case 4:
