@@ -530,7 +530,8 @@ la salida rota entre las notas cada 20 ms y suena "a consola de 8 bits". Con
 `JWPLC_BUZZER_MIX` (de fábrica) las ondas se suman 16 000 veces por segundo y salen como PWM de 78 kHz que la
 bobina del buzzer filtra: las notas suenan juntas de verdad. La mezcla usa un temporizador y una
 interrupción corta en el núcleo 0 solo mientras suena una melodía (un `tone()` suelto sale como
-siempre). Ejemplo: `11.Buzzer_Varias_Notas`.
+siempre). En una melodía con acompañamiento, la voz 1 (la melodía) suena más fuerte que cada nota
+del fondo para que no se pierda. Ejemplo: `11.Buzzer_Varias_Notas`.
 
 ```cpp
 static const JWPLC_BuzzerNote MELODIA[] = {{784, 990}, {659, 990}, {523, 990}};

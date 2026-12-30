@@ -105,6 +105,7 @@ namespace
         bool mixWanted = false;
         uint16_t mixKey[NV] = {0, 0, 0, 0};
         uint8_t mixKeyVol = 0;
+        bool mixKeyLead = false;
         bool sounding = false;
     };
 
@@ -288,14 +289,17 @@ namespace
 
     // Amplitud por voz: la misma fundamental que tone() con ese volumen
     // (onda de duty v/1024), sin pasarse del 100 % al sumar las voces.
-    void mixSet(const uint16_t *freqs, uint8_t n)
+    // lead = freqs[0] es la voz 1 de una melodía (la melodía): suena más fuerte
+    // que el acompañamiento para que no se pierda entre las otras voces.
+    void mixSet(const uint16_t *freqs, uint8_t n, bool lead)
     {
-        bool same = g.mixKeyVol == g.volume;
+        bool same = g.mixKeyVol == g.volume && g.mixKeyLead == lead;
         for (uint8_t i = 0; i < NV; i++)
             same = same && g.mixKey[i] == (i < n ? freqs[i] : 0);
         if (same)
             return;
         g.mixKeyVol = g.volume;
+        g.mixKeyLead = lead;
         for (uint8_t i = 0; i < NV; i++)
             g.mixKey[i] = i < n ? freqs[i] : 0;
 
@@ -324,6 +328,17 @@ namespace
                 repetida = repetida || freqs[j] == freqs[i];
             per[i] = repetida ? 0 : (((amp * eqGain(freqs[i])) >> 8) * k) >> 8;
             sum += per[i];
+        }
+        // Melodía al frente: con acompañamiento, la voz 1 pesa el triple que cada
+        // nota del fondo (+9,5 dB) y el total no cambia.
+        if (lead && distintas >= 2 && per[0] > 0)
+        {
+            const uint32_t antes = sum;
+            sum += 2 * per[0];
+            per[0] *= 3;
+            for (uint8_t i = 0; i < NV; i++)
+                per[i] = (uint32_t)(((uint64_t)per[i] * antes) / sum);
+            sum = antes;
         }
         if (sum > MIX_FULL) // la suma no pasa del 100 %: se escalan todas igual
             for (uint8_t i = 0; i < NV; i++)
@@ -489,6 +504,8 @@ namespace
 
         uint16_t freqs[NV];
         uint8_t n = 0;
+        bool lead = false; // freqs[0] = melodía (voz 1)
+        (void)lead;
         if (g.fx)
         {
             for (uint8_t i = 0; i < NV; i++)
@@ -500,6 +517,7 @@ namespace
             for (uint8_t i = 0; i < NV; i++)
                 if (g.v[i].active && g.v[i].freq != 0)
                     freqs[n++] = g.v[i].freq;
+            lead = g.v[0].active && g.v[0].freq != 0;
         }
         if (!g.enabled || g.volume == 0)
             n = 0;
@@ -544,7 +562,7 @@ namespace
                 }
             }
             if (g.mixOn)
-                mixSet(freqs, n);
+                mixSet(freqs, n, lead);
 #elif defined(JWSIM_HAS_PWM_VOICES)
             toneOff();
             bool same = g.mixOn && g.mixKeyVol == g.volume;
