@@ -6,7 +6,7 @@ extern "C" void jwplcLoopYieldHook(void) __attribute__((weak));
 static inline void esperandoBoton()
 {
   if (jwplcLoopYieldHook)
-    esperandoBoton();
+    jwplcLoopYieldHook();
 }
 
 JW_MatrixButtons::JW_MatrixButtons()
