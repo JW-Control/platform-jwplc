@@ -16,7 +16,6 @@
 #include <Preferences.h>
 #include <driver/gptimer.h>
 #include <esp_cpu.h>
-#include <esp_ipc.h>
 #if __has_include("prueba_wifi_cred.h")
 #include "prueba_wifi_cred.h"
 #endif
@@ -35,6 +34,7 @@ struct Sonda { uint32_t previo, max, n, mas025, mas1, mas5; bool lista; };
 static DRAM_ATTR volatile Sonda g_sonda = {};
 static gptimer_handle_t g_timer = nullptr;
 static esp_err_t g_error = ESP_FAIL;
+static volatile bool g_creada = false;
 static uint32_t g_mhz = 240;
 static DRAM_ATTR uint32_t g_c025, g_c1, g_c5;
 
@@ -55,7 +55,8 @@ static bool IRAM_ATTR alSonar(gptimer_handle_t, const gptimer_alarm_event_data_t
     return false;
 }
 
-// Corre en el nucleo 0: la interrupcion queda en el nucleo donde se registra, como la de la mezcla.
+// Tarea del nucleo 0: la interrupcion queda en el nucleo donde se registra, como la de la mezcla. No se usa la tarea ipc0
+// porque su pila no alcanza para crear el temporizador y la placa se reinicia.
 static void crearSonda(void *)
 {
     gptimer_config_t cfg = {};
@@ -63,7 +64,11 @@ static void crearSonda(void *)
     cfg.direction = GPTIMER_COUNT_UP;
     cfg.resolution_hz = 16000000;
     g_error = gptimer_new_timer(&cfg, &g_timer);
-    if (g_error != ESP_OK) return;
+    if (g_error != ESP_OK)
+    {
+        g_creada = true;
+        vTaskDelete(nullptr);
+    }
     gptimer_event_callbacks_t cbs = {};
     cbs.on_alarm = &alSonar;
     gptimer_register_event_callbacks(g_timer, &cbs, nullptr);
@@ -73,6 +78,8 @@ static void crearSonda(void *)
     gptimer_set_alarm_action(g_timer, &alarma);
     gptimer_enable(g_timer);
     g_error = gptimer_start(g_timer);
+    g_creada = true;
+    vTaskDelete(nullptr);
 }
 
 static Preferences g_nvs;
@@ -101,7 +108,8 @@ void setup()
     g_c025 = 250 * g_mhz;
     g_c1 = 1000 * g_mhz;
     g_c5 = 5000 * g_mhz;
-    esp_ipc_call_blocking(0, crearSonda, nullptr);
+    if (xTaskCreatePinnedToCore(crearSonda, "sonda", 4096, nullptr, 5, nullptr, 0) == pdPASS)
+        while (!g_creada) delay(1);
     int wifi = -1;
 #if defined(PRUEBA_WIFI_RED)
     wifi = WiFi.status() == WL_CONNECTED;
