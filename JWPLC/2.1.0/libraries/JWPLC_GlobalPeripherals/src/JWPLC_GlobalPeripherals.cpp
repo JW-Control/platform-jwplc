@@ -574,8 +574,16 @@ static void sdServiceTask(void *)
 {
     for (;;)
     {
-        JWPLC_SD.serviceDataLogs();
-        vTaskDelay((JWPLC_SD.fileJobsPending() || JWPLC_SD.writesPending()) ? 1 : pdMS_TO_TICKS(10));
+        // Con trabajo pendiente graba varias partes seguidas y cede 1 ms: así un corte de energía encuentra menos sin grabar.
+        // El WiFi tiene más prioridad y pasa antes sin esperar esa pausa.
+        const uint32_t start = millis();
+        bool more;
+        do
+        {
+            JWPLC_SD.serviceDataLogs();
+            more = JWPLC_SD.fileJobsPending() || JWPLC_SD.writesPending();
+        } while (more && millis() - start < 10);
+        vTaskDelay(more ? 1 : pdMS_TO_TICKS(10));
     }
 }
 

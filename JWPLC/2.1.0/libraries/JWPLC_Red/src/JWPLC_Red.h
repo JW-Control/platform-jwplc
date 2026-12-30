@@ -37,6 +37,14 @@
 #include <JWPLC_Ethernet.h>
 #include <Udp.h>
 
+// Núcleo de las tareas de red (HTTP, MQTT, Cloud, NTP, OTA, mDNS). v3: el 0, junto al WiFi, para no quitarle tiempo a
+// loop(). v2: el que esté libre, como siempre.
+#if defined(JWPLC_BASIC_V3)
+#define JWPLC_NETWORK_CORE 0
+#else
+#define JWPLC_NETWORK_CORE tskNO_AFFINITY
+#endif
+
 // Modo elegido (mode()).
 const uint8_t RED_MODE_ETHERNET = 1;
 const uint8_t RED_MODE_WIFI = 2;

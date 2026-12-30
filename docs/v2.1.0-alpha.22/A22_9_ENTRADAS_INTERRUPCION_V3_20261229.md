@@ -86,5 +86,11 @@ Simulados pasan, pero el simulador no cobra tiempo de CPU: los tiempos válidos 
 - `JWPLCDataLog`: graba cada 1 s (antes 5 s) y tiene registro automático (`addColumn()`, `addPin()`, `start(ms)`). Toma los
   datos la tarea del sistema y no la que graba, para que una pausa de la tarjeta no atrase los registros.
 - Banco de la pantalla con 16 valores y red que no responde: `tools/alpha22/Prueba_Pantalla_Datos`.
+- Red (v3): HTTP, MQTT, Cloud, NTP, OTA y mDNS corren en el núcleo 0 (`JWPLC_NETWORK_CORE`), como el WiFi. Son pedidos: `loop()`
+  no espera. Una conexión directa (`cliente.connect()`) sí espera en esa línea, sin importar el núcleo.
+- Pantalla y FRAM comparten SPI3 con un candado que vale entre núcleos: la pantalla lo suelta en cada trozo (0,8 ms) y cede si
+  alguien espera. La FRAM se queda en la tarea que la llama: escribir por detrás le quitaría que el dato quede guardado al volver.
+- Motor del Runtime: fuentes en una sola tabla y solo las salidas conectadas. Mismos resultados que el anterior en 3000 programas
+  al azar de 200 vueltas; tiempo en placa pendiente.
 - En la v2 los dos primeros se activan al regenerar el core precompilado, en el cierre de la alpha.
 - Banco: `tools/alpha22/Prueba_microSD_Pedidos`. Estado: PASS_PHYSICAL en la v3; falta la v2.

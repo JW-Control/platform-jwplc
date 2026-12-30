@@ -5,6 +5,8 @@
 //   LOGO!, en vez de prohibirse.
 // - Q y M usadas como fuente también dan el valor del scan anterior.
 // - Sin memoria dinámica: todo el estado está en arreglos fijos.
+// - Velocidad: todas las fuentes (constantes, I, Q, M, módulos y bloques) están en una sola tabla indexada por el byte de
+//   la fuente, así leer una entrada es una lectura de memoria. De Q, M y módulos solo se recorren las salidas conectadas.
 #pragma once
 
 #include "RtProgram.h"
@@ -32,13 +34,20 @@ public:
 
     // Módulos de expansión: entradas leídas antes del scan (fuera de línea = 0)
     // y salidas calculadas en el scan.
-    void setRemoteInputs(uint8_t module, uint8_t bits) { if (module < NUM_X) _xi[module] = bits; }
+    void setRemoteInputs(uint8_t module, uint8_t bits) 
+    {
+        if (module < NUM_X && bits != _xi[module])
+        {
+            _xi[module] = bits;
+            spread(SRC_XI + module * X_IO, bits);
+        }
+    }
     uint8_t remoteInputs(uint8_t module) const { return module < NUM_X ? _xi[module] : 0; }
     uint8_t remoteOutputs(uint8_t module) const { return module < NUM_X ? _xq[module] : 0; }
     // Salida o del programa (0..7 = Q1..Q8, 8.. = 1.Q1..).
     bool outputValue(uint8_t o) const;
 
-    bool blockOut(uint8_t b) const { return b < _p.count && _out[b]; }
+    bool blockOut(uint8_t b) const { return b < _p.count && _val[SRC_B + b]; }
     bool pinValue(uint8_t b, uint8_t pin) const;
     bool sourceValue(uint8_t src) const;
     uint8_t outputs() const { return _q; }
@@ -62,17 +71,40 @@ public:
     void setParam(uint8_t b, int32_t p1, int32_t p2, uint8_t aux);
 
 private:
-    bool readSrc(uint8_t src) const;
-    bool pin(uint8_t b, uint8_t k, bool openValue) const;
+    // Entrada k del bloque, con su negación. openValue es el neutro del bloque (1 en AND, 0 en OR) para que una entrada
+    // libre no cambie el resultado.
+    bool pin(const Block &blk, uint8_t k, bool openValue) const
+    {
+        const uint8_t s = blk.in[k];
+        return s == SRC_OPEN ? openValue : (bool)(_val[s] ^ ((blk.neg >> k) & 1));
+    }
+    void spread(uint8_t first, uint8_t bits)
+    {
+        for (uint8_t i = 0; i < 8; i++)
+        {
+            _val[first + i] = (bits >> i) & 1;
+        }
+    }
     void evalBlock(uint8_t b, uint32_t nowMs, const ClockNow &clock);
     void buildOrder();
+    void addLink(uint8_t target, uint8_t src, uint8_t neg);
     void visit(uint8_t b, uint8_t state[]);
 
     Program _p;
     uint8_t _order[MAX_BLOCKS];
     uint8_t _orderCount = 0;
 
-    bool _out[MAX_BLOCKS];
+    uint8_t _val[256]; // valor de cada fuente (0 o 1); los bloques desde SRC_B
+
+    struct Link // salida conectada: 0..7 = Q, 8..15 = M, 16.. = módulos
+    {
+        uint8_t target;
+        uint8_t src;
+        uint8_t neg;
+    };
+    Link _links[NUM_Q + NUM_M + NUM_X * X_IO];
+    uint8_t _linkCount = 0;
+
     uint8_t _prevIn[MAX_BLOCKS]; // bit k = valor de la entrada k en el scan anterior
     uint32_t _t0[MAX_BLOCKS];
     uint32_t _acc[MAX_BLOCKS];

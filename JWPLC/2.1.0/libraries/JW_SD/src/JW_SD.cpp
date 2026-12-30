@@ -691,7 +691,7 @@ bool JW_SD::mountCard(
     }
 
 #if defined(JWPLC_BASIC_V3)
-    // 1 bit, sin formatear si falla el montaje. La frecuencia la fija el driver (20 MHz por defecto).
+    // 1 bit, sin formatear si falla el montaje. El reloj queda en 40 MHz, medido en placa.
     JW_SD_FS.setPins(JW_SD_MMC_CLK, JW_SD_MMC_CMD, JW_SD_MMC_D0);
     _ready =
         JW_SD_FS.begin(

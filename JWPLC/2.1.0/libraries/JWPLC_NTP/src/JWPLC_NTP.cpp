@@ -167,7 +167,7 @@ void JWPLC_NTPClass::begin(float utcOffsetHours, const char server[])
     if (s->task == nullptr)
     {
         s->running = true;
-        xTaskCreatePinnedToCore(ntpTask, "jwplc_ntp", 4096, s, 1, &s->task, tskNO_AFFINITY);
+        xTaskCreatePinnedToCore(ntpTask, "jwplc_ntp", 4096, s, 1, &s->task, JWPLC_NETWORK_CORE);
     }
 }
 

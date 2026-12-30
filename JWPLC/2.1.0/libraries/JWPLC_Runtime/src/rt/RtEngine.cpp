@@ -2,6 +2,9 @@
 
 #include <string.h>
 
+// El package compila con -Os; aquí se corre una vez por ciclo y por bloque.
+#pragma GCC optimize("O2")
+
 namespace jwrt
 {
 
@@ -13,12 +16,39 @@ void Engine::load(const Program &p)
         _p.count = MAX_BLOCKS;
     }
     buildOrder();
+    _linkCount = 0;
+    for (uint8_t i = 0; i < NUM_Q; i++)
+    {
+        addLink(i, _p.q[i], _p.qNeg >> i);
+    }
+    for (uint8_t i = 0; i < NUM_M; i++)
+    {
+        addLink(NUM_Q + i, _p.m[i], _p.mNeg >> i);
+    }
+    for (uint8_t i = 0; i < NUM_X * X_IO; i++)
+    {
+        addLink(NUM_Q + NUM_M + i, _p.xq[i / X_IO][i % X_IO], _p.xqNeg[i / X_IO] >> (i % X_IO));
+    }
     reset();
+}
+
+void Engine::addLink(uint8_t target, uint8_t src, uint8_t neg)
+{
+    if (src != SRC_OPEN)
+    {
+        _links[_linkCount++] = {target, src, (uint8_t)(neg & 1)};
+    }
 }
 
 void Engine::reset()
 {
-    memset(_out, 0, sizeof(_out));
+    memset(_val, 0, sizeof(_val));
+    _val[SRC_HI] = 1;
+    spread(SRC_I, _in);
+    for (uint8_t x = 0; x < NUM_X; x++)
+    {
+        spread(SRC_XI + x * X_IO, _xi[x]);
+    }
     memset(_prevIn, 0, sizeof(_prevIn));
     memset(_t0, 0, sizeof(_t0));
     memset(_acc, 0, sizeof(_acc));
@@ -62,51 +92,9 @@ void Engine::buildOrder()
     }
 }
 
-bool Engine::readSrc(uint8_t src) const
-{
-    if (src == SRC_HI)
-    {
-        return true;
-    }
-    if (src >= SRC_I && src < SRC_I + NUM_I)
-    {
-        return (_in >> (src - SRC_I)) & 1;
-    }
-    if (src >= SRC_Q && src < SRC_Q + NUM_Q)
-    {
-        return (_q >> (src - SRC_Q)) & 1;
-    }
-    if (src >= SRC_M && src < SRC_M + NUM_M)
-    {
-        return (_m >> (src - SRC_M)) & 1;
-    }
-    if (srcIsRemote(src))
-    {
-        return (_xi[srcModule(src)] >> ((src - SRC_XI) % X_IO)) & 1;
-    }
-    if (srcIsBlock(src) && srcBlock(src) < _p.count)
-    {
-        return _out[srcBlock(src)];
-    }
-    return false; // lo, x
-}
-
 bool Engine::sourceValue(uint8_t src) const
 {
-    return readSrc(src);
-}
-
-// Entrada k del bloque b, con su negación. openValue es el neutro del bloque
-// (1 en AND, 0 en OR) para que una entrada libre no cambie el resultado.
-bool Engine::pin(uint8_t b, uint8_t k, bool openValue) const
-{
-    const uint8_t s = _p.blocks[b].in[k];
-    bool v = (s == SRC_OPEN) ? openValue : readSrc(s);
-    if (s != SRC_OPEN && ((_p.blocks[b].neg >> k) & 1))
-    {
-        v = !v;
-    }
-    return v;
+    return _val[src];
 }
 
 bool Engine::pinValue(uint8_t b, uint8_t k) const
@@ -117,14 +105,14 @@ bool Engine::pinValue(uint8_t b, uint8_t k) const
     }
     const uint8_t t = _p.blocks[b].type;
     const bool neutral = (t == BT_AND || t == BT_NAND);
-    return pin(b, k, neutral);
+    return pin(_p.blocks[b], k, neutral);
 }
 
 void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
 {
-    Block &blk = _p.blocks[b];
+    const Block &blk = _p.blocks[b];
     const uint8_t base = (uint8_t)((blk.flags & BF_BASE_MASK) >> BF_BASE_SHIFT);
-    const bool wasOut = _out[b];
+    const bool wasOut = _val[SRC_B + b];
     bool out = wasOut;
     uint8_t cur = 0; // valores de las entradas en este scan (para flancos)
 
@@ -140,7 +128,7 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
             if (blk.in[k] != SRC_OPEN)
             {
                 any = true;
-                v = v && pin(b, k, true);
+                v = v && pin(blk, k, true);
             }
         }
         if (!any)
@@ -156,35 +144,35 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
         bool v = false;
         for (uint8_t k = 0; k < MAX_PINS; k++)
         {
-            v = v || pin(b, k, false);
+            v = v || pin(blk, k, false);
         }
         out = (blk.type == BT_OR) ? v : !v;
         break;
     }
     case BT_XOR:
-        out = pin(b, 0, false) != pin(b, 1, false);
+        out = pin(blk, 0, false) != pin(blk, 1, false);
         break;
     case BT_NOT:
-        out = !pin(b, 0, false);
+        out = !pin(blk, 0, false);
         break;
     case BT_EDGE_UP:
     {
-        const bool v = pin(b, 0, false);
+        const bool v = pin(blk, 0, false);
         cur = v;
         out = v && !(_prevIn[b] & 1);
         break;
     }
     case BT_EDGE_DN:
     {
-        const bool v = pin(b, 0, false);
+        const bool v = pin(blk, 0, false);
         cur = v;
         out = !v && (_prevIn[b] & 1);
         break;
     }
     case BT_SR:
     {
-        const bool s = pin(b, 0, false);
-        const bool r = pin(b, 1, false);
+        const bool s = pin(blk, 0, false);
+        const bool r = pin(blk, 1, false);
         if (r)
         {
             out = false;
@@ -197,9 +185,9 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
     }
     case BT_IMP:
     {
-        const bool trg = pin(b, 0, false);
-        const bool s = pin(b, 1, false);
-        const bool r = pin(b, 2, false);
+        const bool trg = pin(blk, 0, false);
+        const bool s = pin(blk, 1, false);
+        const bool r = pin(blk, 2, false);
         cur = trg;
         if (r)
         {
@@ -218,7 +206,7 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
     case BT_TON:
     {
         const uint32_t t = timeMs(blk.p1, base);
-        if (pin(b, 0, false))
+        if (pin(blk, 0, false))
         {
             if (!_timing[b] && !out)
             {
@@ -241,12 +229,12 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
     case BT_TOF:
     {
         const uint32_t t = timeMs(blk.p1, base);
-        if (pin(b, 1, false))
+        if (pin(blk, 1, false))
         {
             out = false;
             _timing[b] = false;
         }
-        else if (pin(b, 0, false))
+        else if (pin(blk, 0, false))
         {
             out = true;
             _timing[b] = false;
@@ -269,9 +257,9 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
     case BT_TP:
     {
         const uint32_t t = timeMs(blk.p1, base);
-        const bool trg = pin(b, 0, false);
+        const bool trg = pin(blk, 0, false);
         cur = trg;
-        if (pin(b, 1, false))
+        if (pin(blk, 1, false))
         {
             out = false;
             _timing[b] = false;
@@ -295,7 +283,7 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
     case BT_TONR:
     {
         const uint32_t t = timeMs(blk.p1, base);
-        if (pin(b, 1, false))
+        if (pin(blk, 1, false))
         {
             if (_acc[b] != 0 || out)
             {
@@ -305,7 +293,7 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
             _timing[b] = false;
             out = false;
         }
-        else if (pin(b, 0, false))
+        else if (pin(blk, 0, false))
         {
             if (_timing[b])
             {
@@ -329,7 +317,7 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
     }
     case BT_GEN:
     {
-        const bool en = pin(b, 0, false);
+        const bool en = pin(blk, 0, false);
         cur = en;
         if (!en)
         {
@@ -359,9 +347,9 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
     }
     case BT_CTUD:
     {
-        const bool r = pin(b, 0, false);
-        const bool cnt = pin(b, 1, false);
-        const bool dir = pin(b, 2, false);
+        const bool r = pin(blk, 0, false);
+        const bool cnt = pin(blk, 1, false);
+        const bool dir = pin(blk, 2, false);
         cur = cnt;
         if (r)
         {
@@ -409,7 +397,7 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
         break;
     }
     case BT_ALARM:
-        out = pin(b, 0, false);
+        out = pin(blk, 0, false);
         if (out)
         {
             _alarms |= (1ULL << b);
@@ -429,53 +417,38 @@ void Engine::evalBlock(uint8_t b, uint32_t now, const ClockNow &clock)
         _retDirty = true;
     }
     _prevIn[b] = cur;
-    _out[b] = out;
+    _val[SRC_B + b] = out;
 }
 
 void Engine::scan(uint8_t inputs, uint32_t nowMs, const ClockNow &clock)
 {
-    _in = inputs;
+    if (inputs != _in)
+    {
+        _in = inputs;
+        spread(SRC_I, inputs);
+    }
     for (uint8_t i = 0; i < _orderCount; i++)
     {
         evalBlock(_order[i], nowMs, clock);
     }
-    uint8_t q = 0;
-    for (uint8_t i = 0; i < NUM_Q; i++)
+
+    uint8_t bits[2 + NUM_X] = {0}; // Q, M y un byte por módulo
+    for (uint8_t i = 0; i < _linkCount; i++)
     {
-        bool v = _p.q[i] != SRC_OPEN && readSrc(_p.q[i]);
-        if (_p.q[i] != SRC_OPEN && ((_p.qNeg >> i) & 1))
-        {
-            v = !v;
-        }
-        q |= (uint8_t)(v << i);
+        const Link &link = _links[i];
+        bits[link.target >> 3] |= (uint8_t)((_val[link.src] ^ link.neg) << (link.target & 7));
     }
-    uint8_t m = 0;
-    for (uint8_t i = 0; i < NUM_M; i++)
+    if (bits[0] != _q)
     {
-        bool v = _p.m[i] != SRC_OPEN && readSrc(_p.m[i]);
-        if (_p.m[i] != SRC_OPEN && ((_p.mNeg >> i) & 1))
-        {
-            v = !v;
-        }
-        m |= (uint8_t)(v << i);
+        _q = bits[0];
+        spread(SRC_Q, _q);
     }
-    for (uint8_t x = 0; x < NUM_X; x++)
+    if (bits[1] != _m)
     {
-        uint8_t bits = 0;
-        for (uint8_t i = 0; i < X_IO; i++)
-        {
-            const uint8_t s = _p.xq[x][i];
-            bool v = s != SRC_OPEN && readSrc(s);
-            if (s != SRC_OPEN && ((_p.xqNeg[x] >> i) & 1))
-            {
-                v = !v;
-            }
-            bits |= (uint8_t)(v << i);
-        }
-        _xq[x] = bits;
+        _m = bits[1];
+        spread(SRC_M, _m);
     }
-    _q = q;
-    _m = m;
+    memcpy(_xq, bits + 2, NUM_X);
 }
 
 bool Engine::outputValue(uint8_t o) const
@@ -499,7 +472,7 @@ uint32_t Engine::elapsedMs(uint8_t b, uint32_t nowMs) const
     switch (blk.type)
     {
     case BT_TON:
-        if (_out[b])
+        if (_val[SRC_B + b])
         {
             return t;
         }
@@ -526,7 +499,7 @@ uint32_t Engine::retained(uint8_t b) const
     {
     case BT_SR:
     case BT_IMP:
-        return _out[b] ? 1 : 0;
+        return _val[SRC_B + b] ? 1 : 0;
     case BT_TONR:
         return _acc[b];
     case BT_CTUD:
@@ -546,7 +519,7 @@ void Engine::setRetained(uint8_t b, uint32_t value)
     {
     case BT_SR:
     case BT_IMP:
-        _out[b] = value != 0;
+        _val[SRC_B + b] = value != 0;
         break;
     case BT_TONR:
         _acc[b] = value;

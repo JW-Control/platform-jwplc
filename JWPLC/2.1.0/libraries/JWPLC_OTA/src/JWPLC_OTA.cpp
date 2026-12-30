@@ -90,7 +90,7 @@ void startConfirm()
     static bool started = false;
     if (started)
         return;
-    started = xTaskCreatePinnedToCore(confirmTask, "jwplc_ota_ok", 4096, nullptr, 1, nullptr, tskNO_AFFINITY) == pdPASS;
+    started = xTaskCreatePinnedToCore(confirmTask, "jwplc_ota_ok", 4096, nullptr, 1, nullptr, JWPLC_NETWORK_CORE) == pdPASS;
 }
 
 // JWPLCFile devuelve 0 si no consigue el bus: se reintenta un rato antes de dar la microSD por fallada.
@@ -678,7 +678,7 @@ bool JWPLC_OTAClass::begin(const char program[], const char version[], const cha
     }
     startConfirm();
     s->status = OTA_WAITING;
-    return xTaskCreatePinnedToCore(otaTask, "jwplc_ota", 8192, s, 1, &s->task, tskNO_AFFINITY) == pdPASS;
+    return xTaskCreatePinnedToCore(otaTask, "jwplc_ota", 8192, s, 1, &s->task, JWPLC_NETWORK_CORE) == pdPASS;
 }
 
 void JWPLC_OTAClass::setToken(const char token[])

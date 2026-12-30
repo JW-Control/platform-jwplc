@@ -593,7 +593,7 @@ void JWPLC_MQTTClass::begin()
         return;
     s->running = true;
     s->status = MQTT_CONNECTING;
-    xTaskCreatePinnedToCore(mqttTask, "jwplc_mqtt", 8192, s, 1, &s->task, tskNO_AFFINITY);
+    xTaskCreatePinnedToCore(mqttTask, "jwplc_mqtt", 8192, s, 1, &s->task, JWPLC_NETWORK_CORE);
 }
 
 void JWPLC_MQTTClass::end()

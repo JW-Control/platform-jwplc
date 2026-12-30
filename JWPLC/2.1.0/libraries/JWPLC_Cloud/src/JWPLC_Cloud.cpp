@@ -623,7 +623,7 @@ void JWPLC_CloudClass::begin(const char token[])
     s->status = CLOUD_STARTING;
     s->running = true;
     if (s->task == nullptr)
-        xTaskCreatePinnedToCore(cloudTask, "jwplc_cloud", 10240, s, 1, &s->task, tskNO_AFFINITY);
+        xTaskCreatePinnedToCore(cloudTask, "jwplc_cloud", 10240, s, 1, &s->task, JWPLC_NETWORK_CORE);
 }
 
 void JWPLC_CloudClass::begin(const String &token)

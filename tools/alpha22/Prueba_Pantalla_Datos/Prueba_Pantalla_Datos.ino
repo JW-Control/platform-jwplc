@@ -14,6 +14,9 @@
   Despues, RED_LENTA: tres conexiones de 2 s a una direccion que no responde, hechas dentro de loop(). Mientras,
   otra tarea cambia un valor cada 250 ms: si "envios" es cercano a 8 por espera, la pantalla sigue dibujando.
 
+  Al final, RED_PEDIDO: la misma direccion, pero pedida con JWPLC_HTTP.get(). La espera ocurre en otra tarea: el paro
+  maximo de loop() debe ser de pocos ms.
+
   Linea: DATOS | caso | vueltas por segundo | costo % frente a QUIETA | us de CPU por actualizacion | paro maximo us |
          vueltas > 1 ms | envios | pixeles
 
@@ -24,6 +27,7 @@
 #include <JWPLC_TFT_Frame.h>
 #include <JWPLC_Ethernet.h>
 #include <Ticker.h>
+#include <JWPLC_HTTP.h>
 #if __has_include("prueba_wifi_cred.h")
 #include "prueba_wifi_cred.h"
 #endif
@@ -123,6 +127,23 @@ static void redLenta()
         Serial.printf("DATOS | RED_LENTA %s | conecto=%d | loop detenido=%lu ms | envios=%lu | px=%lu\n", red, ok,
                       (unsigned long)dt, (unsigned long)s.rects, (unsigned long)s.pixels);
     }
+
+    JWPLC_HTTP.setTimeout(2000);
+    const uint32_t t0 = millis();
+    uint32_t previo = micros(), peor = 0, vueltas = 0;
+    const bool pedido = JWPLC_HTTP.get("http://10.255.255.1:81/");
+    while (pedido && !JWPLC_HTTP.done() && millis() - t0 < 15000)
+    {
+        const uint32_t ahora = micros();
+        if (ahora - previo > peor) peor = ahora - previo;
+        previo = ahora;
+        vueltas++;
+    }
+    JWPLC_FrameStats s;
+    jwplcFrameStats(&s, true);
+    Serial.printf("DATOS | RED_PEDIDO | pedido=%d codigo=%d | termino en %lu ms | max=%lu us | vueltas=%lu | envios=%lu\n",
+                  pedido, JWPLC_HTTP.code(), (unsigned long)(millis() - t0), (unsigned long)peor, (unsigned long)vueltas,
+                  (unsigned long)s.rects);
     g_reloj.detach();
 }
 
