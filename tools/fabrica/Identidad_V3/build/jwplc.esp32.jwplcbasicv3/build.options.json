@@ -1,0 +1,9 @@
+{
+  "additionalFiles": "",
+  "compiler.optimization_flags": "-Os",
+  "customBuildProperties": "runtime.tools.esp-x32.path=/root/.arduino15/packages/esp32/tools/esp-x32/2601,runtime.tools.esp32s3-libs.path=/root/.arduino15/packages/esp32/tools/esp32s3-libs/3.3.8,runtime.tools.esp32-libs.path=/root/.arduino15/packages/esp32/tools/esp32-libs/3.3.8,runtime.tools.esptool_py.path=/root/.arduino15/packages/esp32/tools/esptool_py/5.2.0",
+  "fqbn": "jwplc:esp32:jwplcbasicv3",
+  "hardwareFolders": "/root/.arduino15/packages",
+  "otherLibrariesFolders": "/root/Arduino/libraries",
+  "sketchLocation": "/home/user/platform-jwplc/tools/fabrica/Identidad_V3"
+}

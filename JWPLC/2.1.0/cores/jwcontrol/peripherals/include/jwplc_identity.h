@@ -11,21 +11,23 @@
 //
 // Uso desde el sketch (solo «.»):
 //   JWPLC_Identity.known();          JWPLC_Identity.analogInputs();   // 0, 2 o 4 (4 si no se conoce)
-//   JWPLC_Identity.serial();         JWPLC_Identity.name();           // "JWPLC Basic v3 2AI"
+//   JWPLC_Identity.serial();         JWPLC_Identity.name();           // "Bv3-0001", "JWPLC Basic v3 2AI"
+//   JWPLC_Identity.bottomSerial();   JWPLC_Identity.saleDate();       // "Bv3-0009", "2026-12-29"
 //   JWPLC_Identity.topRevision();    JWPLC_Identity.bottomRevision(); // "3.0.0"
 
 #include <stdint.h>
 #include <stdbool.h>
 
-#define JWPLC_ID_SERIAL_LEN 12        // caracteres ASCII del número de serie (sin terminador)
-#define JWPLC_ID_RECORD_SIZE 25       // bytes del registro
+#define JWPLC_ID_SERIAL_LEN 12        // caracteres ASCII de cada número de serie (sin terminador), p. ej. "Bv3-0001"
+#define JWPLC_ID_RECORD_SIZE 40       // bytes del registro
 #define JWPLC_ID_FORMAT 1
 
 // Origen de la identidad
 #define JWPLC_ID_NONE  0
 #define JWPLC_ID_NVS   1
 
-// Registro tal como se graba (25 bytes). El CRC-8 (polinomio 0x07) cubre los bytes 0..23.
+// Registro tal como se graba (40 bytes). El CRC-8 (polinomio 0x07) cubre los bytes 0..38.
+// La serie del equipo es la de la placa Top; la de la Bottom instalada se guarda aparte para seguir los cambios de placa.
 typedef struct __attribute__((packed))
 {
     uint8_t magic[2];      // 'J', 'W'
@@ -33,9 +35,13 @@ typedef struct __attribute__((packed))
     uint8_t analogInputs;  // 0, 2 o 4
     uint8_t top[3];        // revisión de la placa Top: mayor, menor, parche
     uint8_t bottom[3];     // revisión de la placa Bottom
-    uint8_t year;          // año de fabricación - 2000
-    uint8_t month;         // 1..12
-    char    serial[JWPLC_ID_SERIAL_LEN];  // relleno con '\0' si es más corto
+    uint8_t fabYear;       // fabricación: año - 2000 y mes 1..12
+    uint8_t fabMonth;
+    uint8_t saleYear;      // venta: año - 2000, mes y día; 0 = aún sin vender
+    uint8_t saleMonth;
+    uint8_t saleDay;
+    char    topSerial[JWPLC_ID_SERIAL_LEN];     // relleno con '\0' si es más corto
+    char    bottomSerial[JWPLC_ID_SERIAL_LEN];  // puede ir vacío
     uint8_t crc;
 } JWPLC_IdentityRecord;
 
@@ -63,7 +69,10 @@ class JWPLC_IdentityClass
 public:
     bool known();              // hay identidad de fábrica
     uint8_t analogInputs();    // 0, 2 o 4
-    String serial();           // "" si no se conoce
+    String serial();           // serie del equipo (la de la Top); "" si no se conoce
+    String bottomSerial();     // serie de la Bottom instalada
+    String fabrication();      // "2026-12" o ""
+    String saleDate();         // "2026-12-29" o "" si no se vendió
     String name();             // "JWPLC Basic v3", "JWPLC Basic v3 2AI" o "JWPLC Basic v3 4AI"
     String topRevision();      // "3.0.0" o ""
     String bottomRevision();

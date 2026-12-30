@@ -1,26 +1,49 @@
-// Herramienta de JW Control: graba la identidad de fábrica de una JWPLC Basic v3 (variante, serie y revisiones).
+// Herramienta de JW Control: graba la identidad de fábrica de una JWPLC Basic v3 en la NVS («jwid»).
+// La usa el grabador de JW Control (repo privado jwplc-production); también se puede usar a mano con el monitor serie a 115200.
 //
-// 1. Subir este programa y abrir el monitor serie a 115200.
-// 2. GRABAR <serie> <AI> <top> <bottom> <AAAA-MM>     p. ej.  GRABAR JWB3-000123 2 3.0.0 3.0.0 2026-12
-//    <AI> = 0, 2 o 4 (entradas analógicas montadas). Se guarda en la NVS («jwid»): se puede corregir grabando de nuevo.
-// 3. VER muestra la identidad vigente.
-// 4. BORRAR la quita (la placa vuelve a portarse como sin identidad: 4 AI).
-// Si a un cliente con 0 AI se le sueldan entradas después, se vuelve a GRABAR con la variante nueva.
+//   GRABAR top=Bv3-0001 bottom=Bv3-0009 ai=0 rtop=3.0.0 rbot=3.0.0 fab=2026-12 venta=2026-12-29
+//       top   serie de la placa Top = serie del equipo (obligatoria, hasta 12 caracteres)
+//       bottom serie de la placa Bottom instalada (puede faltar)
+//       ai    entradas analógicas montadas: 0, 2 o 4
+//       rtop / rbot  revisión de cada placa;  fab  año-mes de fabricación;  venta  fecha de venta (o «-» si no se vendió)
+//     Los campos que falten se conservan de la identidad grabada antes (útil para cambiar solo la Bottom o la variante).
+//   VER     identidad vigente en texto
+//   ID?     identidad en una línea para el grabador:  ID {"src":"NVS","top":"Bv3-0001",...,"mac":"AA:BB:..."}
+//   BORRAR  quita la identidad (la placa vuelve a portarse como sin identidad: 4 AI)
 // Al subir el programa del cliente la identidad no se borra. Sí la borraría un borrado completo de la flash.
 
 static String linea;
+
+static String mac()
+{
+    const uint64_t m = ESP.getEfuseMac();
+    char s[18];
+    snprintf(s, sizeof(s), "%02X:%02X:%02X:%02X:%02X:%02X", (uint8_t)(m), (uint8_t)(m >> 8), (uint8_t)(m >> 16),
+             (uint8_t)(m >> 24), (uint8_t)(m >> 32), (uint8_t)(m >> 40));
+    return String(s);
+}
+
+static void idLinea()
+{
+    Serial.printf("ID {\"src\":\"%s\",\"top\":\"%s\",\"bottom\":\"%s\",\"ai\":%u,\"rtop\":\"%s\",\"rbot\":\"%s\","
+                  "\"fab\":\"%s\",\"venta\":\"%s\",\"nombre\":\"%s\",\"mac\":\"%s\"}\n",
+                  JWPLC_Identity.source().c_str(), JWPLC_Identity.serial().c_str(), JWPLC_Identity.bottomSerial().c_str(),
+                  JWPLC_Identity.analogInputs(), JWPLC_Identity.topRevision().c_str(),
+                  JWPLC_Identity.bottomRevision().c_str(), JWPLC_Identity.fabrication().c_str(),
+                  JWPLC_Identity.saleDate().c_str(), JWPLC_Identity.name().c_str(), mac().c_str());
+}
 
 static void ver()
 {
     Serial.printf("Origen: %s\n", JWPLC_Identity.source().c_str());
     Serial.printf("Nombre: %s\n", JWPLC_Identity.name().c_str());
-    Serial.printf("Serie: %s\n", JWPLC_Identity.serial().c_str());
+    Serial.printf("Serie (Top): %s   Bottom: %s\n", JWPLC_Identity.serial().c_str(), JWPLC_Identity.bottomSerial().c_str());
     Serial.printf("AI: %u\n", JWPLC_Identity.analogInputs());
-    Serial.printf("Top: %s  Bottom: %s\n", JWPLC_Identity.topRevision().c_str(), JWPLC_Identity.bottomRevision().c_str());
-    const JWPLC_IdentityRecord *r = jwplcIdentity();
-    if (r)
-        Serial.printf("Fabricada: %04u-%02u\n", 2000u + r->year, r->month);
-    Serial.println("FIN");
+    Serial.printf("Revision Top: %s   Bottom: %s\n", JWPLC_Identity.topRevision().c_str(),
+                  JWPLC_Identity.bottomRevision().c_str());
+    Serial.printf("Fabricada: %s   Venta: %s\n", JWPLC_Identity.fabrication().c_str(), JWPLC_Identity.saleDate().c_str());
+    Serial.printf("MAC: %s\n", mac().c_str());
+    idLinea();
 }
 
 static bool revision(const String &txt, uint8_t out[3])
@@ -34,49 +57,106 @@ static bool revision(const String &txt, uint8_t out[3])
     return true;
 }
 
-static void grabar(const String &args)
+static bool serie(const String &txt, char out[JWPLC_ID_SERIAL_LEN])
 {
-    char serie[32] = {}, top[16] = {}, bottom[16] = {};
-    unsigned ai = 99, anio = 0, mes = 0;
-    if (sscanf(args.c_str(), "%31s %u %15s %15s %u-%u", serie, &ai, top, bottom, &anio, &mes) != 6)
+    if (txt.length() > JWPLC_ID_SERIAL_LEN)
+        return false;
+    for (size_t i = 0; i < txt.length(); ++i)
+        if (txt[i] <= ' ' || txt[i] == '"' || txt[i] == '\\' || txt[i] > '~')
+            return false;
+    memset(out, 0, JWPLC_ID_SERIAL_LEN);
+    memcpy(out, txt.c_str(), txt.length());
+    return true;
+}
+
+// Devuelve "" si todo bien o el motivo del error.
+static String aplicar(const String &clave, const String &valor, JWPLC_IdentityRecord &r)
+{
+    if (clave == "top")
+        return serie(valor, r.topSerial) && valor.length() > 0 ? "" : "top: hasta 12 caracteres sin espacios";
+    if (clave == "bottom")
+        return serie(valor == "-" ? String() : valor, r.bottomSerial) ? "" : "bottom: hasta 12 caracteres sin espacios";
+    if (clave == "ai")
     {
-        Serial.println("ERROR: formato GRABAR <serie> <AI> <top> <bottom> <AAAA-MM>");
-        return;
+        if (valor != "0" && valor != "2" && valor != "4")
+            return "ai: 0, 2 o 4";
+        r.analogInputs = (uint8_t)valor.toInt();
+        return "";
     }
+    if (clave == "rtop")
+        return revision(valor, r.top) ? "" : "rtop: como 3.0.0";
+    if (clave == "rbot")
+        return revision(valor, r.bottom) ? "" : "rbot: como 3.0.0";
+    if (clave == "fab")
+    {
+        unsigned a = 0, m = 0;
+        if (sscanf(valor.c_str(), "%u-%u", &a, &m) != 2 || a < 2024 || a > 2255 || m < 1 || m > 12)
+            return "fab: como 2026-12";
+        r.fabYear = (uint8_t)(a - 2000);
+        r.fabMonth = (uint8_t)m;
+        return "";
+    }
+    if (clave == "venta")
+    {
+        if (valor == "-")
+        {
+            r.saleYear = r.saleMonth = r.saleDay = 0;
+            return "";
+        }
+        unsigned a = 0, m = 0, d = 0;
+        if (sscanf(valor.c_str(), "%u-%u-%u", &a, &m, &d) != 3 || a < 2024 || a > 2255 || m < 1 || m > 12 || d < 1 ||
+            d > 31)
+            return "venta: como 2026-12-29 o -";
+        r.saleYear = (uint8_t)(a - 2000);
+        r.saleMonth = (uint8_t)m;
+        r.saleDay = (uint8_t)d;
+        return "";
+    }
+    return "campo desconocido: " + clave;
+}
+
+static void grabar(String args)
+{
     JWPLC_IdentityRecord r = {};
-    if (strlen(serie) > JWPLC_ID_SERIAL_LEN)
+    const JWPLC_IdentityRecord *antes = jwplcIdentity();
+    if (antes)
+        r = *antes;
+    args.trim();
+    while (args.length() > 0)
     {
-        Serial.printf("ERROR: la serie admite hasta %u caracteres\n", JWPLC_ID_SERIAL_LEN);
+        int esp = args.indexOf(' ');
+        String par = esp < 0 ? args : args.substring(0, esp);
+        args = esp < 0 ? String() : args.substring(esp + 1);
+        args.trim();
+        const int igual = par.indexOf('=');
+        if (igual <= 0)
+        {
+            Serial.println("ERROR formato clave=valor: " + par);
+            return;
+        }
+        const String error = aplicar(par.substring(0, igual), par.substring(igual + 1), r);
+        if (error.length() > 0)
+        {
+            Serial.println("ERROR " + error);
+            return;
+        }
+    }
+    if (r.topSerial[0] == '\0' || r.fabMonth == 0 || r.top[0] == 0 || r.bottom[0] == 0)
+    {
+        Serial.println("ERROR faltan datos: top, rtop, rbot y fab son obligatorios la primera vez");
         return;
     }
-    if (ai != 0 && ai != 2 && ai != 4)
-    {
-        Serial.println("ERROR: AI debe ser 0, 2 o 4");
-        return;
-    }
-    if (!revision(top, r.top) || !revision(bottom, r.bottom))
-    {
-        Serial.println("ERROR: revision como 3.0.0");
-        return;
-    }
-    if (anio < 2024 || anio > 2255 || mes < 1 || mes > 12)
-    {
-        Serial.println("ERROR: fecha como 2026-12");
-        return;
-    }
-    memcpy(r.serial, serie, strlen(serie));
-    r.analogInputs = (uint8_t)ai;
-    r.year = (uint8_t)(anio - 2000);
-    r.month = (uint8_t)mes;
+    if (r.analogInputs != 0 && r.analogInputs != 2 && r.analogInputs != 4)
+        r.analogInputs = 0;
     jwplcIdentitySeal(&r);
-    Serial.println(jwplcIdentityWriteNvs(&r) ? "GRABADA EN NVS. Reinicie el equipo para que el package la use." : "ERROR al guardar en la NVS");
-    ver();
+    Serial.println(jwplcIdentityWriteNvs(&r) ? "OK GRABADA" : "ERROR al guardar en la NVS");
+    idLinea();
 }
 
 void setup()
 {
     Serial.begin(115200);
-    Serial.println("Identidad de fabrica JWPLC Basic v3. Comandos: VER, GRABAR, BORRAR");
+    Serial.println("Identidad de fabrica JWPLC Basic v3. Comandos: VER, ID?, GRABAR clave=valor..., BORRAR");
 }
 
 void loop()
@@ -86,19 +166,24 @@ void loop()
         const char c = (char)Serial.read();
         if (c != '\n' && c != '\r')
         {
-            if (linea.length() < 96)
+            if (linea.length() < 160)
                 linea += c;
             continue;
         }
         linea.trim();
         if (linea == "VER")
             ver();
+        else if (linea == "ID?")
+            idLinea();
         else if (linea.startsWith("GRABAR "))
             grabar(linea.substring(7));
         else if (linea == "BORRAR")
-            Serial.println(jwplcIdentityEraseNvs() ? "BORRADA DE LA NVS" : "ERROR al borrar");
+        {
+            Serial.println(jwplcIdentityEraseNvs() ? "OK BORRADA" : "ERROR al borrar");
+            idLinea();
+        }
         else if (linea.length() > 0)
-            Serial.println("Comandos: VER, GRABAR, BORRAR");
+            Serial.println("Comandos: VER, ID?, GRABAR clave=valor..., BORRAR");
         linea = "";
     }
     delay(5);

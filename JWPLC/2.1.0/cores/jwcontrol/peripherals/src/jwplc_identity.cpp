@@ -10,7 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "nvs.h"
 
-static_assert(sizeof(JWPLC_IdentityRecord) == JWPLC_ID_RECORD_SIZE, "registro de identidad: 25 bytes");
+static_assert(sizeof(JWPLC_IdentityRecord) == JWPLC_ID_RECORD_SIZE, "registro de identidad: 40 bytes");
 
 namespace
 {
@@ -62,6 +62,13 @@ namespace
         portEXIT_CRITICAL(&g_mux);
     }
 
+    String texto(const char *campo)
+    {
+        char s[JWPLC_ID_SERIAL_LEN + 1] = {};
+        memcpy(s, campo, JWPLC_ID_SERIAL_LEN);
+        return String(s);
+    }
+
     String revision(const uint8_t v[3])
     {
         return String(v[0]) + "." + String(v[1]) + "." + String(v[2]);
@@ -74,7 +81,7 @@ extern "C" bool jwplcIdentityValid(const JWPLC_IdentityRecord *rec)
         return false;
     if (rec->analogInputs != 0 && rec->analogInputs != 2 && rec->analogInputs != 4)
         return false;
-    if (rec->serial[0] == '\0')
+    if (rec->topSerial[0] == '\0')
         return false;
     return crc8((const uint8_t *)rec, JWPLC_ID_RECORD_SIZE - 1) == rec->crc;
 }
@@ -155,10 +162,32 @@ uint8_t JWPLC_IdentityClass::analogInputs()
 String JWPLC_IdentityClass::serial()
 {
     const JWPLC_IdentityRecord *r = jwplcIdentity();
-    if (!r)
+    return r ? texto(r->topSerial) : String();
+}
+
+String JWPLC_IdentityClass::bottomSerial()
+{
+    const JWPLC_IdentityRecord *r = jwplcIdentity();
+    return r ? texto(r->bottomSerial) : String();
+}
+
+String JWPLC_IdentityClass::fabrication()
+{
+    const JWPLC_IdentityRecord *r = jwplcIdentity();
+    if (!r || r->fabMonth == 0)
         return String();
-    char s[JWPLC_ID_SERIAL_LEN + 1] = {};
-    memcpy(s, r->serial, JWPLC_ID_SERIAL_LEN);
+    char s[8];
+    snprintf(s, sizeof(s), "%04u-%02u", 2000u + r->fabYear, r->fabMonth);
+    return String(s);
+}
+
+String JWPLC_IdentityClass::saleDate()
+{
+    const JWPLC_IdentityRecord *r = jwplcIdentity();
+    if (!r || r->saleMonth == 0)
+        return String();
+    char s[12];
+    snprintf(s, sizeof(s), "%04u-%02u-%02u", 2000u + r->saleYear, r->saleMonth, r->saleDay);
     return String(s);
 }
 
