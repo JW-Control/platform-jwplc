@@ -612,7 +612,7 @@ uint8_t JWPLC_AIClass::fault(uint16_t entrada)
     if (!leerCanal(i, &uv))
         return AI_NO_MODULE;
     if (g_ch[i].modo == AI_0_10V)
-        return (uv > 11760000) ? AI_OVERRANGE : AI_OK;
+        return (uv >= 12000000) ? AI_OVERRANGE : AI_OK;
     const float ma = miliamperiosDe(i, uv);
     if (g_ch[i].modo == AI_4_20MA && ma < 3.8f)
         return AI_OPEN_LOOP;

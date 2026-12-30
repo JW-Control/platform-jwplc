@@ -574,15 +574,15 @@ namespace JWPLCIdleScreen
     // Valor con coma decimal y la unidad aparte (V o mA, según el modo del canal). Distingue:
     //   lectura ausente (sin Bottom o sin muestras): «---» en gris y sin barra;
     //   error detectado: valor en rojo y «ABR» (lazo abierto) o «ALT» (sobre rango) en lugar de la unidad;
-    //   aviso: por encima del rango nominal (10 V o 20 mA) y aún sin falla: valor en amarillo y unidad con «!»;
+    //   aviso: desde 10,5 V o 20,2 mA y aún sin falla: valor en amarillo y unidad con «!»;
     //   cero válido: «0,00» en blanco con la unidad.
     // No existe un modo «deshabilitado» en JWPLC_AI: todos los canales se leen.
-    // El aviso entra al pasar de 10,05 V (20,1 mA) y sale por debajo de 10,00 V (20,0 mA): con la señal justo a
+    // El aviso entra en 10,50 V (20,20 mA) y sale por debajo de 10,48 V (20,15 mA): con la señal justo a
     // fondo de escala no parpadea.
     static bool g_aiAviso[JWPLC_AI_CHANNELS] = {};
     static bool avisoAnalog(uint8_t i, long medida, long entra, long sale)
     {
-        if (medida > entra)
+        if (medida >= entra)
             g_aiAviso[i] = true;
         else if (medida < sale)
             g_aiAviso[i] = false;
@@ -611,14 +611,14 @@ namespace JWPLCIdleScreen
         {
             const long ca = lroundf(JWPLC_AI.milliamps(entrada) * 100.0f); // centésimas de mA
             snprintf(texto, n, "%ld,%02ld", ca / 100, ca % 100);
-            aviso = avisoAnalog(i, ca, 2010, 2000);
+            aviso = avisoAnalog(i, ca, 2020, 2015);
             snprintf(unidad, nu, aviso ? "mA!" : "mA");
         }
         else
         {
             const long mv = JWPLC_AI.millivolts(entrada);
             snprintf(texto, n, "%ld,%02ld", mv / 1000, (mv % 1000) / 10);
-            aviso = avisoAnalog(i, mv, 10050, 10000);
+            aviso = avisoAnalog(i, mv, 10500, 10480);
             snprintf(unidad, nu, aviso ? "V!" : "V");
         }
 

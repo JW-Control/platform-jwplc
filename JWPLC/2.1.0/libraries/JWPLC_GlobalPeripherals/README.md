@@ -481,7 +481,7 @@ uint8_t falla = JWPLC_AI.fault(AI0_1);  // AI_OK, AI_NO_MODULE, AI_OPEN_LOOP o A
 
 - Las entradas necesitan los 24 V del equipo. Solo con el cable USB dan `AI_NO_MODULE` y la pantalla muestra `---`; al
   conectar los 24 V aparecen solas, sin reiniciar.
-- En la pantalla de inicio, el valor pasa a amarillo por encima de 10 V o 20 mA (aviso) y a rojo desde 11,76 V o 20,5 mA
+- En la pantalla de inicio, el valor pasa a amarillo desde 10,5 V o 20,2 mA (aviso) y a rojo desde 12 V o 20,5 mA
   (`AI_OVERRANGE`).
 
 Ejemplo completo: `08.Entradas_Analogicas_v3`.

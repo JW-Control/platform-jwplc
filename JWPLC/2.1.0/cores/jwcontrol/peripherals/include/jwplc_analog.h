@@ -41,7 +41,7 @@
 #define AI_SHUNT_250 250.0f
 #define AI_SHUNT_500 500.0f
 #define AI_OPEN_LOOP  2  // 4–20 mA por debajo de 3,8 mA (NE43): cable cortado o sin shunt
-#define AI_OVERRANGE    3  // > 20,5 mA (NE43) o tensión por encima de 11,76 V (S7 32511)
+#define AI_OVERRANGE    3  // > 20,5 mA (NE43) o tensión desde 12,00 V (el ADC llega a 12,288 V)
 
 // Calibración de cada entrada (CONFIG › AJUSTES DEL PLC › CALIBRACION AI). Una tabla para tensión y otra para corriente por
 // canal, con los puntos que se pudieron generar: 0-2-4-6-8-10 V o 0-4-8-12-16-20 mA. Entre dos puntos registrados se
