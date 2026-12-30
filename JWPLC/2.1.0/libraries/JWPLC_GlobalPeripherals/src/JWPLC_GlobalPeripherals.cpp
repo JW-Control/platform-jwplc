@@ -625,14 +625,23 @@ extern "C" bool jwplcRTCReadCallback(JWPLC_RTCState *rtc)
     }
 
     JWRTCDateTime dt = {};
-    uint8_t status = 0xFF;
-
     if (!JWPLC_RTC.read(dt))
     {
         return false;
     }
 
-    bool statusOk = JWPLC_RTC.readStatus(status);
+    // read() ya consulta el estado para saber si la hora es valida. El registro completo se vuelve a leer solo si no lo es,
+    // o una vez por minuto: asi el I2C queda libre para las entradas.
+    static uint8_t status = 0xFF;
+    static bool statusOk = false;
+    static uint8_t readsLeft = 0;
+    const bool lostPower = (status & 0x80u) != 0u; // al poner la hora se borra: hay que volver a leerlo
+    if (!dt.valid || !statusOk || lostPower || readsLeft == 0)
+    {
+        statusOk = JWPLC_RTC.readStatus(status);
+        readsLeft = 60;
+    }
+    readsLeft--;
 
     rtc->present = true;
     rtc->valid = dt.valid;
