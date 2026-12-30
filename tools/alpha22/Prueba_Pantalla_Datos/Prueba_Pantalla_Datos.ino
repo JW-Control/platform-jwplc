@@ -1,5 +1,5 @@
 /*
-  Prueba_Pantalla_Datos (banco, JWPLC Basic v3)
+  Prueba_Pantalla_Datos (banco, JWPLC Basic v2 y v3)
 
   Cuanto le cuesta la pantalla a loop() en funcionamiento normal y al cambiar de vista, y que pasa si la red demora.
   Una pasada dura ~70 s y se repite. Con DHCP no hace falta tocar nada.
@@ -23,6 +23,9 @@
   Linea NUCLEOS: % de cada nucleo, por caso. n0 = todo lo que corre en el nucleo 0 (WiFi incluido); tft = la tarea de pantalla;
   sis = la tarea del sistema (nucleo 1, donde dibujaba todo antes). "extra0" = n0 menos lo que tenia en QUIETA.
   El sketch compila tambien con el package desde f1eb1fc8, para comparar versiones con la misma prueba.
+
+  En la v2 no hay copia de la pantalla en PSRAM ni tarea «jwplcTFT»: envios, px, dibujados, dmaErr y tft salen en 0, y la
+  pagina usa los mismos 16 valores con filas mas juntas (170 lineas de alto en vez de 240).
 
   Nucleo de la pantalla: 0 de fabrica; para comparar, compilar con -DJWPLC_TFT_FRAME_CORE=1.
   Buzzer: con -DPRUEBA_MEZCLA=1 suenan 4 notas mezcladas, muy bajo, durante todos los casos.
@@ -65,11 +68,17 @@ static const uint8_t N = 16;
 #define CAMPO(id, x, y, nombre, pagina) \
     JWPLC_UIValueField(id, x, y, nombre, "", JWPLC_UIValueFormat(6, 1, false, false), pagina)
 
+#if defined(JWPLC_BASIC_V3)
+#define FILA(n) (25 + 25 * (n))
+#else
+#define FILA(n) (22 + 18 * (n))
+#endif
+
 static const JWPLC_UIField FIELDS[] = {
-    CAMPO(1, 5, 25, "T1", 0),   CAMPO(2, 5, 50, "T2", 0),    CAMPO(3, 5, 75, "T3", 0),    CAMPO(4, 5, 100, "T4", 0),
-    CAMPO(5, 5, 125, "T5", 0),  CAMPO(6, 5, 150, "T6", 0),   CAMPO(7, 5, 175, "T7", 0),   CAMPO(8, 5, 200, "T8", 0),
-    CAMPO(9, 165, 25, "P1", 0), CAMPO(10, 165, 50, "P2", 0), CAMPO(11, 165, 75, "P3", 0), CAMPO(12, 165, 100, "P4", 0),
-    CAMPO(13, 165, 125, "P5", 0), CAMPO(14, 165, 150, "P6", 0), CAMPO(15, 165, 175, "P7", 0), CAMPO(16, 165, 200, "P8", 0),
+    CAMPO(1, 5, FILA(0), "T1", 0),   CAMPO(2, 5, FILA(1), "T2", 0),    CAMPO(3, 5, FILA(2), "T3", 0),    CAMPO(4, 5, FILA(3), "T4", 0),
+    CAMPO(5, 5, FILA(4), "T5", 0),  CAMPO(6, 5, FILA(5), "T6", 0),   CAMPO(7, 5, FILA(6), "T7", 0),   CAMPO(8, 5, FILA(7), "T8", 0),
+    CAMPO(9, 165, FILA(0), "P1", 0), CAMPO(10, 165, FILA(1), "P2", 0), CAMPO(11, 165, FILA(2), "P3", 0), CAMPO(12, 165, FILA(3), "P4", 0),
+    CAMPO(13, 165, FILA(4), "P5", 0), CAMPO(14, 165, FILA(5), "P6", 0), CAMPO(15, 165, FILA(6), "P7", 0), CAMPO(16, 165, FILA(7), "P8", 0),
     CAMPO(17, 5, 50, "A1", 1),  CAMPO(18, 5, 100, "A2", 1),
     CAMPO(19, 20, 60, "Cuenta", 2)};
 
