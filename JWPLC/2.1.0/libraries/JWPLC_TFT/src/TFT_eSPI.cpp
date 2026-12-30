@@ -3264,6 +3264,11 @@ void TFT_eSPI::drawChar(int32_t x, int32_t y, uint16_t c, uint32_t color, uint32
     setWindow(xd, yd, xd + 6 * size - 1, yd + 8 * size - 1);
 #if defined (JWPLC_TFT_HAS_FRAME)
     // v3: la línea se arma en RAM interna y pasa entera a la PSRAM, una vez por fila.
+    const bool queued = jwplcFrameOn && jwplcFrameGlyph(xd, yd, 6, 8, size, &font[0] + (c * 5), true, color, bg);
+    if (queued && !jwplcMirrorOn) {
+      end_tft_write();
+      return;
+    }
     if (jwplcFrameOn && size <= 8) {
       uint16_t row[48];
       const uint16_t fg16 = _swapBytes ? (uint16_t)color : (uint16_t)(color << 8 | (color & 0xFFFF) >> 8);
@@ -3274,7 +3279,10 @@ void TFT_eSPI::drawChar(int32_t x, int32_t y, uint16_t c, uint32_t color, uint32
           const uint16_t v = (column[k] >> j) & 0x1 ? fg16 : bg16;
           for (uint8_t r = 0; r < size; r++) *p++ = v;
         }
-        for (uint8_t r = 0; r < size; r++) pushPixels(row, 6 * size);
+        for (uint8_t r = 0; r < size; r++) {
+          if (queued) jwplcMirrorPixels(row, 6 * size, _swapBytes);
+          else pushPixels(row, 6 * size);
+        }
       }
       end_tft_write();
       return;
@@ -5392,6 +5400,12 @@ int16_t TFT_eSPI::drawChar(uint16_t uniCode, int32_t x, int32_t y, uint8_t font)
       uint8_t mask;
 #if defined (JWPLC_TFT_HAS_FRAME)
       // v3: igual que en la fuente clásica, una fila entera por vez.
+      const bool queued = jwplcFrameOn && jwplcFrameGlyph(xd, yd, width, height, 1, (const uint8_t *)flash_address, false,
+                                                          textcolor, textbgcolor);
+      if (queued && !jwplcMirrorOn) {
+        end_tft_write();
+        return width * textsize;
+      }
       if (jwplcFrameOn && width <= 32) {
         uint16_t row[32];
         const uint16_t fg16 = _swapBytes ? textcolor : (uint16_t)(textcolor << 8 | textcolor >> 8);
@@ -5402,7 +5416,8 @@ int16_t TFT_eSPI::drawChar(uint16_t uniCode, int32_t x, int32_t y, uint8_t font)
             const uint8_t bits = k < w ? pgm_read_byte((uint8_t *)(flash_address + w * i + k)) : 0;
             row[n] = bits & (0x80 >> (n & 7)) ? fg16 : bg16;
           }
-          pushPixels(row, width);
+          if (queued) jwplcMirrorPixels(row, width, _swapBytes);
+          else pushPixels(row, width);
         }
         end_tft_write();
         return width * textsize;

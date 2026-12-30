@@ -5,6 +5,7 @@
 // Cómo funciona:
 //   1. Con el búfer activo, TFT_eSPI no toca el bus: sus escrituras se decodifican (CASET, RASET y RAMWR, igual
 //      que el ST7789) y van a un búfer RGB565 de 320x240 en PSRAM (153 600 B).
+//      Los rellenos y los caracteres se anotan en una lista en RAM interna y los dibuja la tarea «jwplcTFT».
 //   2. Al soltar el candado de dibujo se despierta la tarea «jwplcTFT» (núcleo 0). Compara cada fila tocada con
 //      una segunda copia, que guarda lo que el panel ya muestra, y arma rectángulos solo con lo que cambió.
 //   3. Cada rectángulo se copia a un búfer de RAM interna (8 KB) y sale por GDMA a 80 MHz: 0,8 ms de bus como
@@ -26,6 +27,10 @@ void jwplcFrameCommand(bool command);                                // DC: true
 void jwplcFrameWrite(uint32_t wireBits, uint8_t bits);               // bytes en el orden del cable, el bajo primero
 void jwplcFrameBlock(uint16_t color, uint32_t len);
 void jwplcFramePixels(const void *data, uint32_t len, bool hostOrder);
+// Carácter con fondo, de w x h puntos y size píxeles por punto. bits queda en la flash: se dibuja después, en el otro núcleo.
+// columns: 5 columnas de 8 puntos (GLCD); si no, filas de (w + 6) / 8 bytes (Font 2). false = no entra, dibujarlo directo.
+bool jwplcFrameGlyph(int32_t x, int32_t y, uint16_t w, uint16_t h, uint8_t size, const uint8_t *bits, bool columns,
+                     uint16_t color, uint16_t background);
 
 // Activa el búfer. Se llama una vez, con el panel iniciado y en negro.
 bool jwplcFrameStart(uint16_t width, uint16_t height);

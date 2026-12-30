@@ -68,6 +68,11 @@ al programa. Antes, cada valor limpiaba su región y volvía a escribir todo el 
 - Lo tocado se anota por trozos de 16 píxeles en cada fila, no como un solo tramo: dos campos de la misma fila salen en dos
   rectángulos y no se manda lo que hay entre ellos.
 
+- En la v3 los rellenos y los caracteres con fondo (GLCD y Font 2) no se escriben en la PSRAM al pedirlos: se anotan en una lista
+  de 192 entradas en RAM interna y los dibuja `jwplcTFT` en el núcleo 0, antes de enviar y de a 0,5 ms. Lo demás (imágenes,
+  FreeFonts, texto sin fondo, píxeles sueltos) y una lista llena la vacían primero en quien dibuja, así que el orden se conserva.
+  Se hizo porque escribir en la PSRAM costaba más por la espera de la memoria que por el trabajo.
+
 Comprobado en el simulador: la imagen es idéntica, píxel a píxel, a la de antes y a la de repintar la página completa.
 Medición: `tools/alpha22/Prueba_Pantalla_Datos` (con `-DPRUEBA_PERFIL=1` separa limpiar, escribir y esperar).
 

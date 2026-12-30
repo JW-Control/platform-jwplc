@@ -49,6 +49,7 @@ constexpr uint32_t BOUNCE_BYTES = 2 * DESC_BYTES;        // 8184 B = 0,82 ms a 8
 constexpr uint32_t BOUNCE_PIXELS = BOUNCE_BYTES / 2;
 constexpr uint8_t SCAN_ROWS = 32;                        // filas comparadas por toma del candado
 constexpr uint32_t DMA_TIMEOUT_MS = 100;
+constexpr uint16_t MAX_GLYPH = 48;                       // ancho máximo de un carácter de la lista, en píxeles
 
 uint16_t *g_frame = nullptr; // lo dibujado, en el orden de bytes del cable
 uint16_t *g_shown = nullptr; // lo que ya muestra el panel
@@ -157,8 +158,16 @@ uint32_t nextRun(uint32_t n, Run *run)
     return span;
 }
 
+void drawAllNow();
+bool addFill(uint16_t wire, uint32_t len);
+
 void putFill(uint16_t wire, uint32_t n)
 {
+    if (addFill(wire, n))
+    {
+        return;
+    }
+    drawAllNow();
     Run run;
     while (n)
     {
@@ -187,6 +196,160 @@ void putFill(uint16_t wire, uint32_t n)
         }
         drawn(run.visible);
     }
+}
+
+// ---------------------------------------------------------------- lista de dibujo
+// Escribir en la PSRAM cuesta más por la espera de la memoria que por el trabajo (medido el 30/12: ~0,1 ms por carácter ×2).
+// Los rellenos y los caracteres se anotan aquí, en RAM interna, y los dibuja la tarea de envío en su núcleo. Todo lo protege
+// g_lock y se dibuja en orden; lo que no entra en la lista (imágenes, otras fuentes) primero la vacía.
+struct DrawOp
+{
+    int16_t x, y;
+    uint16_t w, h;             // relleno: tamaño; carácter: celda en puntos de la fuente
+    uint16_t wire, background; // en el orden del cable
+    uint8_t size;              // 0 = relleno; si no, píxeles por punto de la fuente
+    bool columns;              // la fuente guarda columnas (GLCD) o filas
+    const uint8_t *bits;       // en la flash
+};
+constexpr uint16_t MAX_OPS = 192;
+DrawOp g_ops[MAX_OPS];
+uint16_t g_opHead = 0; // siguiente por dibujar
+volatile uint16_t g_opCount = 0;
+
+// Marca [a, b) de la fila y devuelve dónde empieza la fila en el búfer.
+inline uint16_t *touchRow(int32_t y, int32_t a, int32_t b)
+{
+    g_tiles[y] |= tileMask(a, b);
+    g_stats.drawn += (uint32_t)(b - a);
+    return g_frame + y * g_w;
+}
+
+void drawOp(const DrawOp &op)
+{
+    const int32_t scale = op.size == 0 ? 1 : op.size;
+    const int32_t a = op.x < 0 ? 0 : op.x;
+    int32_t b = op.x + (int32_t)op.w * scale;
+    if (b > g_w)
+    {
+        b = g_w;
+    }
+    if (b <= a)
+    {
+        return;
+    }
+    const size_t bytes = (size_t)(b - a) * 2;
+    uint16_t line[MAX_GLYPH];
+    for (int32_t row = 0; row < (int32_t)op.h; row++)
+    {
+        if (op.size != 0)
+        {
+            uint16_t *p = line;
+            for (uint16_t k = 0; k < op.w; k++)
+            {
+                const bool on = op.columns ? (k < 5 && ((op.bits[k] >> row) & 1))
+                                           : ((op.bits[row * ((op.w + 6) >> 3) + (k >> 3)] & (0x80 >> (k & 7))) != 0 &&
+                                              (k >> 3) < ((op.w + 6) >> 3));
+                const uint16_t v = on ? op.wire : op.background;
+                for (int32_t i = 0; i < scale; i++)
+                {
+                    *p++ = v;
+                }
+            }
+        }
+        for (int32_t i = 0; i < scale; i++)
+        {
+            const int32_t y = op.y + row * scale + i;
+            if (y < 0 || y >= g_h)
+            {
+                continue;
+            }
+            uint16_t *dst = touchRow(y, a, b) + a;
+            if (op.size != 0)
+            {
+                memcpy(dst, line + (a - op.x), bytes);
+                continue;
+            }
+            uint32_t n = (uint32_t)(b - a);
+            if ((uintptr_t)dst & 2)
+            {
+                *dst++ = op.wire;
+                n--;
+            }
+            uint32_t *q = (uint32_t *)dst;
+            const uint32_t pair = (uint32_t)op.wire << 16 | op.wire;
+            for (uint32_t k = n >> 1; k; k--)
+            {
+                *q++ = pair;
+            }
+            if (n & 1)
+            {
+                *(uint16_t *)q = op.wire;
+            }
+        }
+    }
+    g_dirty = true;
+}
+
+// Dibuja lo anotado hasta vaciar la lista o pasar maxUs. Devuelve true si queda algo.
+bool drawPending(uint32_t maxUs)
+{
+    if (g_opCount == 0)
+    {
+        return false;
+    }
+    const uint32_t t0 = micros();
+    uint32_t work = 0; // píxeles más un costo fijo: el reloj no se mira en cada operación
+    while (g_opCount)
+    {
+        const DrawOp &op = g_ops[g_opHead];
+        drawOp(op);
+        const uint32_t scale = op.size == 0 ? 1 : op.size;
+        work += 16 + (uint32_t)op.w * op.h * scale * scale;
+        g_opHead = (uint16_t)((g_opHead + 1) % MAX_OPS);
+        g_opCount = (uint16_t)(g_opCount - 1);
+        if (work >= 512)
+        {
+            work = 0;
+            if ((uint32_t)(micros() - t0) >= maxUs)
+            {
+                break;
+            }
+        }
+    }
+    return g_opCount != 0;
+}
+
+// Desde quien dibuja: deja la lista vacía, cediendo el paso igual que al dibujar directo.
+void drawAllNow()
+{
+    while (drawPending(SLICE_US))
+    {
+        jwplcSystemPause();
+    }
+}
+
+void addOp(const DrawOp &op)
+{
+    if (g_opCount == MAX_OPS)
+    {
+        drawAllNow();
+    }
+    g_ops[(g_opHead + g_opCount) % MAX_OPS] = op;
+    g_opCount = (uint16_t)(g_opCount + 1);
+}
+
+// Si lo que falta de la ventana es la ventana entera de un color, lo anota como relleno.
+bool addFill(uint16_t wire, uint32_t len)
+{
+    const int32_t w = s_xe - s_xs + 1;
+    const int32_t h = s_ye - s_ys + 1;
+    if (w <= 0 || h <= 0 || s_x != s_xs || s_y != s_ys || len != (uint32_t)w * (uint32_t)h)
+    {
+        return false;
+    }
+    s_y = s_ye + 1;
+    addOp({(int16_t)s_xs, (int16_t)s_ys, (uint16_t)w, (uint16_t)h, wire, 0, 0, false, nullptr});
+    return true;
 }
 
 void feedByte(uint8_t b)
@@ -565,7 +728,7 @@ void sendRect(const Rect &r)
 void flushBeforeRestart()
 {
     const uint32_t t0 = millis();
-    while ((g_dirty || g_sending) && (uint32_t)(millis() - t0) < 150)
+    while ((g_opCount || g_dirty || g_sending) && (uint32_t)(millis() - t0) < 150)
     {
         vTaskDelay(1);
     }
@@ -587,8 +750,10 @@ void frameTask(void *)
             Rect r;
             xSemaphoreTake(g_lock, portMAX_DELAY);
             const uint32_t t0 = micros();
-            const bool found = collect(&r);
-            more = found || g_dirty;
+            // Primero lo anotado, de a poco para no retener el candado; recién con todo dibujado se envía.
+            const bool pending = drawPending(500);
+            const bool found = !pending && collect(&r);
+            more = pending || found || g_dirty;
             g_sending = more;
             const uint32_t us = micros() - t0;
             xSemaphoreGive(g_lock);
@@ -651,6 +816,7 @@ void jwplcFramePixels(const void *data, uint32_t len, bool hostOrder)
         return;
     }
     s_half = false;
+    drawAllNow();
     const uint8_t *src = (const uint8_t *)data;
     Run run;
     while (len)
@@ -678,6 +844,17 @@ void jwplcFramePixels(const void *data, uint32_t len, bool hostOrder)
     }
 }
 
+bool jwplcFrameGlyph(int32_t x, int32_t y, uint16_t w, uint16_t h, uint8_t size, const uint8_t *bits, bool columns,
+                     uint16_t color, uint16_t background)
+{
+    if (size == 0 || (uint32_t)w * size > MAX_GLYPH)
+    {
+        return false;
+    }
+    addOp({(int16_t)x, (int16_t)y, w, h, swap16(color), swap16(background), size, columns, bits});
+    return true;
+}
+
 bool jwplcFrameLock(uint32_t timeoutMs)
 {
     // Una página completa retiene el candado unos 40 ms: un dibujo del loop() espera su turno en vez de perderse.
@@ -691,7 +868,7 @@ bool jwplcFrameLock(uint32_t timeoutMs)
 
 void jwplcFrameUnlock()
 {
-    const bool wake = g_dirty;
+    const bool wake = g_dirty || g_opCount;
     xSemaphoreGive(g_lock);
     if (wake)
     {
