@@ -62,6 +62,9 @@ const JWPLC_RTCState* jwplcGetRTCState(void);
 void jwplcSystemInitState(void);
 void jwplcSystemSetIOReady(bool ready);
 void jwplcSystemScanIO(void);
+// Servicio que se atiende en cada vuelta de loop() y cada 1 ms dentro de sus delay(). Lo usa JWPLC_ModbusRTU.
+void jwplcSetLoopService(void (*service)(void));
+bool jwplcLoopDelay(uint32_t ms);
 // Muestra la primera pantalla IDLE, completa, al terminar setup().
 void jwplcSystemShowFirstFrame(void);
 #if defined(JWPLC_BASIC_V3)

@@ -209,7 +209,13 @@ unsigned long ARDUINO_ISR_ATTR millis() {
   return (unsigned long)(esp_timer_get_time() / 1000ULL);
 }
 
+extern bool jwplcLoopDelay(uint32_t ms); // main.cpp
+
 void delay(uint32_t ms) {
+  // Dentro de setup() o loop() espera en esta linea, pero atendiendo el Modbus RTU.
+  if (jwplcLoopDelay(ms)) {
+    return;
+  }
   vTaskDelay(ms / portTICK_PERIOD_MS);
 }
 

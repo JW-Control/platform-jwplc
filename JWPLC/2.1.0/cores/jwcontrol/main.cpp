@@ -262,6 +262,11 @@ __attribute__((weak)) uint32_t getJWPLCSystemTaskSleep_ms(void)
   return 5;
 }
 
+// Servicio registrado por JWPLC_ModbusRTU: se atiende en cada vuelta y durante los delay() de setup() y loop(). El servidor
+// Modbus TCP no lo necesita: tiene su tarea, y copia sus tablas solo en el borde de cada vuelta.
+static void (*g_loopService)(void) = NULL;
+static bool g_loopServiceBusy = false; // un delay() dentro del servicio es un delay() normal; solo la usa loopTask
+
 extern "C" void jwplcModbusTCPLoopServiceCallback(void) __attribute__((weak));
 extern "C" void jwplcModbusTCPLoopServiceCallback(void)
 {
@@ -273,6 +278,16 @@ void loop1(void) __attribute__((weak));
 void loop1(void)
 {
   vTaskDelay(1);
+}
+
+static void runLoopService(void)
+{
+  if (g_loopService != NULL && !g_loopServiceBusy)
+  {
+    g_loopServiceBusy = true;
+    g_loopService();
+    g_loopServiceBusy = false;
+  }
 }
 
 void loopTask(void *pvParameters)
@@ -352,6 +367,7 @@ void loopTask(void *pvParameters)
     {
       jwplcModbusTCPLoopServiceCallback();
     }
+    runLoopService();
 
     loop();
 
@@ -402,6 +418,28 @@ void loopTask(void *pvParameters)
       taskYIELD();
     }
   }
+}
+
+extern "C" void jwplcSetLoopService(void (*service)(void))
+{
+  g_loopService = service;
+}
+
+extern "C" bool jwplcLoopDelay(uint32_t ms)
+{
+  if (ms < portTICK_PERIOD_MS || g_loopService == NULL || g_loopServiceBusy ||
+      xTaskGetCurrentTaskHandle() != loopTaskHandle)
+  {
+    return false;
+  }
+  const TickType_t start = xTaskGetTickCount();
+  const TickType_t ticks = ms / portTICK_PERIOD_MS;
+  while ((TickType_t)(xTaskGetTickCount() - start) < ticks)
+  {
+    runLoopService();
+    vTaskDelay(1);
+  }
+  return true;
 }
 
 void loop1Task(void *pvParameters)
