@@ -510,6 +510,7 @@ namespace JWPLCIdleScreen
 #if JWPLC_DISPLAY_H >= 240
     // Estado de cada tarjeta: el valor, la unidad (o la falla) y la barra se repintan sólo si cambian.
     static char g_aiText[JWPLC_AI_CHANNELS][8];
+    static char g_aiMil[JWPLC_AI_CHANNELS]; // milésima, en letra ×1 a la derecha del valor
     static char g_aiUnit[JWPLC_AI_CHANNELS][4];
     static uint16_t g_aiColor[JWPLC_AI_CHANNELS];
     static uint16_t g_aiUnitColor[JWPLC_AI_CHANNELS];
@@ -522,6 +523,7 @@ namespace JWPLCIdleScreen
         for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
         {
             g_aiText[i][0] = '\0';
+            g_aiMil[i] = 0;
             g_aiUnit[i][0] = '\0';
             g_aiColor[i] = 0;
             g_aiUnitColor[i] = 0;
@@ -571,7 +573,7 @@ namespace JWPLCIdleScreen
         resetAnalogCache();
     }
 
-    // Valor con coma decimal y la unidad aparte (V o mA, según el modo del canal). Distingue:
+    // Valor con coma decimal, la milésima aparte (se dibuja en letra ×1: así caben 10 V y más) y la unidad (V o mA, según el modo del canal). Distingue:
     //   lectura ausente (sin Bottom o sin muestras): «---» en gris y sin barra;
     //   error detectado: valor en rojo y «ABR» (lazo abierto) o «ALT» (sobre rango) en lugar de la unidad;
     //   aviso: desde 10,5 V o 20,2 mA y aún sin falla: valor en amarillo y unidad con «!»;
@@ -589,7 +591,7 @@ namespace JWPLCIdleScreen
         return g_aiAviso[i];
     }
 
-    static void formatAnalog(uint8_t i, char *texto, size_t n, char *unidad, size_t nu, uint16_t *color,
+    static void formatAnalog(uint8_t i, char *texto, size_t n, char *milesima, char *unidad, size_t nu, uint16_t *color,
                              uint16_t *colorUnidad, int16_t *barra)
     {
         const uint16_t entrada = (uint16_t)(JWPLC_AI_PIN_BASE + i);
@@ -599,6 +601,7 @@ namespace JWPLCIdleScreen
         if (falla == AI_NO_MODULE)
         {
             snprintf(texto, n, "---");
+            *milesima = ' ';
             unidad[0] = '\0';
             *color = C_SECONDARY;
             *barra = 0;
@@ -607,18 +610,20 @@ namespace JWPLCIdleScreen
 
         const bool corriente = JWPLC_AI.mode(entrada) != AI_0_10V;
         bool aviso = false;
+        // Milésimas de mA o de V. La entrada no mide negativos: un -1 por ruido en cero se muestra como cero.
+        long mil = corriente ? lroundf(JWPLC_AI.milliamps(entrada) * 1000.0f) : (long)JWPLC_AI.millivolts(entrada);
+        if (mil < 0)
+            mil = 0;
+        snprintf(texto, n, "%ld,%02ld", mil / 1000, (mil % 1000) / 10);
+        *milesima = (char)('0' + mil % 10);
         if (corriente)
         {
-            const long ca = lroundf(JWPLC_AI.milliamps(entrada) * 100.0f); // centésimas de mA
-            snprintf(texto, n, "%ld,%02ld", ca / 100, ca % 100);
-            aviso = avisoAnalog(i, ca, 2020, 2015);
+            aviso = avisoAnalog(i, mil, 20200, 20150);
             snprintf(unidad, nu, aviso ? "mA!" : "mA");
         }
         else
         {
-            const long mv = JWPLC_AI.millivolts(entrada);
-            snprintf(texto, n, "%ld,%02ld", mv / 1000, (mv % 1000) / 10);
-            aviso = avisoAnalog(i, mv, 10500, 10480);
+            aviso = avisoAnalog(i, mil, 10500, 10480);
             snprintf(unidad, nu, aviso ? "V!" : "V");
         }
 
@@ -654,17 +659,19 @@ namespace JWPLCIdleScreen
         for (uint8_t i = 0; i < n; ++i)
         {
             char texto[8];
+            char milesima = ' ';
             char unidad[4];
             uint16_t color = C_TEXT;
             uint16_t colorUnidad = C_TEXT;
             int16_t barra = 0;
-            formatAnalog(i, texto, sizeof(texto), unidad, sizeof(unidad), &color, &colorUnidad, &barra);
+            formatAnalog(i, texto, sizeof(texto), &milesima, unidad, sizeof(unidad), &color, &colorUnidad, &barra);
             const int x = aiCardX(i);
             const int w = aiCardW();
 
-            if (force || strcmp(texto, g_aiText[i]) != 0 || color != g_aiColor[i])
+            const bool cambioValor = force || strcmp(texto, g_aiText[i]) != 0 || color != g_aiColor[i];
+            if (cambioValor)
             {
-                // ×2 con relleno de fondo: 6 caracteres (72 px) caben en la tarjeta.
+                // ×2 con relleno de fondo: 5 caracteres y la milésima en ×1 (66 px) caben en la tarjeta.
                 tft->fillRect(x, AI_VALUE_Y, w + 2, 16, C_BG);
                 tft->setTextSize(2);
                 tft->setTextColor(color, C_BG);
@@ -672,6 +679,15 @@ namespace JWPLCIdleScreen
                 tft->print(texto);
                 strncpy(g_aiText[i], texto, sizeof(g_aiText[i]));
                 g_aiColor[i] = color;
+            }
+            // La milésima se mueve casi siempre: cuando sólo cambia ella se dibujan sus 6x8 px, no el valor entero.
+            if (cambioValor || milesima != g_aiMil[i])
+            {
+                tft->setTextSize(1);
+                tft->setTextColor(color, C_BG);
+                tft->setCursor(x + (int)strlen(texto) * 12, AI_VALUE_Y + 7); // misma línea base que el ×2
+                tft->print(milesima);
+                g_aiMil[i] = milesima;
             }
 
             if (force || strcmp(unidad, g_aiUnit[i]) != 0 || colorUnidad != g_aiUnitColor[i])
