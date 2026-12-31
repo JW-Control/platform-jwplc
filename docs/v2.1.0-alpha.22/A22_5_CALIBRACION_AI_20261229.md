@@ -7,6 +7,7 @@ A22_5_CALCULO_HOST=PASS       (0, 1, 2 y 3 puntos; 24 mA; otro shunt; cero negat
 A22_5_CONFIG_SIMULADOR=PASS   (registrar, rechazar, guardar, descartar, reiniciar y conservar)
 A22_5_COMPILA_V3_V2=PASS
 A22_5_FABRICA_SIMULADOR=PASS  (fijar, calibrar encima, volver a fábrica y reiniciar)
+A22_5_PLANTILLAS_SIMULADOR=PASS
 A22_5_PLACA=PENDING
 ```
 
@@ -14,12 +15,18 @@ A22_5_PLACA=PENDING
 
 CONFIG › AJUSTES DEL PLC › CALIBRACION AI:
 
-1. Elegir ENTRADA y SEÑAL (0-10 V o 0-20 mA). Al cambiar de entrada se toma la señal que configuró el programa.
-2. Aplicar la señal, abrir el punto con OK, escribir lo que marca el multímetro (arriba/abajo 0,001; izquierda/derecha 0,1) y OK.
-   Pide el PIN la primera vez.
+1. Elegir ENTRADA, SEÑAL (0-10 V o 0-20 mA) y PLANTILLA. Al cambiar de entrada se toma la señal que configuró el programa.
+2. CALIBRAR abre los puntos de esa plantilla (pide el PIN la primera vez). Aplicar la señal, abrir el punto con OK, escribir lo
+   que marca el multímetro (arriba/abajo 0,001; izquierda/derecha 0,1) y OK.
 3. Repetir con los puntos que se puedan generar y GUARDAR. LECTURA muestra el resultado desde el segundo punto.
 
-El punto admite ±1 V o ±2 mA: una fuente de 5 V sirve en el de 4 V o en el de 6 V.
+Plantillas (propietario, 30/12): 0-10, 0-5-10 (la que sale sin calibrar), 0-2-4-6-8-10, 0-0.3-1-10 y PERSONALIZADO; en corriente,
+4-20, 4-12-20, cada 4 mA y PERSONALIZADO. Un punto admite ±1 V o ±2 mA, sin pasar de la mitad de la distancia al vecino.
+PERSONALIZADO empieza con dos filas vacías («---») que arrancan en la lectura actual, crece con AÑADIR PUNTO hasta 6 y se llena en
+cualquier orden; al guardar se ordena. Elegir otra plantilla no borra nada: ESTADO dice «SIGUE LA ANTERIOR» hasta GUARDAR.
+
+El formato de «jwcal» no cambia: el número de plantilla va en `JWPLC_AICalTable::reserved` (0 = 0-2-4-6-8-10, lo ya calibrado). Si
+los puntos no corresponden a la plantilla anotada (tabla cargada por el grabador), se muestran como PERSONALIZADO.
 
 ## Cálculo
 

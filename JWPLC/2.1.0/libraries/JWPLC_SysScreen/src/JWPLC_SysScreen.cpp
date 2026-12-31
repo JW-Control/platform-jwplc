@@ -137,7 +137,7 @@ namespace
 
     char sCalRead[16] = "N/D";
     uint8_t tCalRead = JWPLC_UI_MENU_TONE_MUTED;
-    char sCalState[16] = "SOLO V3";
+    char sCalState[24] = "SOLO V3";
     uint8_t tCalState = JWPLC_UI_MENU_TONE_MUTED;
 
     // ------------------------------------------------------------------ borradores
@@ -174,8 +174,27 @@ namespace
     constexpr uint8_t CAL_N = JWPLC_AI_CAL_POINTS;
     const char *const CAL_INPUTS[] = {"AI0.0", "AI0.1", "AI0.2", "AI0.3"};
     const char *const CAL_KINDS[] = {"0-10 V", "0-20 mA"};
-    const char *const CAL_LABELS[2][CAL_N] = {{"PUNTO 0 V", "PUNTO 2 V", "PUNTO 4 V", "PUNTO 6 V", "PUNTO 8 V", "PUNTO 10 V"},
-                                              {"PUNTO 0 mA", "PUNTO 4 mA", "PUNTO 8 mA", "PUNTO 12 mA", "PUNTO 16 mA", "PUNTO 20 mA"}};
+    struct CalTemplate
+    {
+        uint8_t id; // se guarda en JWPLC_AICalTable::reserved; 0 = la de siempre, para leer lo ya calibrado
+        uint8_t n;  // 0 = personalizado
+        float nominal[CAL_N];
+    };
+    constexpr uint8_t CAL_TPL_N = 5;
+    constexpr uint8_t CAL_TPL_CUSTOM = 4; // id de PERSONALIZADO
+    const char *const CAL_TPL_NAMES[2][CAL_TPL_N] = {
+        {"0-10", "0-5-10", "0-2-4-6-8-10", "0-0.3-1-10", "PERSONALIZADO"},
+        {"4-20", "4-12-20", "CADA 4 mA", "PERSONALIZADO", ""}};
+    const CalTemplate CAL_TPLS[2][CAL_TPL_N] = {
+        {{1, 2, {0, 10}}, {2, 3, {0, 5, 10}}, {0, 6, {0, 2, 4, 6, 8, 10}}, {3, 4, {0, 0.3f, 1, 10}}, {CAL_TPL_CUSTOM, 0, {}}},
+        {{1, 2, {4, 20}}, {2, 3, {4, 12, 20}}, {0, 6, {0, 4, 8, 12, 16, 20}}, {CAL_TPL_CUSTOM, 0, {}}, {CAL_TPL_CUSTOM, 0, {}}}};
+    int32_t dCalTpl = 0;
+    char calTitle[16] = "PUNTOS";
+    uint8_t calRows = 2; // filas visibles del personalizado
+    bool calShow[CAL_N];
+    bool calCanAdd = false;
+    char calLabel[CAL_N][16];
+    float calNow = 0; // lectura actual: una fila vacía se empieza a editar desde aquí
     constexpr int32_t CAL_NOISE_UV = 30000;     // variación máxima en 640 ms para aceptar el punto
     constexpr int32_t CAL_MAX_OFFSET_UV = 300000; // diferencia creíble con la señal: 0,3 V + 10 %
     JWPLC_AICalTable calDraft[4][2];
@@ -312,14 +331,19 @@ namespace
 #if defined(JWPLC_BASIC_V3)
         SY_CAL_INPUT,
         SY_CAL_KIND,
+        SY_CAL_TPL_V,
+        SY_CAL_TPL_MA,
         SY_CAL_SHUNT,
 #endif
         SY_CAL_STATE,
         SY_CAL_READ,
 #if defined(JWPLC_BASIC_V3)
+        SY_CAL_PTS,
+        SY_CAL_PSTATE,
+        SY_CAL_PREAD,
         SY_CAL_V0,
-        SY_CAL_MA0 = SY_CAL_V0 + JWPLC_AI_CAL_POINTS,
-        SY_CAL_SAVE = SY_CAL_MA0 + JWPLC_AI_CAL_POINTS,
+        SY_CAL_ADD = SY_CAL_V0 + JWPLC_AI_CAL_POINTS,
+        SY_CAL_SAVE,
         SY_CAL_FACTORY,
 #endif
         SY_FIRMWARE,
@@ -492,25 +516,26 @@ namespace
         // Variante de la placa (A22_10): con 2 AI solo se ofrecen AI0.0 y AI0.1; sin AI la sección no aparece.
         const uint8_t aiN = jwplcIdentityAnalogInputs() > 4 ? 4 : jwplcIdentityAnalogInputs();
         calHasAi = aiN > 0;
-        sysNodes[SY_CAL] = JWPLC_UIMenuNodeShowIf(section(R, "CALIBRACION AI", "CALIBRAR AI", &calDirty), &calHasAi, true);
+        sysNodes[SY_CAL] = JWPLC_UIMenuNodeShowIf(section(R, "CALIBRACION AI", "CALIBRAR AI"), &calHasAi, true);
         sysNodes[SY_CAL_INPUT] = JWPLC_UIMenuEditEnum(SY_CAL, "ENTRADA", &dCalCh, CAL_INPUTS, aiN > 0 ? aiN : 1);
         sysNodes[SY_CAL_KIND] = JWPLC_UIMenuEditEnum(SY_CAL, "SEÑAL", &dCalKind, CAL_KINDS, 2);
         sysNodes[SY_CAL_SHUNT] = JWPLC_UIMenuNodeShowIf(text(SY_CAL, "SHUNT", sCalShunt), &calIsMa, true);
-        for (uint8_t k = 0; k < 2; ++k)
-            for (uint8_t i = 0; i < CAL_N; ++i)
-            {
-                // El punto admite un margen: con una fuente de 5 V se usa el de 4 V o el de 6 V.
-                const float nom = (float)i * (k == JWPLC_AI_CAL_MA ? 4.0f : 2.0f);
-                const float around = k == JWPLC_AI_CAL_MA ? 2.0f : 1.0f;
-                JWPLC_UIMenuNode n = JWPLC_UIMenuEditNum(SY_CAL, CAL_LABELS[k][i], &dCalPoint[i],
-                                                         i == 0 ? 0.0f : nom - around, nom + around, 0.001f);
-                n.decimals = 3;
-                n.valuePrefix = calPrefix[i];
-                n = JWPLC_UIMenuNodeLRStep(JWPLC_UIMenuNodeTone(prot(n), &tCalPoint[i]), 100);
-                sysNodes[(k == JWPLC_AI_CAL_MA ? SY_CAL_MA0 : SY_CAL_V0) + i] =
-                    JWPLC_UIMenuNodeShowIf(n, &calIsMa, k == JWPLC_AI_CAL_MA);
-            }
-        sysNodes[SY_CAL_SAVE] = saveRow(SY_CAL, "GUARDAR", &calDirty, CONFIRM_CAL_SAVE);
+        sysNodes[SY_CAL_TPL_V] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuEditEnum(SY_CAL, "PLANTILLA", &dCalTpl, CAL_TPL_NAMES[0], 5), &calIsMa, false);
+        sysNodes[SY_CAL_TPL_MA] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuEditEnum(SY_CAL, "PLANTILLA", &dCalTpl, CAL_TPL_NAMES[1], 4), &calIsMa, true);
+        sysNodes[SY_CAL_PTS] = prot(section(SY_CAL, "CALIBRAR", calTitle, &calDirty));
+        sysNodes[SY_CAL_PSTATE] = text(SY_CAL_PTS, "ESTADO", sCalState, &tCalState);
+        sysNodes[SY_CAL_PREAD] = text(SY_CAL_PTS, "LECTURA", sCalRead, &tCalRead);
+        for (uint8_t i = 0; i < CAL_N; ++i)
+        {
+            JWPLC_UIMenuNode n = JWPLC_UIMenuEditNum(SY_CAL_PTS, calLabel[i], &dCalPoint[i], 0.0f, 10.0f, 0.001f);
+            n.decimals = 3;
+            n.valuePrefix = calPrefix[i];
+            n.emptyStart = &calNow;
+            n = JWPLC_UIMenuNodeLRStep(JWPLC_UIMenuNodeTone(prot(n), &tCalPoint[i]), 100);
+            sysNodes[SY_CAL_V0 + i] = JWPLC_UIMenuNodeShowIf(n, &calShow[i], true);
+        }
+        sysNodes[SY_CAL_ADD] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuNodeFormat(JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(SY_CAL_PTS, "AÑADIR PUNTO"), "AÑADIR"), "+"), &calCanAdd, true);
+        sysNodes[SY_CAL_SAVE] = saveRow(SY_CAL_PTS, "GUARDAR", &calDirty, CONFIRM_CAL_SAVE);
         sysNodes[SY_CAL_FACTORY] = prot(JWPLC_UIMenuAction(SY_CAL, "VALOR DE FABRICA"), CONFIRM_CAL_FACTORY);
 #else
         sysNodes[SY_CAL] = section(R, "CALIBRACION AI", "CALIBRAR AI");
@@ -636,25 +661,134 @@ namespace
         return dCalKind == JWPLC_AI_CAL_MA && t.mask != 0 && t.shunt != jwplcAnalogShunt((uint8_t)dCalCh);
     }
 
-    // Filas de puntos según la entrada y la señal elegidas.
+    const CalTemplate &calTpl()
+    {
+        return CAL_TPLS[calIsMa ? 1 : 0][dCalTpl];
+    }
+
+    // Filas de puntos según la entrada, la señal y la plantilla elegidas.
     void showCalPoints()
     {
         const JWPLC_AICalTable &t = calTable();
         const bool other = calShuntChanged(t);
         calIsMa = dCalKind == JWPLC_AI_CAL_MA;
+        const CalTemplate &p = calTpl();
+        snprintf(calTitle, sizeof(calTitle), "PUNTOS %s", CAL_INPUTS[dCalCh & 3]);
+        const uint8_t rows = p.n ? p.n : calRows;
+        const float top = calIsMa ? 20.0f : 10.0f;
+        calCanAdd = p.n == 0 && rows < CAL_N;
         for (uint8_t i = 0; i < CAL_N; ++i)
         {
             const bool set = (t.mask & (1u << i)) != 0;
-            dCalPoint[i] = set ? t.real[i] / 1000.0f : (float)i * (calIsMa ? 4.0f : 2.0f);
+            JWPLC_UIMenuNode &n = sysNodes[SY_CAL_V0 + i];
+            calShow[i] = i < rows;
+            if (p.n)
+            {
+                // Margen: hasta 1 V (2 mA) del nominal, sin llegar al punto vecino.
+                float lo = calIsMa ? 2.0f : 1.0f, hi = lo;
+                if (i > 0 && (p.nominal[i] - p.nominal[i - 1]) / 2 < lo)
+                    lo = (p.nominal[i] - p.nominal[i - 1]) / 2;
+                if (i + 1 < p.n && (p.nominal[i + 1] - p.nominal[i]) / 2 < hi)
+                    hi = (p.nominal[i + 1] - p.nominal[i]) / 2;
+                n.min = p.nominal[i] < lo ? 0.0f : p.nominal[i] - lo;
+                n.max = p.nominal[i] + hi;
+                snprintf(calLabel[i], sizeof(calLabel[i]), "PUNTO %g %s", (double)p.nominal[i], calIsMa ? "mA" : "V");
+            }
+            else
+            {
+                n.min = 0.0f;
+                n.max = top * 1.1f;
+                snprintf(calLabel[i], sizeof(calLabel[i]), "PUNTO %u", (unsigned)i + 1);
+            }
+            dCalPoint[i] = set ? t.real[i] / 1000.0f : (p.n ? p.nominal[i] : NAN);
             strcpy(calPrefix[i], set ? "OK " : "");
             tCalPoint[i] = !set ? JWPLC_UI_MENU_TONE_MUTED : (other ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_OK);
         }
+    }
+
+    // Plantilla con la que se hizo una tabla. Si los puntos no son los suyos (cargados por el grabador), PERSONALIZADO.
+    uint8_t tplOf(const JWPLC_AICalTable &t, uint8_t kind)
+    {
+        if (t.mask == 0)
+            return 1; // sin calibrar: la segunda de la lista (0-5-10 V o 4-12-20 mA)
+        uint8_t custom = 0;
+        for (uint8_t i = 0; i < CAL_TPL_N; ++i)
+        {
+            const CalTemplate &p = CAL_TPLS[kind][i];
+            if (p.id == CAL_TPL_CUSTOM)
+            {
+                custom = i;
+                break;
+            }
+            bool fits = p.id == t.reserved;
+            for (uint8_t k = 0; k < CAL_N && fits; ++k)
+                if (t.mask & (1u << k))
+                    fits = k < p.n && fabsf(t.real[k] / 1000.0f - p.nominal[k]) <= (kind == JWPLC_AI_CAL_MA ? 2.0f : 1.0f);
+            if (fits)
+                return i;
+        }
+        return custom;
+    }
+
+    void countCalRows()
+    {
+        calRows = 2;
+        for (uint8_t i = 2; i < CAL_N; ++i)
+            if (calTable().mask & (1u << i))
+                calRows = i + 1;
+    }
+
+    // Entrada y señal elegidas: su borrador o, si no tiene puntos, lo guardado, con su plantilla.
+    void tplFromTable()
+    {
+        calIsMa = dCalKind == JWPLC_AI_CAL_MA;
+        if (calTable().mask == 0)
+            jwplcAnalogCalGet((uint8_t)dCalCh, (uint8_t)dCalKind, &calTable());
+        dCalTpl = tplOf(calTable(), (uint8_t)(dCalKind & 1));
+        countCalRows();
+    }
+
+    // Copia ordenada de menor a mayor y sin huecos: el personalizado se puede llenar en cualquier orden.
+    JWPLC_AICalTable calSorted(const JWPLC_AICalTable &t)
+    {
+        if (t.reserved != CAL_TPL_CUSTOM)
+            return t;
+        JWPLC_AICalTable o = {};
+        o.reserved = t.reserved;
+        o.shunt = t.shunt;
+        uint8_t n = 0;
+        for (uint8_t i = 0; i < CAL_N; ++i)
+        {
+            if ((t.mask & (1u << i)) == 0)
+                continue;
+            uint8_t k = n++;
+            for (; k > 0 && o.raw[k - 1] > t.raw[i]; --k)
+            {
+                o.raw[k] = o.raw[k - 1];
+                o.real[k] = o.real[k - 1];
+            }
+            o.raw[k] = t.raw[i];
+            o.real[k] = t.real[i];
+        }
+        o.mask = (uint8_t)((1u << n) - 1);
+        return o;
     }
 
     void selectCalInput(int32_t ch)
     {
         dCalCh = ch & 3;
         dCalKind = JWPLC_AI.mode((uint16_t)dCalCh) == AI_0_10V ? JWPLC_AI_CAL_V : JWPLC_AI_CAL_MA;
+        tplFromTable();
+        showCalPoints();
+    }
+
+    // Otra plantilla: se empieza de cero en el borrador; lo guardado sigue valiendo hasta GUARDAR.
+    void selectCalTpl()
+    {
+        JWPLC_AICalTable saved;
+        jwplcAnalogCalGet((uint8_t)dCalCh, (uint8_t)dCalKind, &saved);
+        calTable() = saved.mask != 0 && tplOf(saved, (uint8_t)(dCalKind & 1)) == dCalTpl ? saved : JWPLC_AICalTable{};
+        countCalRows();
         showCalPoints();
     }
 
@@ -666,8 +800,11 @@ namespace
         showCalPoints();
     }
 
+    // Un borrador sin puntos no es un cambio: elegir otra plantilla no borra lo guardado.
     bool calTableDirty(uint8_t c, uint8_t k)
     {
+        if (calDraft[c][k].mask == 0)
+            return false;
         JWPLC_AICalTable saved;
         jwplcAnalogCalGet(c, k, &saved);
         return memcmp(&saved, &calDraft[c][k], sizeof(saved)) != 0;
@@ -699,12 +836,14 @@ namespace
         {
             if (j == i || (t.mask & (1u << j)) == 0)
                 continue;
-            const int32_t dRaw = j < i ? uv - t.raw[j] : t.raw[j] - uv;
-            const int32_t dReal = j < i ? real - t.real[j] : t.real[j] - real;
+            const bool after = calTpl().n ? j < i : uv > t.raw[j];
+            const int32_t dRaw = after ? uv - t.raw[j] : t.raw[j] - uv;
+            const int32_t dReal = after ? real - t.real[j] : t.real[j] - real;
             if (dRaw < 200000 || dReal <= 0)
                 return "MUY CERCA DE OTRO PUNTO";
         }
         t.shunt = calIsMa ? shunt : 0;
+        t.reserved = calTpl().id;
         t.mask |= (uint8_t)(1u << i);
         t.real[i] = real;
         t.raw[i] = uv;
@@ -720,10 +859,12 @@ namespace
         for (uint8_t i = 0; i < CAL_N; ++i)
             n += (t.mask >> i) & 1u;
         snprintf(sCalShunt, sizeof(sCalShunt), "%u ohm", (unsigned)shunt);
+        JWPLC_AICalTable inUse = calSorted(t); // con la que se muestra LECTURA
         if (n == 0)
         {
-            strcpy(sCalState, "SIN CALIBRAR");
-            tCalState = JWPLC_UI_MENU_TONE_NORMAL;
+            jwplcAnalogCalGet((uint8_t)dCalCh, (uint8_t)dCalKind, &inUse);
+            strcpy(sCalState, inUse.mask != 0 ? "SIGUE LA ANTERIOR" : "SIN CALIBRAR");
+            tCalState = inUse.mask != 0 ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_NORMAL;
         }
         else if (calShuntChanged(t))
         {
@@ -744,6 +885,11 @@ namespace
                 snprintf(sCalState, sizeof(sCalState), "%u PUNTOS", (unsigned)n);
             tCalState = JWPLC_UI_MENU_TONE_OK;
         }
+        if (n > 0 && !calShuntChanged(t) && calTpl().n && n < calTpl().n)
+        {
+            snprintf(sCalState, sizeof(sCalState), "%u DE %u PUNTOS", (unsigned)n, (unsigned)calTpl().n);
+            tCalState = JWPLC_UI_MENU_TONE_WARN;
+        }
 
         // Lectura con el borrador aplicado: al registrar un punto se ve enseguida el resultado.
         int32_t uv = 0, pp = 0;
@@ -753,8 +899,9 @@ namespace
             tCalRead = JWPLC_UI_MENU_TONE_MUTED;
             return;
         }
-        uv = jwplcAnalogCalApply(&t, (uint8_t)dCalKind, shunt, uv);
+        uv = jwplcAnalogCalApply(&inUse, (uint8_t)dCalKind, shunt, uv);
         const float v = calIsMa ? uv / 1000.0f / (float)(shunt ? shunt : 500) : uv / 1000000.0f;
+        calNow = v;
         snprintf(sCalRead, sizeof(sCalRead), "%.3f %s", (double)v, calIsMa ? "mA" : "V");
         tCalRead = pp > CAL_NOISE_UV ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_NORMAL; // ámbar: aún inestable
     }
@@ -1476,19 +1623,35 @@ namespace
                 rtcDirty = true;
             }
 #if defined(JWPLC_BASIC_V3)
-            else if (node == SY_CAL) // salió descartando
+            else if (node == SY_CAL_PTS) // salió descartando
+            {
                 loadCalDraft();
+                selectCalTpl(); // se queda en la plantilla elegida
+                updateCal();
+            }
             else if (node == SY_CAL_INPUT)
             {
                 selectCalInput(dCalCh);
                 updateCal();
             }
+            else if (node == SY_CAL_TPL_V || node == SY_CAL_TPL_MA)
+            {
+                selectCalTpl();
+                updateCal();
+            }
+            else if (node == SY_CAL_ADD)
+            {
+                if (calRows < CAL_N)
+                    ++calRows;
+                showCalPoints();
+            }
             else if (node == SY_CAL_KIND)
             {
+                tplFromTable();
                 showCalPoints();
                 updateCal();
             }
-            else if (node >= SY_CAL_V0 && node < SY_CAL_SAVE)
+            else if (node >= SY_CAL_V0 && node < SY_CAL_ADD)
             {
                 const char *error = captureCalPoint((uint8_t)((node - SY_CAL_V0) % CAL_N));
                 showCalPoints();
@@ -1511,7 +1674,12 @@ namespace
                 for (uint8_t c = 0; c < 4; ++c)
                     for (uint8_t k = 0; k < 2; ++k)
                         if (calTableDirty(c, k))
+                        {
+                            calDraft[c][k] = calSorted(calDraft[c][k]);
                             ok = jwplcAnalogCalSave(c, k, &calDraft[c][k]) && ok;
+                        }
+                showCalPoints(); // ya ordenados
+                updateCal();
                 JWPLC_Display.systemNotice("CALIBRACION AI", ok ? "CALIBRACION GUARDADA" : "ERROR AL GUARDAR EN NVS",
                                            ok ? 1500 : 3000);
             }
@@ -1521,6 +1689,7 @@ namespace
                 const bool ok = jwplcAnalogCalSave((uint8_t)dCalCh, (uint8_t)dCalKind, &empty);
                 if (ok)
                     jwplcAnalogCalGet((uint8_t)dCalCh, (uint8_t)dCalKind, &calTable()); // la de fábrica, si hay
+                tplFromTable();
                 showCalPoints();
                 updateCal();
                 JWPLC_Display.systemNotice("CALIBRACION AI", ok ? "VALOR DE FABRICA" : "ERROR AL GUARDAR EN NVS",

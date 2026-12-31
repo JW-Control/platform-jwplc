@@ -438,6 +438,11 @@ namespace
 
     void formatNumber(const JWPLC_UIMenuNode &node, float value, int32_t intValue, char *out, size_t size)
     {
+        if (node.kind == JWPLC_UI_MENU_VALUE_FLOAT && isnan(value))
+        {
+            snprintf(out, size, "---");
+            return;
+        }
         const char *pfx = (node.valuePrefix != nullptr) ? node.valuePrefix : "";
         if (node.kind == JWPLC_UI_MENU_VALUE_INT32)
         {
@@ -669,6 +674,11 @@ namespace
             m.editInt = *static_cast<const bool *>(node.value) ? 1 : 0;
         else
             m.editFloat = *static_cast<const float *>(node.value);
+            if (isnan(m.editFloat))
+            {
+                m.editFloat = node.emptyStart != nullptr ? *node.emptyStart : node.min;
+                m.editFloat = m.editFloat < node.min ? node.min : (m.editFloat > node.max ? node.max : m.editFloat);
+            }
         markRow(m, pos);
     }
 
@@ -1910,6 +1920,11 @@ namespace
         {
             snprintf(raw, sizeof(raw), draftSave ? ">" : "!");
             vColor = draftSave ? (draftOn ? b.amber : b.secondary) : b.amber;
+            if (!draftSave && node.valuePrefix != nullptr) // signo propio de la acción («+»)
+            {
+                snprintf(raw, sizeof(raw), "%s", node.valuePrefix);
+                vColor = b.accent;
+            }
         }
         else
         {

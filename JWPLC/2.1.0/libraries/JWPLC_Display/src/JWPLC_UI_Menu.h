@@ -114,6 +114,7 @@ struct JWPLC_UIMenuNode
     const bool *draftFlag = nullptr;
     uint8_t discardConfirmId = 0xFFU; // SUBMENU: confirmación «¿Descartar cambios?» al salir con borrador
     const uint8_t *tone = nullptr;    // color del valor: JWPLC_UI_MENU_TONE_*
+    const float *emptyStart = nullptr; // valor vacío (NAN): se ve «---» y se empieza a editar desde aquí
 };
 
 // Color del valor de una fila en el estilo BAR (lo elige quien llena la variable de tono).
