@@ -53,6 +53,7 @@ namespace
         CONFIRM_RTC_SAVE,
         CONFIRM_CAL_SAVE,
         CONFIRM_CAL_FACTORY,
+        CONFIRM_AIF_SAVE,
         CONFIRM_DISCARD,
         CONFIRM_STOP,
         CONFIRM_SD_FORMAT,
@@ -170,6 +171,22 @@ namespace
     bool rtcLoaded = false;
 
 #if defined(JWPLC_BASIC_V3)
+    // Filtro AI: red eléctrica (común) y suavizado por entrada. Lo que fija el programa se muestra, pero no se edita.
+    const char *const AIF_MAINS[] = {"RAPIDO", "60 Hz", "50 Hz"};
+    const char *const AIF_FILTERS[] = {"NINGUNO", "DEBIL", "MEDIO", "FUERTE"};
+    int32_t dAifMains = 0;
+    int32_t dAifFilter[4] = {};
+    bool aifDirty = false;
+    bool aifMainsEdit = true;
+    bool aifMainsFixed = false;
+    bool aifEdit[4] = {};
+    bool aifFixed[4] = {};
+    char sAifMains[24] = "";
+    char sAiRead[16] = "...";
+    uint8_t tAiRead = JWPLC_UI_MENU_TONE_NORMAL;
+    char calInTitle[16] = "CALIBRAR";
+    char sAifFilter[4][24] = {};
+
     // Calibración AI. Un borrador por entrada y señal: se puede pasar de una a otra sin perder los puntos.
     constexpr uint8_t CAL_N = JWPLC_AI_CAL_POINTS;
     const char *const CAL_INPUTS[] = {"AI0.0", "AI0.1", "AI0.2", "AI0.3"};
@@ -327,9 +344,19 @@ namespace
         SY_RTC_MIN,
         SY_RTC_SEC,
         SY_RTC_SAVE,
-        SY_CAL,
 #if defined(JWPLC_BASIC_V3)
+        SY_AI, // todo lo de una entrada: se elige arriba y el resto de la vista es de ella
         SY_CAL_INPUT,
+        SY_AI_READ,
+        SY_CAL,
+        SY_AIF_F0,
+        SY_AIF_MAINS = SY_AIF_F0 + 8, // antes, dos filas por entrada: la editable y la fijada por el programa
+        SY_AIF_MAINS_FIX,
+        SY_AIF_SAVE,
+#else
+        SY_CAL,
+#endif
+#if defined(JWPLC_BASIC_V3)
         SY_CAL_KIND,
         SY_CAL_TPL_V,
         SY_CAL_TPL_MA,
@@ -402,7 +429,7 @@ namespace
         const char *const descs[ROOT_COUNT] = {"ESTADO, CICLO, EVENTOS, MEMORIA, MICROSD",
                                                "DIRECCION IP, DHCP, MASCARA Y MAC",
                                                "RS-485, EQUIPOS, FALLOS Y PROTOCOLO",
-                                               "BRILLO, FECHA, HORA, CALIBRACION Y FIRMWARE"};
+                                               "PANTALLA, HORA, ANALOGICAS Y FIRMWARE"};
         for (uint8_t i = 0; i < ROOT_COUNT; ++i)
             rootNodes[i] = JWPLC_UIMenuNodeOkText(
                 JWPLC_UIMenuNodeDescription(JWPLC_UIMenuAction(R, PAGE_NAMES[i + 1]), descs[i]), "ENTRAR");
@@ -516,13 +543,25 @@ namespace
         // Variante de la placa (A22_10): con 2 AI solo se ofrecen AI0.0 y AI0.1; sin AI la sección no aparece.
         const uint8_t aiN = jwplcIdentityAnalogInputs() > 4 ? 4 : jwplcIdentityAnalogInputs();
         calHasAi = aiN > 0;
-        sysNodes[SY_CAL] = JWPLC_UIMenuNodeShowIf(section(R, "CALIBRACION AI", "CALIBRAR AI"), &calHasAi, true);
-        sysNodes[SY_CAL_INPUT] = JWPLC_UIMenuEditEnum(SY_CAL, "ENTRADA", &dCalCh, CAL_INPUTS, aiN > 0 ? aiN : 1);
+        sysNodes[SY_AI] = JWPLC_UIMenuNodeShowIf(section(R, "ENTRADAS ANALOGICAS", "ANALOGICAS", &aifDirty), &calHasAi, true);
+        sysNodes[SY_CAL_INPUT] = JWPLC_UIMenuEditEnum(SY_AI, "ENTRADA", &dCalCh, CAL_INPUTS, aiN > 0 ? aiN : 1);
+        sysNodes[SY_AI_READ] = text(SY_AI, "LECTURA", sAiRead, &tAiRead);
+        for (uint8_t i = 0; i < 4; ++i)
+        {
+            sysNodes[SY_AIF_F0 + 2 * i] = JWPLC_UIMenuNodeShowIf(
+                prot(JWPLC_UIMenuEditEnum(SY_AI, "SUAVIZADO", &dAifFilter[i], AIF_FILTERS, 4)), &aifEdit[i], true);
+            sysNodes[SY_AIF_F0 + 2 * i + 1] = JWPLC_UIMenuNodeShowIf(text(SY_AI, "SUAVIZ.", sAifFilter[i]), &aifFixed[i], true);
+        }
+        sysNodes[SY_AIF_MAINS] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuEditEnum(SY_AI, "RED (TODAS)", &dAifMains, AIF_MAINS, 3)), &aifMainsEdit, true);
+        sysNodes[SY_AIF_MAINS_FIX] = JWPLC_UIMenuNodeShowIf(text(SY_AI, "RED", sAifMains), &aifMainsFixed, true);
+        sysNodes[SY_AIF_SAVE] = saveRow(SY_AI, "GUARDAR", &aifDirty, CONFIRM_AIF_SAVE);
+        sysNodes[SY_CAL] = section(SY_AI, "CALIBRAR", calInTitle);
         sysNodes[SY_CAL_KIND] = JWPLC_UIMenuEditEnum(SY_CAL, "SEÑAL", &dCalKind, CAL_KINDS, 2);
         sysNodes[SY_CAL_SHUNT] = JWPLC_UIMenuNodeShowIf(text(SY_CAL, "SHUNT", sCalShunt), &calIsMa, true);
         sysNodes[SY_CAL_TPL_V] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuEditEnum(SY_CAL, "PLANTILLA", &dCalTpl, CAL_TPL_NAMES[0], 5), &calIsMa, false);
         sysNodes[SY_CAL_TPL_MA] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuEditEnum(SY_CAL, "PLANTILLA", &dCalTpl, CAL_TPL_NAMES[1], 4), &calIsMa, true);
-        sysNodes[SY_CAL_PTS] = prot(section(SY_CAL, "CALIBRAR", calTitle, &calDirty));
+        sysNodes[SY_CAL_PTS] = prot(section(SY_CAL, "PUNTOS", calTitle, &calDirty));
         sysNodes[SY_CAL_PSTATE] = text(SY_CAL_PTS, "ESTADO", sCalState, &tCalState);
         sysNodes[SY_CAL_PREAD] = text(SY_CAL_PTS, "LECTURA", sCalRead, &tCalRead);
         for (uint8_t i = 0; i < CAL_N; ++i)
@@ -538,7 +577,7 @@ namespace
         sysNodes[SY_CAL_SAVE] = saveRow(SY_CAL_PTS, "GUARDAR", &calDirty, CONFIRM_CAL_SAVE);
         sysNodes[SY_CAL_FACTORY] = prot(JWPLC_UIMenuAction(SY_CAL, "VALOR DE FABRICA"), CONFIRM_CAL_FACTORY);
 #else
-        sysNodes[SY_CAL] = section(R, "CALIBRACION AI", "CALIBRAR AI");
+        sysNodes[SY_CAL] = section(R, "ENTRADAS ANALOGICAS", "ANALOGICAS");
 #endif
         sysNodes[SY_CAL_STATE] = text(SY_CAL, "ESTADO", sCalState, &tCalState);
         sysNodes[SY_CAL_READ] = text(SY_CAL, "LECTURA", sCalRead, &tCalRead);
@@ -622,6 +661,17 @@ namespace
         dId = r.slaveId;
     }
 
+#if defined(JWPLC_BASIC_V3)
+    void loadAifDraft()
+    {
+        JWPLC_AIConfig c;
+        jwplcAnalogConfigGet(&c);
+        dAifMains = c.mains;
+        for (uint8_t k = 0; k < 4; ++k)
+            dAifFilter[k] = c.filter[k];
+    }
+#endif
+
     void loadLcdDraft()
     {
         const JWPLC_DisplayConfig &c = JWPLC_SysConfig.display();
@@ -673,6 +723,7 @@ namespace
         const bool other = calShuntChanged(t);
         calIsMa = dCalKind == JWPLC_AI_CAL_MA;
         const CalTemplate &p = calTpl();
+        snprintf(calInTitle, sizeof(calInTitle), "CALIBRAR %s", CAL_INPUTS[dCalCh & 3]);
         snprintf(calTitle, sizeof(calTitle), "PUNTOS %s", CAL_INPUTS[dCalCh & 3]);
         const uint8_t rows = p.n ? p.n : calRows;
         const float top = calIsMa ? 20.0f : 10.0f;
@@ -926,13 +977,51 @@ namespace
         loadRtuDraft();
         loadLcdDraft();
         loadRtcDraft();
+#if defined(JWPLC_BASIC_V3)
+        loadAifDraft();
+#endif
         memset(newPin, 0, sizeof(newPin));
     }
+
+#if defined(JWPLC_BASIC_V3)
+    bool aifChanged(const JWPLC_AIConfig &saved, uint8_t i)
+    {
+        return i < jwplcIdentityAnalogInputs() && !jwplcAnalogFilterFixed(i) && dAifFilter[i] != saved.filter[i];
+    }
+
+    void updateAif()
+    {
+        JWPLC_AIConfig c;
+        jwplcAnalogConfigGet(&c);
+        aifMainsFixed = jwplcAnalogMainsFixed();
+        aifMainsEdit = !aifMainsFixed;
+        snprintf(sAifMains, sizeof(sAifMains), "%s (PROGRAMA)", AIF_MAINS[JWPLC_AI.mains()]);
+        aifDirty = aifMainsEdit && dAifMains != c.mains;
+        for (uint8_t i = 0; i < 4; ++i)
+        {
+            const bool fixed = jwplcAnalogFilterFixed(i);
+            aifFixed[i] = i == dCalCh && fixed;
+            aifEdit[i] = i == dCalCh && !fixed;
+            snprintf(sAifFilter[i], sizeof(sAifFilter[i]), "%s (PROGRAMA)", AIF_FILTERS[JWPLC_AI.filter(AI0_0 + i)]);
+            aifDirty = aifDirty || aifChanged(c, i);
+        }
+
+        // Lo mismo que lee el programa: con su filtro y la calibración guardada.
+        const uint16_t in = (uint16_t)(AI0_0 + dCalCh);
+        const bool ma = JWPLC_AI.mode(in) != AI_0_10V;
+        if (JWPLC_AI.present())
+            snprintf(sAiRead, sizeof(sAiRead), "%.3f %s", (double)(ma ? JWPLC_AI.milliamps(in) : JWPLC_AI.volts(in)), ma ? "mA" : "V");
+        else
+            strcpy(sAiRead, "SIN MODULO");
+        tAiRead = JWPLC_AI.present() ? JWPLC_UI_MENU_TONE_NORMAL : JWPLC_UI_MENU_TONE_MUTED;
+    }
+#endif
 
     // Borradores con cambios respecto a lo guardado (se recalcula en cada service()).
     void updateDirty()
     {
 #if defined(JWPLC_BASIC_V3)
+        updateAif();
         calDirty = false;
         for (uint8_t c = 0; c < 4; ++c)
             for (uint8_t k = 0; k < 2; ++k)
@@ -1272,7 +1361,7 @@ namespace
     }
 
     // ------------------------------------------------------------------ confirmaciones
-    char cLine1[24];
+    char cLine1[28];
     char cLine2[24];
 
     // Pedido de detener el PLC (requestStop). Lo escribe la tarea web y lo atiende la de la pantalla.
@@ -1352,6 +1441,23 @@ namespace
             t->note = "SIN REINICIAR EL PLC";
             break;
 #if defined(JWPLC_BASIC_V3)
+        case CONFIRM_AIF_SAVE:
+        {
+            t->question = "GUARDAR CAMBIOS?";
+            JWPLC_AIConfig c;
+            jwplcAnalogConfigGet(&c);
+            snprintf(cLine1, sizeof(cLine1), "RED %s", AIF_MAINS[aifMainsEdit ? dAifMains : c.mains]);
+            for (uint8_t i = 0; i < 4; ++i)
+                if (aifChanged(c, i))
+                    snprintf(cLine2 + strlen(cLine2), sizeof(cLine2) - strlen(cLine2), "%s%s", cLine2[0] ? " " : "", CAL_INPUTS[i]);
+            if (cLine2[0] != '\0')
+                strcat(cLine1, ", SUAVIZADO DE"); // «RED 60 Hz, SUAVIZADO DE» / «AI0.0 AI0.3»
+            else
+                strcpy(cLine2, "SUAVIZADO SIN CAMBIOS");
+            t->verb = "GUARDAR";
+            t->note = "SIN REINICIAR EL PLC";
+            break;
+        }
         case CONFIRM_CAL_SAVE:
         {
             uint8_t used = 0;
@@ -1623,6 +1729,20 @@ namespace
                 rtcDirty = true;
             }
 #if defined(JWPLC_BASIC_V3)
+            else if (node == SY_AIF_SAVE)
+            {
+                JWPLC_AIConfig c;
+                jwplcAnalogConfigGet(&c);
+                if (aifMainsEdit)
+                    c.mains = (uint8_t)dAifMains;
+                for (uint8_t i = 0; i < 4; ++i)
+                    if (aifChanged(c, i))
+                        c.filter[i] = (uint8_t)dAifFilter[i];
+                const bool ok = jwplcAnalogConfigSave(&c);
+                JWPLC_Display.systemNotice("ENTRADAS ANALOGICAS", ok ? "AJUSTES GUARDADOS" : "NO SE PUDO GUARDAR", ok ? 1500 : 3000);
+            }
+            else if (node == SY_AI)
+                loadAifDraft();
             else if (node == SY_CAL_PTS) // salió descartando
             {
                 loadCalDraft();
@@ -1657,7 +1777,7 @@ namespace
                 showCalPoints();
                 updateCal();
                 if (error != nullptr)
-                    JWPLC_Display.systemNotice("CALIBRACION AI", error, 3000);
+                    JWPLC_Display.systemNotice("CALIBRACION", error, 3000);
             }
             else if (node == SY_CAL_SAVE)
             {
@@ -1680,7 +1800,7 @@ namespace
                         }
                 showCalPoints(); // ya ordenados
                 updateCal();
-                JWPLC_Display.systemNotice("CALIBRACION AI", ok ? "CALIBRACION GUARDADA" : "ERROR AL GUARDAR EN NVS",
+                JWPLC_Display.systemNotice("CALIBRACION", ok ? "CALIBRACION GUARDADA" : "ERROR AL GUARDAR EN NVS",
                                            ok ? 1500 : 3000);
             }
             else if (node == SY_CAL_FACTORY)
@@ -1692,7 +1812,7 @@ namespace
                 tplFromTable();
                 showCalPoints();
                 updateCal();
-                JWPLC_Display.systemNotice("CALIBRACION AI", ok ? "VALOR DE FABRICA" : "ERROR AL GUARDAR EN NVS",
+                JWPLC_Display.systemNotice("CALIBRACION", ok ? "VALOR DE FABRICA" : "ERROR AL GUARDAR EN NVS",
                                            ok ? 1500 : 3000);
             }
 #endif

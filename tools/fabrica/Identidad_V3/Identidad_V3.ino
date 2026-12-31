@@ -12,7 +12,7 @@
 //   BORRAR  quita la identidad (la placa vuelve a portarse como sin identidad: 4 AI)
 //
 // Calibración de las entradas analógicas (para el registro de equipos):
-//   FABRICA  la calibración hecha en CONFIG (ESC + OK 3 s › AJUSTES DEL PLC › CALIBRACION AI) pasa a ser la de fábrica
+//   FABRICA  la calibración hecha en CONFIG (ESC + OK 3 s › AJUSTES DEL PLC › ENTRADAS ANALOGICAS › CALIBRAR) pasa a ser la de fábrica
 //   CAL?     una línea por tabla guardada:  CAL {"ch":0,"tipo":"V","tabla":"fabrica","shunt":500,"mask":63,"real":[...],"raw":[...]}
 //            y al final «CAL FIN». real = mV o µA reales; raw = µV que midió el ADC.
 //   CALFAB ch=0 tipo=V shunt=500 mask=63 real=0,2000,... raw=...   devuelve a la placa una tabla de fábrica del registro

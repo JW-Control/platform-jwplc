@@ -9,6 +9,8 @@
 #include "jwplc_i2c_bridge.h"
 #include "jwplc_identity.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_timer.h"
 #include "nvs.h"
 
 // Arduino.h redirige analogRead()/analogReadMilliVolts() a los wrappers de abajo; aquí se llaman las del ESP32.
@@ -23,6 +25,10 @@ namespace
     // OS=1 (convertir), MODE=1 (una conversión), DR=101 (250 SPS, 4 ms), comparador apagado (COMP_QUE=11).
     // MUX (AINx contra GND) y PGA se agregan por canal.
     constexpr uint16_t CFG_BASE       = 0x8000u | (1u << 8) | (5u << 5) | 0x0003u;
+    constexpr uint16_t CFG_SYNC       = 0x8000u | (1u << 8) | (7u << 5) | 0x0003u; // 860 SPS: 1,2 ms (1,3 como máximo)
+    constexpr uint8_t  SLOTS          = 8;     // conversiones por ciclo de red, entre todas las entradas
+    constexpr int32_t  LATE_US        = 500;   // un arranque más tarde que esto desafina el ciclo: se descarta
+    constexpr uint32_t STALE_MS       = 1000;  // sin un ciclo bueno en este tiempo la lectura deja de valer
     constexpr uint16_t PGA_2048       = 2u;  // ±2,048 V: el que se usa (ver pgaDe)
     constexpr uint16_t PGA_1024       = 3u;  // ±1,024 V: ya no se usa (otra ganancia que la calibrada)
     constexpr uint32_t CONV_MS        = 5;   // 4 ms de conversión + margen
@@ -35,6 +41,7 @@ namespace
     {
         uint8_t  modo = AI_0_10V;
         uint8_t  filtro = AI_FILTER_LOW;
+        bool     filtroFijo = false; // lo fijó el programa
         uint16_t shunt = 500;        // Ω redondeados: casar la tabla de corriente
         float    shuntOhm = 500.0f;  // Ω exactos (medidos con el multímetro o AI_SHUNT_250/500)
         float    escMin = 0.0f;
@@ -73,6 +80,23 @@ namespace
     uint32_t g_convStartMs = 0;
     uint32_t g_lastProbeMs = 0;
 
+    // Configuración de CONFIG y modo sincronizado con la red.
+    constexpr uint8_t CFG_VERSION = 1;
+    struct CfgStore
+    {
+        uint8_t        version;
+        JWPLC_AIConfig c;
+    };
+    JWPLC_AIConfig g_cfg = {JWPLC_AI_MAINS_DEFAULT, {AI_FILTER_LOW, AI_FILTER_LOW, AI_FILTER_LOW, AI_FILTER_LOW}};
+    volatile uint8_t g_mains = JWPLC_AI_MAINS_DEFAULT; // vigente
+    bool             g_mainsFixed = false;             // lo fijó el programa
+    TaskHandle_t       g_syncTask = nullptr;
+    esp_timer_handle_t g_syncTimer = nullptr;
+    uint8_t          g_syncRunning = AI_MAINS_FAST;    // red con la que corre el temporizador; AI_MAINS_FAST = parado
+    volatile bool    g_syncOn = false;
+    volatile bool    g_syncBusy = false;
+    volatile bool    g_syncRestart = false;
+
     int8_t indice(uint16_t entrada)
     {
         if (jwplc_isAnalogPinValue(entrada))
@@ -105,10 +129,10 @@ namespace
         return (uint8_t)(JWPLC_AI_CHANNELS - 1u - ch);
     }
 
-    bool startConversion(uint8_t ch)
+    bool startConversion(uint8_t ch, uint16_t base = CFG_BASE)
     {
         g_convPga = pgaDe(g_ch[ch]);
-        const uint16_t cfg = CFG_BASE | (uint16_t)((4u + ainDe(ch)) << 12) | (uint16_t)(g_convPga << 9);
+        const uint16_t cfg = base | (uint16_t)((4u + ainDe(ch)) << 12) | (uint16_t)(g_convPga << 9);
         const uint8_t data[2] = {(uint8_t)(cfg >> 8), (uint8_t)(cfg & 0xFF)};
         return jwplcI2C_writeRegs(ADS_ADDR, REG_CONFIG, 2, data) == 0;
     }
@@ -225,6 +249,196 @@ namespace
         portENTER_CRITICAL(&g_mux);
         *destino = leida;
         portEXIT_CRITICAL(&g_mux);
+    }
+
+    void aplicarConfig()
+    {
+        portENTER_CRITICAL(&g_mux);
+        if (!g_mainsFixed)
+            g_mains = g_cfg.mains;
+        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+            if (!g_ch[i].filtroFijo && g_ch[i].filtro != g_cfg.filter[i])
+            {
+                g_ch[i].filtro = g_cfg.filter[i];
+                reiniciarFiltro(g_ch[i]);
+            }
+        portEXIT_CRITICAL(&g_mux);
+    }
+
+    bool configValida(const JWPLC_AIConfig &c)
+    {
+        bool ok = c.mains <= AI_MAINS_50HZ;
+        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+            ok = ok && c.filter[i] <= AI_FILTER_HIGH;
+        return ok;
+    }
+
+    void cargarConfig()
+    {
+        nvs_handle_t h;
+        if (nvs_open("jwai", NVS_READONLY, &h) == ESP_OK)
+        {
+            CfgStore s;
+            size_t len = sizeof(s);
+            if (nvs_get_blob(h, "cfg", &s, &len) == ESP_OK && len == sizeof(s) && s.version == CFG_VERSION && configValida(s.c))
+                g_cfg = s.c;
+            nvs_close(h);
+        }
+        aplicarConfig();
+    }
+
+    // Tarea del modo sincronizado. El temporizador la despierta 8 veces por ciclo de red: lee la conversión anterior y arranca
+    // la siguiente. Lo que tiene que caer a tiempo es el arranque; si se atrasa o se pierde uno, ese ciclo no cuenta y queda
+    // el último valor bueno.
+    void syncTask(void *)
+    {
+        int32_t  suma[JWPLC_AI_CHANNELS] = {};
+        uint8_t  cuenta[JWPLC_AI_CHANNELS] = {};
+        bool     malo[JWPLC_AI_CHANNELS] = {};
+        uint32_t bueno[JWPLC_AI_CHANNELS] = {};
+        uint8_t  slot = 0;
+        int8_t   pendiente = -1;
+        int64_t  inicio = 0;
+        for (;;)
+        {
+            const uint32_t avisos = ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            g_syncBusy = true;
+            const uint8_t canales = jwplcIdentityAnalogInputs();
+            if (!g_syncOn || !g_present || canales == 0)
+            {
+                pendiente = -1;
+                g_syncBusy = false;
+                continue;
+            }
+            if (g_syncRestart)
+            {
+                g_syncRestart = false;
+                pendiente = -1;
+                slot = SLOTS;
+                for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+                {
+                    malo[i] = true;
+                    bueno[i] = millis();
+                }
+            }
+            if (pendiente >= 0)
+            {
+                int16_t raw = 0;
+                if (readConversion(&raw))
+                {
+                    g_fails = 0;
+                    suma[pendiente] += raw;
+                    cuenta[pendiente]++;
+                }
+                else
+                {
+                    malo[pendiente] = true;
+                    g_fails++;
+                }
+                pendiente = -1;
+            }
+            if (avisos > 1)
+            {
+                // Se perdió al menos un arranque: el ciclo entero se descarta.
+                for (uint8_t i = 0; i < canales; ++i)
+                    malo[i] = true;
+                slot = SLOTS;
+            }
+            if (slot >= SLOTS)
+            {
+                const uint32_t ahora = millis();
+                portENTER_CRITICAL(&g_mux);
+                for (uint8_t i = 0; i < canales; ++i)
+                {
+                    if (!malo[i] && cuenta[i] == SLOTS / canales)
+                    {
+                        agregarMuestra(g_ch[i], rawToMicroVolts(suma[i], PGA_2048) / cuenta[i]);
+                        bueno[i] = ahora;
+                    }
+                    else if ((uint32_t)(ahora - bueno[i]) > STALE_MS)
+                    {
+                        g_ch[i].valido = false;
+                        reiniciarFiltro(g_ch[i]);
+                    }
+                    suma[i] = 0;
+                    cuenta[i] = 0;
+                    malo[i] = false;
+                }
+                portEXIT_CRITICAL(&g_mux);
+                slot = 0;
+            }
+
+            const uint8_t ch = (uint8_t)(slot % canales);
+            const int64_t t = esp_timer_get_time();
+            if (slot == 0)
+                inicio = t;
+            if (startConversion(ch, CFG_SYNC))
+            {
+                pendiente = (int8_t)ch;
+                const int64_t debido = inicio + (int64_t)slot * (g_syncRunning == AI_MAINS_50HZ ? 2500 : 2083);
+                const int64_t tarde = esp_timer_get_time() - debido;
+                if (tarde > LATE_US + 300 || t - debido < -LATE_US) // 300: lo que dura la orden por I2C
+                    malo[ch] = true;
+            }
+            else
+            {
+                malo[ch] = true;
+                g_fails++;
+            }
+            slot++;
+            if (g_fails >= MAX_FAILS)
+                markAbsent();
+            g_syncBusy = false;
+        }
+    }
+
+    void syncStop()
+    {
+        if (g_syncRunning == AI_MAINS_FAST)
+            return;
+        g_syncOn = false;
+        esp_timer_stop(g_syncTimer);
+        g_syncRunning = AI_MAINS_FAST;
+    }
+
+    // true si el modo sincronizado quedó andando.
+    bool syncStart(uint8_t red)
+    {
+        if (g_syncRunning == red)
+            return true;
+        syncStop();
+        if (g_syncTask == nullptr &&
+            xTaskCreatePinnedToCore(syncTask, "jwplcAI", 3072, nullptr, 4, &g_syncTask, 0) != pdPASS)
+        {
+            g_syncTask = nullptr;
+            return false;
+        }
+        if (g_syncTimer == nullptr)
+        {
+            esp_timer_create_args_t a = {};
+            a.callback = [](void *) { xTaskNotifyGive(g_syncTask); };
+            a.name = "jwplcAI";
+            if (esp_timer_create(&a, &g_syncTimer) != ESP_OK)
+            {
+                g_syncTimer = nullptr;
+                return false;
+            }
+        }
+        portENTER_CRITICAL(&g_mux);
+        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+            reiniciarFiltro(g_ch[i]);
+        portEXIT_CRITICAL(&g_mux);
+        g_converting = false;
+        g_syncRestart = true;
+        g_syncRunning = red;
+        g_syncOn = true;
+        if (esp_timer_start_periodic(g_syncTimer, red == AI_MAINS_50HZ ? 2500 : 2083) != ESP_OK)
+        {
+            g_syncOn = false;
+            g_syncRunning = AI_MAINS_FAST;
+            return false;
+        }
+        return true;
     }
 
     void cargarCalibracion()
@@ -462,10 +676,16 @@ extern "C" void jwplcAnalogTick(void)
         return;
 
     if (!g_calLoaded)
+    {
         cargarCalibracion();
+        cargarConfig();
+    }
 
     if (!g_present)
     {
+        syncStop();
+        if (g_syncBusy)
+            return;
         if (g_probed && (uint32_t)(now - g_lastProbeMs) < RETRY_MS)
             return;
         g_probed = true;
@@ -476,6 +696,26 @@ extern "C" void jwplcAnalogTick(void)
         g_fails = 0;
         g_channel = 0;
     }
+
+    // Con 60 o 50 Hz convierte syncTask; aquí solo se arranca, se para y se cambia de red.
+    const uint8_t red = g_mains;
+    if (red != AI_MAINS_FAST)
+    {
+        if (g_converting && (uint32_t)(now - g_convStartMs) < CONV_MS)
+            return;
+        if (syncStart(red))
+            return;
+    }
+    else if (g_syncRunning != AI_MAINS_FAST)
+    {
+        syncStop();
+        portENTER_CRITICAL(&g_mux);
+        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+            reiniciarFiltro(g_ch[i]);
+        portEXIT_CRITICAL(&g_mux);
+    }
+    if (g_syncBusy)
+        return;
 
     if (g_converting)
     {
@@ -557,8 +797,62 @@ void JWPLC_AIClass::filter(uint16_t entrada, uint8_t f)
         return;
     portENTER_CRITICAL(&g_mux);
     g_ch[i].filtro = f;
+    g_ch[i].filtroFijo = true;
     reiniciarFiltro(g_ch[i]);
     portEXIT_CRITICAL(&g_mux);
+}
+
+uint8_t JWPLC_AIClass::filter(uint16_t entrada)
+{
+    const int8_t i = indice(entrada);
+    return i < 0 ? AI_FILTER_LOW : g_ch[i].filtro;
+}
+
+void JWPLC_AIClass::mains(uint8_t red)
+{
+    if (red > AI_MAINS_50HZ)
+        return;
+    portENTER_CRITICAL(&g_mux);
+    g_mainsFixed = true;
+    g_mains = red;
+    portEXIT_CRITICAL(&g_mux);
+}
+
+uint8_t JWPLC_AIClass::mains()
+{
+    return g_mains;
+}
+
+extern "C" void jwplcAnalogConfigGet(JWPLC_AIConfig *out)
+{
+    *out = g_cfg;
+}
+
+extern "C" bool jwplcAnalogConfigSave(const JWPLC_AIConfig *cfg)
+{
+    if (!configValida(*cfg))
+        return false;
+    CfgStore s = {CFG_VERSION, *cfg};
+    nvs_handle_t h;
+    if (nvs_open("jwai", NVS_READWRITE, &h) != ESP_OK)
+        return false;
+    const bool ok = nvs_set_blob(h, "cfg", &s, sizeof(s)) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    if (!ok)
+        return false;
+    g_cfg = *cfg;
+    aplicarConfig();
+    return true;
+}
+
+extern "C" bool jwplcAnalogMainsFixed(void)
+{
+    return g_mainsFixed;
+}
+
+extern "C" bool jwplcAnalogFilterFixed(uint8_t channel)
+{
+    return channel < JWPLC_AI_CHANNELS && g_ch[channel].filtroFijo;
 }
 
 void JWPLC_AIClass::scale(uint16_t entrada, float minimo, float maximo)

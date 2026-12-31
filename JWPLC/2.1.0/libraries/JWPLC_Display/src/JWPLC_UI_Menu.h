@@ -31,7 +31,7 @@ struct JWPLC_TFTFont;
 
 static constexpr uint8_t JWPLC_UI_MENU_MAX_MENUS = 4;
 static constexpr uint8_t JWPLC_UI_MENU_MAX_NODES = 64;
-static constexpr uint8_t JWPLC_UI_MENU_MAX_DEPTH = 3;
+static constexpr uint8_t JWPLC_UI_MENU_MAX_DEPTH = 4;
 static constexpr uint8_t JWPLC_UI_MENU_ROOT = 0xFF;
 
 enum JWPLC_UIMenuNodeType : uint8_t

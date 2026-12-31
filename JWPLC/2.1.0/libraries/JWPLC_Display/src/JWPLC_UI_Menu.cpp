@@ -1571,7 +1571,13 @@ namespace
     void barPath(const MenuRuntime &m, char *out, size_t size)
     {
         snprintf(out, size, "%s", m.def.bar.pathRoot != nullptr ? m.def.bar.pathRoot : "");
-        for (uint8_t d = 1; d < m.depth; ++d)
+        // Con tres niveles o más no cabe junto al estado: «CONFIG > .. > ANALOGICAS >».
+        if (m.depth > 2)
+        {
+            const size_t len = strlen(out);
+            snprintf(out + len, size - len, " > ..");
+        }
+        for (uint8_t d = m.depth > 2 ? (uint8_t)(m.depth - 1) : 1; d < m.depth; ++d)
         {
             const size_t len = strlen(out);
             snprintf(out + len, size - len, " > %s", effectiveTitle(m, m.parent[d - 1]));

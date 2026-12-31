@@ -1,6 +1,6 @@
 // Herramienta de JW Control: deja la calibración de fábrica de las entradas analógicas de una JWPLC Basic v3.
 //
-// 1. Subir este programa y calibrar cada entrada en CONFIG (ESC + OK 3 s) › AJUSTES DEL PLC › CALIBRACION AI. GUARDAR.
+// 1. Subir este programa y calibrar cada entrada en CONFIG (ESC + OK 3 s) › AJUSTES DEL PLC › ENTRADAS ANALOGICAS › CALIBRAR. GUARDAR.
 // 2. Abrir el monitor serie a 115200 y escribir FABRICA. Los puntos pasan a ser los de fábrica y se imprimen para archivarlos.
 // 3. Escribir VER para volver a imprimirlos. Al subir el programa del cliente no se borran.
 

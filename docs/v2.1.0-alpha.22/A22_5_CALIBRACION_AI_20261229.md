@@ -8,15 +8,17 @@ A22_5_CONFIG_SIMULADOR=PASS   (registrar, rechazar, guardar, descartar, reinicia
 A22_5_COMPILA_V3_V2=PASS
 A22_5_FABRICA_SIMULADOR=PASS  (fijar, calibrar encima, volver a fábrica y reiniciar)
 A22_5_PLANTILLAS_SIMULADOR=PASS
+A22_5_FILTRO_RED_SIMULADOR=PASS (guardar, reiniciar, fijado por el programa, «jwcal» sin cambios)
+A22_5_FILTRO_RED_PLACA=PENDING
 A22_5_PLACA=PENDING
 ```
 
 ## Uso
 
-CONFIG › AJUSTES DEL PLC › CALIBRACION AI:
+CONFIG › AJUSTES DEL PLC › ENTRADAS ANALOGICAS (una sola vista por entrada: propietario, 31/12):
 
-1. Elegir ENTRADA, SEÑAL (0-10 V o 0-20 mA) y PLANTILLA. Al cambiar de entrada se toma la señal que configuró el programa.
-2. CALIBRAR abre los puntos de esa plantilla (pide el PIN la primera vez). Aplicar la señal, abrir el punto con OK, escribir lo
+1. Elegir ENTRADA y abrir CALIBRAR: SEÑAL (0-10 V o 0-20 mA) y PLANTILLA. Se parte de la señal que configuró el programa.
+2. PUNTOS abre los puntos de esa plantilla (pide el PIN la primera vez). Aplicar la señal, abrir el punto con OK, escribir lo
    que marca el multímetro (arriba/abajo 0,001; izquierda/derecha 0,1) y OK.
 3. Repetir con los puntos que se puedan generar y GUARDAR. LECTURA muestra el resultado desde el segundo punto.
 
@@ -69,3 +71,21 @@ serie se escribe `FABRICA`. Los puntos pasan a la tabla de fábrica y se imprime
 Por cada entrada y señal vale la tabla del usuario; si no hay, o es de otro shunt, la de fábrica. «VALOR DE FABRICA» borra solo la
 del usuario. ESTADO dice «DE FABRICA», «n PUNTOS» o «SIN CALIBRAR». Cargar un programa por USB o por red no toca ninguna de las dos;
 borrar toda la flash elimina ambas, y se recuperan calibrando de nuevo.
+
+## Filtro de red y suavizado (31/12)
+
+En la misma vista ENTRADAS ANALOGICAS, con PIN y un solo GUARDAR:
+
+- **SUAVIZADO**, por entrada: NINGUNO, DEBIL (4, de fábrica), MEDIO (16) o FUERTE (32 muestras).
+- **RED (TODAS)**, común porque las entradas comparten el ADS1115: 60 Hz, 50 Hz o RAPIDO. Con 60 o 50 Hz un `esp_timer` despierta
+  a `jwplcAI` (núcleo 0, prioridad 4) 8 veces por ciclo de red; esa tarea lee la conversión anterior y arranca la siguiente a
+  860 SPS. Con 2 AI son 4 muestras por ciclo y entrada; con 4 AI, 2. Cada muestra del filtro es el promedio de un ciclo entero, así
+  que los 60 (50) Hz se anulan; con 4 AI no se anulan los 120 Hz. Si un arranque se atrasa más de 0,5 ms o se pierde, ese ciclo se
+  descarta y queda el último valor bueno; sin un ciclo bueno en 1 s la lectura deja de valer. RAPIDO es el modo de siempre.
+- Funciones: `JWPLC_AI.mains(AI_MAINS_60HZ)` y `JWPLC_AI.filter(AI0_0, AI_FILTER_MEDIUM)`. Lo que fija el programa manda y CONFIG
+  lo muestra como «(PROGRAMA)», sin editarlo.
+- NVS: espacio propio `jwai`, clave `cfg`, con versión. No comparte nada con `jwcal`, `jwcfg` ni `jwid`; si falta, vale lo de fábrica.
+- De fábrica, `JWPLC_AI_MAINS_DEFAULT` = RAPIDO hasta medir el modo sincronizado en placa; después, 60 Hz (aprobado 31/12). Al
+  cambiarlo, los equipos que nunca guardaron esta vista pasan solos a 60 Hz.
+
+El motor de menús admite 4 niveles (`JWPLC_UI_MENU_MAX_DEPTH`, antes 3) y desde el tercero abrevia la ruta: «CONFIG > .. > ANALOGICAS >».

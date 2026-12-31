@@ -34,6 +34,17 @@
 #define AI_FILTER_MEDIUM   2  // 16 muestras (~320 ms)
 #define AI_FILTER_HIGH  3  // 32 muestras (~640 ms)
 
+// Rechazo del ruido de la red eléctrica, común a todas las entradas (comparten el ADS1115). Con 60 o 50 Hz un temporizador
+// arranca 8 conversiones repartidas en un ciclo de red (4 por entrada con 2 AI, 2 con 4 AI) y cada muestra del filtro es el
+// promedio de un ciclo completo: los 60 (o 50) Hz se anulan. Con AI_MAINS_FAST las conversiones van una tras otra, sin sincronizar.
+#define AI_MAINS_FAST 0
+#define AI_MAINS_60HZ 1
+#define AI_MAINS_50HZ 2
+// De fábrica. Provisional: AI_MAINS_FAST hasta medir el modo sincronizado en placa; después, AI_MAINS_60HZ (aprobado 31/12).
+#ifndef JWPLC_AI_MAINS_DEFAULT
+#define JWPLC_AI_MAINS_DEFAULT AI_MAINS_FAST
+#endif
+
 // Estado de la entrada
 #define AI_OK            0
 #define AI_NO_MODULE    1  // no responde el ADS1115 (Bottom v3 ausente) o aún sin muestras
@@ -43,7 +54,7 @@
 #define AI_OPEN_LOOP  2  // 4–20 mA por debajo de 3,8 mA (NE43): cable cortado o sin shunt
 #define AI_OVERRANGE    3  // > 20,5 mA (NE43) o tensión desde 12,00 V (el ADC llega a 12,288 V)
 
-// Calibración de cada entrada (CONFIG › AJUSTES DEL PLC › CALIBRACION AI). Una tabla para tensión y otra para corriente por
+// Calibración de cada entrada (CONFIG › AJUSTES DEL PLC › ENTRADAS ANALOGICAS › CALIBRAR). Una tabla para tensión y otra para corriente por
 // canal, con los puntos que se pudieron generar: 0-2-4-6-8-10 V o 0-4-8-12-16-20 mA. Entre dos puntos registrados se
 // interpola; fuera de ellos sigue la recta de los dos más cercanos. Con un solo punto se corrige el desvío y sin puntos vale el
 // cálculo de fábrica. La tabla de corriente vale solo para el shunt con el que se tomó. Se guarda en la NVS ("jwcal").
@@ -61,9 +72,22 @@ typedef struct
     int32_t  raw[JWPLC_AI_CAL_POINTS];   // lo que midió el ADC: µV del borne sin corregir
 } JWPLC_AICalTable;
 
+// Lo que elige CONFIG › AJUSTES DEL PLC › ENTRADAS ANALOGICAS. NVS, espacio propio «jwai», clave «cfg»: no comparte nada con la calibración («jwcal»).
+typedef struct
+{
+    uint8_t mains;                      // AI_MAINS_*
+    uint8_t filter[JWPLC_AI_CHANNELS];  // AI_FILTER_*
+} JWPLC_AIConfig;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// Uso interno de CONFIG: lo guardado (o lo de fábrica), guardar y aplicar, y si el programa fijó el valor (manda el programa).
+void jwplcAnalogConfigGet(JWPLC_AIConfig *out);
+bool jwplcAnalogConfigSave(const JWPLC_AIConfig *cfg);
+bool jwplcAnalogMainsFixed(void);
+bool jwplcAnalogFilterFixed(uint8_t channel);
 
 // Uso interno de CONFIG (JWPLC_SysScreen).
 // Media y variación pico a pico (µV del borne, sin corregir) de los últimos 640 ms. false si faltan muestras.
@@ -111,7 +135,10 @@ public:
     uint8_t mode(uint16_t entrada);        // modo configurado (AI_0_10V por defecto)
     // Shunt de corriente en Ω: AI_SHUNT_250, AI_SHUNT_500 o el valor medido con el multímetro (p. ej. 249.6).
     void shunt(uint16_t entrada, float ohm);
-    void filter(uint16_t entrada, uint8_t filtro);
+    void filter(uint16_t entrada, uint8_t filtro);  // si el programa lo fija, CONFIG no lo cambia
+    uint8_t filter(uint16_t entrada);
+    void mains(uint8_t red);                        // AI_MAINS_60HZ, AI_MAINS_50HZ o AI_MAINS_FAST, para todas las entradas
+    uint8_t mains();
     void scale(uint16_t entrada, float minimo, float maximo);
 
     // Lecturas.
