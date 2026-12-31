@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 #include "soc/soc_caps.h"
+#include "jwplc_pin_guard.h"
 #include "esp_idf_version.h"
 
 #if SOC_TOUCH_SENSOR_SUPPORTED
@@ -338,6 +339,7 @@ static void __touchChannelInit(int pad) {
 }
 
 static touch_value_t __touchRead(uint8_t pin) {
+  JWPLC_BUS_PIN_CHECK(pin, ESP32_BUS_TYPE_TOUCH, -1, "touchRead()", 0);
   int8_t pad = digitalPinToTouchChannel(pin);
   if (pad < 0) {
     return 0;
@@ -365,6 +367,7 @@ static touch_value_t __touchRead(uint8_t pin) {
 }
 
 static void __touchConfigInterrupt(uint8_t pin, void (*userFunc)(void), void *Args, bool callWithArgs, touch_value_t threshold) {
+  JWPLC_BUS_PIN_CHECK(pin, ESP32_BUS_TYPE_TOUCH, -1, "touchAttachInterrupt()", );
   int8_t pad = digitalPinToTouchChannel(pin);
   if (pad < 0) {
     return;
@@ -450,6 +453,7 @@ bool touchInterruptGetLastStatus(uint8_t pin) {
 }
 
 void touchSleepWakeUpEnable(uint8_t pin, touch_value_t threshold) {
+  JWPLC_BUS_PIN_CHECK(pin, ESP32_BUS_TYPE_TOUCH, -1, "touchSleepWakeUpEnable()", );
   int8_t pad = digitalPinToTouchChannel(pin);
   if (pad < 0) {
     return;

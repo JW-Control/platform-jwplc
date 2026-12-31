@@ -136,12 +136,6 @@ static const bool ENABLE_BUZZER = true;
 static const bool ENABLE_MUSIC = true;
 static const bool ENABLE_SFX = true;
 
-// Usa el mismo pin que usaste en Tetris.
-static const uint8_t BUZZER_PIN = JWPLC_BUZZER_PIN;
-
-// ESP32 core 3.x
-static const uint8_t BUZZER_PWM_RES_BITS = 8;
-
 // Volumen PWM:
 // 0   = apagado
 // 16  = bajo
@@ -281,11 +275,7 @@ static void buzzerBegin() {
     return;
   }
 
-  pinMode(BUZZER_PIN, OUTPUT);
-  digitalWrite(BUZZER_PIN, LOW);
-
-  ledcAttach(BUZZER_PIN, 2000, BUZZER_PWM_RES_BITS);
-  ledcWrite(BUZZER_PIN, 0);
+  JWPLC_Buzzer.stop();
 
   buzzerInitialized = true;
 }
@@ -295,7 +285,7 @@ static void buzzerOff() {
     return;
   }
 
-  ledcWrite(BUZZER_PIN, 0);
+  JWPLC_Buzzer.stop();
   noteIsOn = false;
 }
 
@@ -311,8 +301,8 @@ static void buzzerTone(uint16_t freq, uint8_t volume) {
     return;
   }
 
-  ledcWriteTone(BUZZER_PIN, freq);
-  ledcWrite(BUZZER_PIN, volume);
+  JWPLC_Buzzer.setVolume(volume);
+  JWPLC_Buzzer.tone(freq, 0); // suena hasta stop()
 
   noteIsOn = true;
 }

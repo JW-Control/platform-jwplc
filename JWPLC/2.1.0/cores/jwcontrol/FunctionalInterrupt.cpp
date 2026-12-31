@@ -7,6 +7,7 @@
 
 #include "FunctionalInterrupt.h"
 #include "Arduino.h"
+#include "jwplc_pin_guard.h"
 
 typedef void (*voidFuncPtr)(void);
 typedef void (*voidFuncPtrArg)(void *);
@@ -23,6 +24,7 @@ void ARDUINO_ISR_ATTR interruptFunctional(void *arg) {
 }
 
 void attachInterrupt(uint8_t pin, std::function<void(void)> intRoutine, int mode) {
+  JWPLC_PIN_REJECT(pin, "attachInterrupt()", );
   // use the local interrupt routine which takes the ArgStructure as argument
   __attachInterruptFunctionalArg(pin, (voidFuncPtrArg)interruptFunctional, new InterruptArgStructure{intRoutine}, mode, true);
 }

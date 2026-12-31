@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "esp32-hal-spi.h"
+#include "jwplc_pin_guard.h"
 
 #if SOC_GPSPI_SUPPORTED
 #include "esp32-hal.h"
@@ -310,6 +311,7 @@ static void setLDOPower(int8_t pin) {
 #endif
 
 bool spiAttachSCK(spi_t *spi, int8_t sck) {
+  JWPLC_BUS_PIN_CHECK(sck, ESP32_BUS_TYPE_SPI_MASTER_SCK, spi != NULL ? spi->num : 0, "SPI.begin()", false);
   if (!spi || sck < 0) {
     return false;
   }
@@ -332,6 +334,7 @@ bool spiAttachSCK(spi_t *spi, int8_t sck) {
 }
 
 bool spiAttachMISO(spi_t *spi, int8_t miso) {
+  JWPLC_BUS_PIN_CHECK(miso, ESP32_BUS_TYPE_SPI_MASTER_MISO, spi != NULL ? spi->num : 0, "SPI.begin()", false);
   if (!spi || miso < 0) {
     return false;
   }
@@ -354,6 +357,7 @@ bool spiAttachMISO(spi_t *spi, int8_t miso) {
 }
 
 bool spiAttachMOSI(spi_t *spi, int8_t mosi) {
+  JWPLC_BUS_PIN_CHECK(mosi, ESP32_BUS_TYPE_SPI_MASTER_MOSI, spi != NULL ? spi->num : 0, "SPI.begin()", false);
   if (!spi || mosi < 0) {
     return false;
   }
@@ -415,6 +419,7 @@ bool spiDetachMOSI(spi_t *spi) {
 }
 
 bool spiAttachSS(spi_t *spi, uint8_t ss_num, int8_t ss) {
+  JWPLC_BUS_PIN_CHECK(ss, ESP32_BUS_TYPE_SPI_MASTER_SS, spi != NULL ? spi->num : 0, "SPI.setHwCs()", false);
   if (!spi || ss < 0 || ss_num > 2) {
     return false;
   }

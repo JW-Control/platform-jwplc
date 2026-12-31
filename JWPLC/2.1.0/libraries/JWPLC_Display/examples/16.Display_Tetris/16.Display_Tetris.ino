@@ -16,8 +16,7 @@
   - ESC   : volver a IDLE
 
   Buzzer:
-  - IO26
-  - Musica y SFX no bloqueantes con tone()/noTone().
+  - Musica y SFX no bloqueantes con JWPLC_Buzzer.
 
   Optimizacion:
   - No redibuja toda la pantalla en cada frame.
@@ -60,15 +59,12 @@ static const bool ENABLE_SERIAL_DEBUG = true;
 // Buzzer JWPLC Basic
 // =====================================================
 
-static const uint8_t BUZZER_PIN = JWPLC_BUZZER_PIN;
 static const bool ENABLE_BUZZER = true;
 static const bool ENABLE_BACKGROUND_MUSIC = true;
 static const bool ENABLE_SFX = false;
 
 // 100 = normal. 80 = mas lento. 120 = mas rapido.
 static const uint16_t MUSIC_SPEED_PERCENT = 100;
-
-static const uint8_t BUZZER_PWM_RES_BITS = 8;
 
 // 0   = apagado
 // 16  = muy bajo
@@ -339,11 +335,7 @@ static void buzzerBegin()
     return;
   }
 
-  pinMode(BUZZER_PIN, OUTPUT);
-  digitalWrite(BUZZER_PIN, LOW);
-
-  ledcAttach(BUZZER_PIN, 2000, BUZZER_PWM_RES_BITS);
-  ledcWrite(BUZZER_PIN, 0);
+  JWPLC_Buzzer.stop();
 
   buzzerInitialized = true;
 }
@@ -357,13 +349,13 @@ static void buzzerTone(uint16_t freq)
 
   if (freq == NOTE_REST)
   {
-    ledcWrite(BUZZER_PIN, 0);
+    JWPLC_Buzzer.stop();
     noteIsOn = false;
     return;
   }
 
-  ledcWriteTone(BUZZER_PIN, freq);
-  ledcWrite(BUZZER_PIN, buzzerVolume);
+  JWPLC_Buzzer.setVolume(buzzerVolume);
+  JWPLC_Buzzer.tone(freq, 0); // suena hasta stop()
 
   noteIsOn = true;
 }
@@ -375,7 +367,7 @@ static void buzzerOff()
     return;
   }
 
-  ledcWrite(BUZZER_PIN, 0);
+  JWPLC_Buzzer.stop();
   noteIsOn = false;
 }
 

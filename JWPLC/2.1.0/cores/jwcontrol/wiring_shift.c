@@ -18,9 +18,11 @@
  */
 
 #include "esp32-hal.h"
+#include "jwplc_pin_guard.h"
 #include "wiring_private.h"
 
-uint8_t shiftIn(uint8_t dataPin, uint8_t clockPin, uint8_t bitOrder) {  // codespell:ignore shiftin
+uint8_t shiftIn(uint8_t dataPin, uint8_t clockPin, uint8_t bitOrder) {
+  JWPLC_PIN_REJECT(dataPin, "shiftIn()", 0);  // codespell:ignore shiftin
   uint8_t value = 0;
   uint8_t i;
 
@@ -38,6 +40,7 @@ uint8_t shiftIn(uint8_t dataPin, uint8_t clockPin, uint8_t bitOrder) {  // codes
 }
 
 void shiftOut(uint8_t dataPin, uint8_t clockPin, uint8_t bitOrder, uint8_t val) {
+  JWPLC_PIN_REJECT(dataPin, "shiftOut()", );
   uint8_t i;
 
   for (i = 0; i < 8; i++) {

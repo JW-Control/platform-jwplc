@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "soc/soc_caps.h"
+#include "jwplc_pin_guard.h"
 
 #if SOC_I2C_SUPPORT_SLAVE
 #include <stdint.h>
@@ -246,6 +247,7 @@ esp_err_t i2cSlaveAttachCallbacks(uint8_t num, i2c_slave_request_cb_t request_ca
 }
 
 esp_err_t i2cSlaveInit(uint8_t num, int sda, int scl, uint16_t slaveID, uint32_t frequency, size_t rx_len, size_t tx_len) {
+  JWPLC_BUS_PIN_CHECK(sda, ESP32_BUS_TYPE_I2C_SLAVE_SDA, num, "Wire.begin() como esclavo", ESP_ERR_INVALID_ARG);
   if (num >= SOC_HP_I2C_NUM) {
     log_e("Invalid port num: %u", num);
     return ESP_ERR_INVALID_ARG;

@@ -201,9 +201,86 @@ constexpr bool jwplc_isEnablePinValue(uint16_t pin)
 
 #define JWPLC_PIN_IS_CONST(pin) __builtin_constant_p((uint16_t)(pin))
 
+#if defined(JWPLC_BASIC_V3)
+// v3 (A22-15): todos los GPIO del ESP32-S3 son internos de la placa. jwplc_pinMask() da, según el archivo que escribe la
+// llamada (__FILE__, así vale también para lo que está en un .h), los GPIO que puede tocar: el core y las JWPLC_* todos, cada
+// librería de apoyo solo los suyos y el sketch, los ejemplos y las librerías ajenas ninguno.
+#include "jwplc_pin_guard.h"
+
+constexpr char jwplc_pathChar(char c)
+{
+  return c == '\\' ? '/' : c;
+}
+
+constexpr bool jwplc_pathHas(const char *path, const char *piece)
+{
+  for (; *path != '\0'; ++path)
+  {
+    const char *a = path;
+    const char *b = piece;
+    while (*b != '\0' && jwplc_pathChar(*a) == *b)
+    {
+      ++a;
+      ++b;
+    }
+    if (*b == '\0')
+      return true;
+  }
+  return false;
+}
+
+constexpr uint64_t jwplc_pinMask(const char *file)
+{
+#if defined(ARDUINO_CORE_BUILD) || defined(JWPLC_RECOVERY_BUILD)
+  return ~0ULL;
+#else
+  if (jwplc_pathHas(file, "/examples/"))
+    return 0;
+  if (jwplc_pathHas(file, "/cores/jwcontrol") || jwplc_pathHas(file, "/libraries/JWPLC_"))
+    return ~0ULL;
+  if (jwplc_pathHas(file, "/libraries/JW_MatrixButtons/")) // filas y columnas de la botonera
+    return (1ULL << 1) | (1ULL << 2) | (1ULL << 4) | (1ULL << 5) | (1ULL << 6);
+  if (jwplc_pathHas(file, "/libraries/JW_SD/")) // detección de tarjeta
+    return 1ULL << 3;
+  if (jwplc_pathHas(file, "/libraries/Adafruit_BusIO/")) // CS de la FRAM
+    return 1ULL << 36;
+  return 0;
+#endif
+}
+
+constexpr bool jwplc_isForbiddenGpio(uint16_t pin, uint64_t mask)
+{
+  return pin < JWPLC_GPIO_COUNT && ((mask >> pin) & 1u) == 0;
+}
+
+// Dentro de __extension__({ }): error si el pin es una constante prohibida. Deja jwplc_p (pin) y jwplc_ok (se permite).
+#define JWPLC_PIN_GUARD(pin, fn)                                                                    \
+    constexpr uint64_t jwplc_m = jwplc_pinMask(__FILE__);                                           \
+    static_assert(!(JWPLC_PIN_IS_CONST(pin) && jwplc_isForbiddenGpio((uint16_t)(pin), jwplc_m)),    \
+                  "JWPLC Basic v3: ese GPIO es interno de la placa; use I0_x, Q0_x o AI0_x");       \
+    const uint16_t jwplc_p = (uint16_t)(pin);                                                       \
+    const bool jwplc_ok = !jwplc_isForbiddenGpio(jwplc_p, jwplc_m) || jwplcPinReject(jwplc_p, fn)
+
+// PWM por LEDC: solo la luz de la pantalla y el buzzer, y solo desde el package (el sketch usa JWPLC_Buzzer).
+#define ledcAttach(pin, ...) __extension__({ JWPLC_PIN_GUARD(pin, "ledcAttach()"); jwplc_ok ? ledcAttach((uint8_t)jwplc_p, __VA_ARGS__) : false; })
+#define ledcAttachChannel(pin, ...) __extension__({ JWPLC_PIN_GUARD(pin, "ledcAttachChannel()"); jwplc_ok ? ledcAttachChannel((uint8_t)jwplc_p, __VA_ARGS__) : false; })
+#define ledcWrite(pin, ...) __extension__({ JWPLC_PIN_GUARD(pin, "ledcWrite()"); jwplc_ok ? ledcWrite((uint8_t)jwplc_p, __VA_ARGS__) : false; })
+#define ledcWriteTone(pin, ...) __extension__({ JWPLC_PIN_GUARD(pin, "ledcWriteTone()"); jwplc_ok ? ledcWriteTone((uint8_t)jwplc_p, __VA_ARGS__) : 0u; })
+#define ledcWriteNote(pin, ...) __extension__({ JWPLC_PIN_GUARD(pin, "ledcWriteNote()"); jwplc_ok ? ledcWriteNote((uint8_t)jwplc_p, __VA_ARGS__) : 0u; })
+#define ledcChangeFrequency(pin, ...) __extension__({ JWPLC_PIN_GUARD(pin, "ledcChangeFrequency()"); jwplc_ok ? ledcChangeFrequency((uint8_t)jwplc_p, __VA_ARGS__) : 0u; })
+#define ledcOutputInvert(pin, ...) __extension__({ JWPLC_PIN_GUARD(pin, "ledcOutputInvert()"); jwplc_ok ? ledcOutputInvert((uint8_t)jwplc_p, __VA_ARGS__) : false; })
+#define ledcFade(pin, ...) __extension__({ JWPLC_PIN_GUARD(pin, "ledcFade()"); jwplc_ok ? ledcFade((uint8_t)jwplc_p, __VA_ARGS__) : false; })
+#define ledcDetach(pin) __extension__({ JWPLC_PIN_GUARD(pin, "ledcDetach()"); jwplc_ok ? ledcDetach((uint8_t)jwplc_p) : false; })
+#else
+#define JWPLC_PIN_GUARD(pin, fn)                 \
+    const uint16_t jwplc_p = (uint16_t)(pin);    \
+    const bool jwplc_ok = true
+#endif
+
 #undef pinMode
 #define pinMode(pin, mode)                                                                     \
   __extension__({                                                                              \
+    JWPLC_PIN_GUARD(pin, "pinMode()");                                                         \
     static_assert(!(JWPLC_PIN_IS_CONST(pin) && jwplc_isEnablePinValue((uint16_t)(pin))),       \
                   "JWPLC Basic: GPIO27 es EN_IO (habilita los reles) y lo maneja el core");    \
     static_assert(!(JWPLC_PIN_IS_CONST(pin) && __builtin_constant_p(mode) &&                   \
@@ -212,21 +289,28 @@ constexpr bool jwplc_isEnablePinValue(uint16_t pin)
     static_assert(!(JWPLC_PIN_IS_CONST(pin) && __builtin_constant_p(mode) &&                   \
                     jwplc_isOutputPinValue((uint16_t)(pin)) && (mode) != OUTPUT),              \
                   "JWPLC Basic: Q0_x es una salida; pinMode(Q0_x, INPUT) no se permite");      \
-    jwplc_pinMode((uint16_t)(pin), (mode));                                                    \
+    if (jwplc_ok)                                                                              \
+      jwplc_pinMode(jwplc_p, (mode));                                                          \
   })
 
 #undef digitalWrite
 #define digitalWrite(pin, val)                                                                 \
   __extension__({                                                                              \
+    JWPLC_PIN_GUARD(pin, "digitalWrite()");                                                    \
     static_assert(!(JWPLC_PIN_IS_CONST(pin) && jwplc_isEnablePinValue((uint16_t)(pin))),       \
                   "JWPLC Basic: GPIO27 es EN_IO (habilita los reles) y lo maneja el core");    \
     static_assert(!(JWPLC_PIN_IS_CONST(pin) && jwplc_isInputPinValue((uint16_t)(pin))),        \
                   "JWPLC Basic: I0_x es una entrada; digitalWrite() solo acepta salidas Q0_x"); \
-    jwplc_digitalWrite((uint16_t)(pin), (val));                                                \
+    if (jwplc_ok)                                                                              \
+      jwplc_digitalWrite(jwplc_p, (val));                                                      \
   })
 
 #undef digitalRead
+#if defined(JWPLC_BASIC_V3)
+#define digitalRead(pin) __extension__({ JWPLC_PIN_GUARD(pin, "digitalRead()"); jwplc_ok ? jwplc_digitalRead(jwplc_p) : LOW; })
+#else
 #define digitalRead(pin) jwplc_digitalRead((uint16_t)(pin))
+#endif
 
 #undef digitalReadBlock
 #define digitalReadBlock(pins) \
@@ -243,9 +327,9 @@ constexpr bool jwplc_isEnablePinValue(uint16_t pin)
 // Identidad de fábrica (variante 0/2/4 AI, serie y revisiones de Top y Bottom): JWPLC_Identity.
 #include "peripherals/include/jwplc_identity.h"
 #undef analogRead
-#define analogRead(pin) jwplc_analogRead((uint16_t)(pin))
+#define analogRead(pin) __extension__({ JWPLC_PIN_GUARD(pin, "analogRead()"); (uint16_t)(jwplc_ok ? jwplc_analogRead(jwplc_p) : 0); })
 #undef analogReadMilliVolts
-#define analogReadMilliVolts(pin) jwplc_analogReadMilliVolts((uint16_t)(pin))
+#define analogReadMilliVolts(pin) __extension__({ JWPLC_PIN_GUARD(pin, "analogReadMilliVolts()"); (uint32_t)(jwplc_ok ? jwplc_analogReadMilliVolts(jwplc_p) : 0); })
 #endif
 
 #endif

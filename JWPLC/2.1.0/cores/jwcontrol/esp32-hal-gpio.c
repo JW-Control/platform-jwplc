@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "esp32-hal-gpio.h"
+#include "jwplc_pin_guard.h"
 #include "esp32-hal-periman.h"
 #include "hal/gpio_hal.h"
 #include "soc/soc_caps.h"
@@ -269,10 +270,12 @@ extern void __detachInterrupt(uint8_t pin) {
 }
 
 extern void enableInterrupt(uint8_t pin) {
+  JWPLC_PIN_REJECT(pin, "enableInterrupt()", );
   gpio_intr_enable((gpio_num_t)pin);
 }
 
 extern void disableInterrupt(uint8_t pin) {
+  JWPLC_PIN_REJECT(pin, "disableInterrupt()", );
   gpio_intr_disable((gpio_num_t)pin);
 }
 

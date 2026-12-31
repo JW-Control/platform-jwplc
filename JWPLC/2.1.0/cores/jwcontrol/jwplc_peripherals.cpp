@@ -8,6 +8,7 @@ extern "C"
 #include "jwplc_peripherals.h"
 #include "peripheral-tca6424a.h"
 #include "jwplc_i2c_bridge.h"
+#include "jwplc_spi_bus.h"
 }
 
 // Esta unidad se compila por FQBN en JWPLC Basic Core.
@@ -24,6 +25,7 @@ extern "C" bool jwplcEthernetProfileAvailable(void)
 extern "C" void ARDUINO_ISR_ATTR __pinMode(uint8_t pin, uint8_t mode);
 extern "C" void ARDUINO_ISR_ATTR __digitalWrite(uint8_t pin, uint8_t val);
 extern "C" int ARDUINO_ISR_ATTR __digitalRead(uint8_t pin);
+extern "C" void __attachInterruptArg(uint8_t pin, void (*handler)(void *), void *arg, int mode);
 // Leer una entrada, un botón o una AI desde loop()/loop1() cuenta para el vigilante como «esperando» (v3,
 // main.cpp): un while que espera un sensor sin delay() es normal en Arduino y no debe reiniciar el equipo.
 extern "C" void jwplcLoopYieldHook(void);
@@ -106,6 +108,101 @@ static void jwplc_warnEnablePin(const char *fn)
     (void)fn;
 #endif
 }
+
+#if defined(JWPLC_BASIC_V3)
+// =====================================================
+// Pines internos de la v3 (A22-15, jwplc_pin_guard.h)
+// =====================================================
+extern "C" bool jwplcPinReject(int pin, const char *fn)
+{
+    static volatile uint64_t avisados = 0;
+    const uint64_t bit = 1ULL << (pin & 63);
+    if ((avisados & bit) == 0)
+    {
+        avisados |= bit;
+        ets_printf("\r\n[JWPLC] %s ignorado: el GPIO%d es interno de la placa. Use I0_x, Q0_x o AI0_x.\r\n", fn, pin);
+    }
+    return false;
+}
+
+// El sketch no toma interrupciones de GPIO: estas reemplazan a los alias débiles de esp32-hal-gpio.c. El package llama a
+// __attachInterrupt()/__attachInterruptArg()/__detachInterrupt().
+extern "C" void attachInterrupt(uint8_t pin, void (*)(void), int)
+{
+    jwplcPinReject(pin, "attachInterrupt()");
+}
+
+extern "C" void attachInterruptArg(uint8_t pin, void (*)(void *), void *, int)
+{
+    jwplcPinReject(pin, "attachInterruptArg()");
+}
+
+extern "C" void detachInterrupt(uint8_t pin)
+{
+    jwplcPinReject(pin, "detachInterrupt()");
+}
+
+extern "C" bool jwplcBusPinAllowed(int pin, peripheral_bus_type_t type, int num, const char *fn)
+{
+    if (pin < 0)
+        return true;
+    bool ok = false;
+    switch (type)
+    {
+    case ESP32_BUS_TYPE_INIT:
+    case ESP32_BUS_TYPE_GPIO: // quién lo pide se filtra en Arduino.h
+        ok = true;
+        break;
+    case ESP32_BUS_TYPE_UART_RX: // UART2 = RS-485; UART0/UART1 = JW-Bus
+        ok = pin == (num == 2 ? JWPLC_RS485_RX_PIN : JWPLC_JWBUS_RX_PIN);
+        break;
+    case ESP32_BUS_TYPE_UART_TX:
+        ok = pin == (num == 2 ? JWPLC_RS485_TX_PIN : JWPLC_JWBUS_TX_PIN);
+        break;
+    case ESP32_BUS_TYPE_LEDC:
+        ok = pin == JWPLC_TFT_BL || pin == JWPLC_BUZZER_PIN;
+        break;
+    case ESP32_BUS_TYPE_I2C_MASTER_SDA:
+        ok = pin == JWPLC_I2C_SDA_PIN;
+        break;
+    case ESP32_BUS_TYPE_I2C_MASTER_SCL:
+        ok = pin == JWPLC_I2C_SCL_PIN;
+        break;
+    case ESP32_BUS_TYPE_SPI_MASTER_SCK: // SPI 0 (FSPI) = W5500; SPI 1 (HSPI) = TFT y FRAM
+        ok = pin == (num == 0 ? JWPLC_SPI_SCK : JWPLC_PANEL_SPI_SCK);
+        break;
+    case ESP32_BUS_TYPE_SPI_MASTER_MISO:
+        ok = pin == (num == 0 ? JWPLC_SPI_MISO : JWPLC_PANEL_SPI_MISO);
+        break;
+    case ESP32_BUS_TYPE_SPI_MASTER_MOSI:
+        ok = pin == (num == 0 ? JWPLC_SPI_MOSI : JWPLC_PANEL_SPI_MOSI);
+        break;
+    case ESP32_BUS_TYPE_SPI_MASTER_SS:
+        ok = num == 0 ? pin == JWPLC_ETH_CS : (pin == JWPLC_TFT_CS || pin == JWPLC_FRAM_CS);
+        break;
+    case ESP32_BUS_TYPE_SDMMC_CLK:
+        ok = pin == 16;
+        break;
+    case ESP32_BUS_TYPE_SDMMC_CMD:
+        ok = pin == 17;
+        break;
+    case ESP32_BUS_TYPE_SDMMC_D0:
+        ok = pin == 18;
+        break;
+#if SOC_USB_SERIAL_JTAG_SUPPORTED || SOC_USB_OTG_SUPPORTED // como en esp32-hal-periman.h
+    case ESP32_BUS_TYPE_USB_DM:
+        ok = pin == 19;
+        break;
+    case ESP32_BUS_TYPE_USB_DP:
+        ok = pin == 20;
+        break;
+#endif
+    default: // ADC, táctil, RMT, I2S, sigma-delta, I2C esclavo, CTS/RTS...: ningún pin de la placa
+        break;
+    }
+    return ok || jwplcPinReject(pin, fn);
+}
+#endif
 
 static inline uint8_t jwplc_virtualChannel(uint16_t pin)
 {
@@ -373,6 +470,10 @@ uint8_t jwplc_digitalReadBlock(const uint16_t *pins, uint8_t count)
 
     for (uint8_t i = 0; i < safeCount; i++)
     {
+#if defined(JWPLC_BASIC_V3)
+        if (pins[i] < JWPLC_GPIO_COUNT && !jwplcPinReject(pins[i], "digitalReadBlock()"))
+            continue;
+#endif
         if (jwplc_digitalRead(pins[i]) == HIGH)
         {
             bitmap |= (uint8_t)(1u << i);
@@ -399,6 +500,10 @@ void jwplc_digitalWriteBlock(const uint16_t *pins, uint8_t count, uint8_t bitmap
 
     for (uint8_t i = 0; i < safeCount; i++)
     {
+#if defined(JWPLC_BASIC_V3)
+        if (pins[i] < JWPLC_GPIO_COUNT && !jwplcPinReject(pins[i], "digitalWriteBlock()"))
+            continue;
+#endif
         jwplc_digitalWrite(pins[i], (bitmap & (uint8_t)(1u << i)) ? HIGH : LOW);
     }
 }
@@ -535,7 +640,7 @@ void jwplcSystemPrepareInputInterrupt(void)
     const UBaseType_t priority = uxTaskPriorityGet(nullptr);
     vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
     vTaskDelay(1);
-    attachInterruptArg(JWPLC_TCA_INT_PIN, jwplc_onInputInterrupt, nullptr, FALLING);
+    __attachInterruptArg(JWPLC_TCA_INT_PIN, jwplc_onInputInterrupt, nullptr, FALLING);
     vTaskPrioritySet(nullptr, priority);
 }
 #endif
@@ -735,6 +840,11 @@ void jwplc_pinMode(uint16_t pin, uint8_t mode)
         return;
     }
 
+#if defined(JWPLC_BASIC_V3)
+    // AI0_x (0x48xx) y cualquier otro número: al recortarlo a 8 bits caería en un GPIO de la placa (AI0_1 -> GPIO1).
+    if (pin >= JWPLC_GPIO_COUNT)
+        return;
+#endif
     __pinMode((uint8_t)pin, mode);
 }
 
@@ -812,6 +922,10 @@ void jwplc_digitalWrite(uint16_t pin, uint8_t val)
         return;
     }
 
+#if defined(JWPLC_BASIC_V3)
+    if (pin >= JWPLC_GPIO_COUNT)
+        return;
+#endif
     __digitalWrite((uint8_t)pin, val);
 }
 
@@ -843,5 +957,9 @@ int jwplc_digitalRead(uint16_t pin)
         return LOW;
     }
 
+#if defined(JWPLC_BASIC_V3)
+    if (pin >= JWPLC_GPIO_COUNT)
+        return LOW;
+#endif
     return __digitalRead((uint8_t)pin);
 }

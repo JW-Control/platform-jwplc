@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "esp32-hal-uart.h"
+#include "jwplc_pin_guard.h"
 
 #if SOC_UART_SUPPORTED
 #include "esp32-hal.h"
@@ -770,6 +771,10 @@ static bool _uartDetachConflictingPin(int8_t pin, uint8_t target_uart_num, const
 }
 
 bool uartSetPins(uint8_t uart_num, int8_t rxPin, int8_t txPin, int8_t ctsPin, int8_t rtsPin) {
+  JWPLC_BUS_PIN_CHECK(rxPin, ESP32_BUS_TYPE_UART_RX, uart_num, "Serial.setPins()", false);
+  JWPLC_BUS_PIN_CHECK(txPin, ESP32_BUS_TYPE_UART_TX, uart_num, "Serial.setPins()", false);
+  JWPLC_BUS_PIN_CHECK(ctsPin, ESP32_BUS_TYPE_UART_CTS, uart_num, "Serial.setPins()", false);
+  JWPLC_BUS_PIN_CHECK(rtsPin, ESP32_BUS_TYPE_UART_RTS, uart_num, "Serial.setPins()", false);
   // check uart_num and pins
   if (!_uartValidatePins(uart_num, rxPin, txPin, ctsPin, rtsPin)) {
     return false;  // failed to set pins
@@ -970,6 +975,8 @@ uart_t *uartBegin(
   uint8_t uart_nr, uint32_t baudrate, uint32_t config, int8_t rxPin, int8_t txPin, uint32_t rx_buffer_size, uint32_t tx_buffer_size, bool inverted,
   uint8_t rxfifo_full_thrhd
 ) {
+  JWPLC_BUS_PIN_CHECK(rxPin, ESP32_BUS_TYPE_UART_RX, uart_nr, "Serial.begin()", NULL);
+  JWPLC_BUS_PIN_CHECK(txPin, ESP32_BUS_TYPE_UART_TX, uart_nr, "Serial.begin()", NULL);
   log_v("UART%u baud(%" PRIu32 ") Mode(0x%" PRIx32 ") rxPin(%d) txPin(%d)", uart_nr, baudrate, config, rxPin, txPin);
 
   // check uart_nr, rx and tx pins, if necessary log error message and return a valid value
