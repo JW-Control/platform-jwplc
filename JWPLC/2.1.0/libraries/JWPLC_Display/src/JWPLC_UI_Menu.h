@@ -115,6 +115,7 @@ struct JWPLC_UIMenuNode
     uint8_t discardConfirmId = 0xFFU; // SUBMENU: confirmación «¿Descartar cambios?» al salir con borrador
     const uint8_t *tone = nullptr;    // color del valor: JWPLC_UI_MENU_TONE_*
     const float *emptyStart = nullptr; // valor vacío (NAN): se ve «---» y se empieza a editar desde aquí
+    bool digitEdit = false; // EDIT_NUM con float: izquierda/derecha eligen la cifra y arriba/abajo la cambian (min >= 0)
 };
 
 // Color del valor de una fila en el estilo BAR (lo elige quien llena la variable de tono).
@@ -465,6 +466,14 @@ inline JWPLC_UIMenuNode JWPLC_UIMenuNodeLRStep(
     uint16_t lrStep)
 {
     node.lrStep = lrStep;
+    return node;
+}
+
+// Para valores medidos con varios decimales: se escriben cifra por cifra en vez de por pasos.
+inline JWPLC_UIMenuNode JWPLC_UIMenuNodeDigits(
+    JWPLC_UIMenuNode node)
+{
+    node.digitEdit = true;
     return node;
 }
 

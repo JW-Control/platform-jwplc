@@ -54,6 +54,7 @@ namespace
         CONFIRM_CAL_SAVE,
         CONFIRM_CAL_FACTORY,
         CONFIRM_AIF_SAVE,
+        CONFIRM_SHUNT_SAVE,
         CONFIRM_DISCARD,
         CONFIRM_STOP,
         CONFIRM_SD_FORMAT,
@@ -227,7 +228,11 @@ namespace
     float dCalPoint[CAL_N];        // lo que muestra cada fila: valor registrado o el nominal
     uint8_t tCalPoint[CAL_N];
     char calPrefix[CAL_N][4];      // «OK » en los puntos registrados
-    char sCalShunt[12] = "";
+    char sCalShunt[24] = "";
+    float dShunt = 500.0f; // de la entrada elegida; se guarda aparte de los puntos
+    bool shuntDirty = false;
+    bool shuntEdit = false;
+    bool shuntFixed = false;
     bool calDirty = false;
 #endif
 
@@ -367,6 +372,8 @@ namespace
         SY_CAL_TPL_V,
         SY_CAL_TPL_MA,
         SY_CAL_SHUNT,
+        SY_CAL_SHUNT_FIX,
+        SY_CAL_SHUNT_SAVE,
 #endif
         SY_CAL_STATE,
         SY_CAL_READ,
@@ -601,9 +608,12 @@ namespace
 
     BUILD_STEP void buildSysCal()
     {
-        sysNodes[SY_CAL] = section(SY_AI, "CALIBRAR", calInTitle);
+        sysNodes[SY_CAL] = section(SY_AI, "CALIBRAR", calInTitle, &shuntDirty);
         sysNodes[SY_CAL_KIND] = JWPLC_UIMenuEditEnum(SY_CAL, "SEÑAL", &dCalKind, CAL_KINDS, 2);
-        sysNodes[SY_CAL_SHUNT] = JWPLC_UIMenuNodeShowIf(text(SY_CAL, "SHUNT", sCalShunt), &calIsMa, true);
+        sysNodes[SY_CAL_SHUNT] = JWPLC_UIMenuNodeShowIf(
+            JWPLC_UIMenuNodeDigits(prot(JWPLC_UIMenuEditNum(SY_CAL, "SHUNT", &dShunt, 10.0f, 999.999f, 0.001f, 3, "ohm"))), &shuntEdit, true);
+        sysNodes[SY_CAL_SHUNT_FIX] = JWPLC_UIMenuNodeShowIf(text(SY_CAL, "SHUNT", sCalShunt), &shuntFixed, true);
+        sysNodes[SY_CAL_SHUNT_SAVE] = JWPLC_UIMenuNodeShowIf(saveRow(SY_CAL, "GUARDAR SHUNT", &shuntDirty, CONFIRM_SHUNT_SAVE), &shuntDirty, true);
         sysNodes[SY_CAL_TPL_V] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuEditEnum(SY_CAL, "PLANTILLA", &dCalTpl, CAL_TPL_NAMES[0], 5), &calIsMa, false);
         sysNodes[SY_CAL_TPL_MA] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuEditEnum(SY_CAL, "PLANTILLA", &dCalTpl, CAL_TPL_NAMES[1], 4), &calIsMa, true);
         sysNodes[SY_CAL_PTS] = prot(section(SY_CAL, "PUNTOS", calTitle, &calDirty));
@@ -789,6 +799,22 @@ namespace
         return calDraft[dCalCh & 3][dCalKind & 1];
     }
 
+    void loadShuntDraft()
+    {
+        dShunt = JWPLC_AI.shunt((uint16_t)(AI0_0 + dCalCh));
+    }
+
+    // Después de cambiar la entrada, la señal o el valor.
+    void updateShunt()
+    {
+        const float now = JWPLC_AI.shunt((uint16_t)(AI0_0 + dCalCh));
+        const bool fixed = jwplcAnalogShuntFixed((uint8_t)dCalCh);
+        shuntFixed = calIsMa && fixed;
+        shuntEdit = calIsMa && !fixed;
+        shuntDirty = !fixed && lroundf(dShunt * 1000.0f) != lroundf(now * 1000.0f);
+        snprintf(sCalShunt, sizeof(sCalShunt), "%.3f (PROGRAMA)", (double)now);
+    }
+
     bool calShuntChanged(const JWPLC_AICalTable &t)
     {
         return dCalKind == JWPLC_AI_CAL_MA && t.mask != 0 && t.shunt != jwplcAnalogShunt((uint8_t)dCalCh);
@@ -913,6 +939,7 @@ namespace
         dCalCh = ch & 3;
         dCalKind = JWPLC_AI.mode((uint16_t)dCalCh) == AI_0_10V ? JWPLC_AI_CAL_V : JWPLC_AI_CAL_MA;
         tplFromTable();
+        loadShuntDraft();
         showCalPoints();
     }
 
@@ -949,6 +976,8 @@ namespace
     const char *captureCalPoint(uint8_t i)
     {
         int32_t uv = 0, pp = 0;
+        if (calIsMa && shuntDirty)
+            return "GUARDE ANTES EL SHUNT";
         if (!JWPLC_AI.present())
             return "NO RESPONDE EL MODULO ANALOGICO";
         if (!jwplcAnalogCalSample((uint8_t)dCalCh, &uv, &pp))
@@ -992,7 +1021,7 @@ namespace
         uint8_t n = 0;
         for (uint8_t i = 0; i < CAL_N; ++i)
             n += (t.mask >> i) & 1u;
-        snprintf(sCalShunt, sizeof(sCalShunt), "%u ohm", (unsigned)shunt);
+        updateShunt();
         JWPLC_AICalTable inUse = calSorted(t); // con la que se muestra LECTURA
         if (n == 0)
         {
@@ -1033,8 +1062,14 @@ namespace
             tCalRead = JWPLC_UI_MENU_TONE_MUTED;
             return;
         }
-        uv = jwplcAnalogCalApply(&inUse, (uint8_t)dCalKind, shunt, uv);
-        const float v = calIsMa ? uv / 1000.0f / (float)(shunt ? shunt : 500) : uv / 1000000.0f;
+        float v;
+        if (calIsMa && (jwplcAnalogCalCount(&inUse) < JWPLC_AI_CAL_MIN_POINTS || inUse.shunt != shunt))
+            v = jwplcAnalogShuntMilliamps((uint8_t)dCalCh, uv); // sin tabla que valga: el shunt exacto, como la lee el programa
+        else
+        {
+            uv = jwplcAnalogCalApply(&inUse, (uint8_t)dCalKind, shunt, uv);
+            v = calIsMa ? uv / 1000.0f / (float)shunt : uv / 1000000.0f;
+        }
         calNow = v;
         snprintf(sCalRead, sizeof(sCalRead), "%.3f %s", (double)v, calIsMa ? "mA" : "V");
         tCalRead = pp > CAL_NOISE_UV ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_NORMAL; // ámbar: aún inestable
@@ -1122,6 +1157,7 @@ namespace
 #if defined(JWPLC_BASIC_V3)
         updateAif();
         updateUsb();
+        updateShunt();
         calDirty = false;
         for (uint8_t c = 0; c < 4; ++c)
             for (uint8_t k = 0; k < 2; ++k)
@@ -1565,6 +1601,18 @@ namespace
             t->note = "SIN REINICIAR EL PLC";
             break;
         }
+        case CONFIRM_SHUNT_SAVE:
+        {
+            t->question = "GUARDAR SHUNT?";
+            snprintf(cLine1, sizeof(cLine1), "%s  %.3f > %.3f", CAL_INPUTS[dCalCh & 3],
+                     (double)JWPLC_AI.shunt((uint16_t)(AI0_0 + dCalCh)), (double)dShunt);
+            JWPLC_AICalTable saved;
+            jwplcAnalogCalGet((uint8_t)dCalCh, JWPLC_AI_CAL_MA, &saved);
+            strcpy(cLine2, saved.mask != 0 && saved.shunt != (uint16_t)lroundf(dShunt) ? "DEBE RECALIBRAR LOS mA" : "SE APLICA AL INSTANTE");
+            t->verb = "GUARDAR";
+            t->note = "SIN REINICIAR EL PLC";
+            break;
+        }
         case CONFIRM_CAL_SAVE:
         {
             uint8_t used = 0;
@@ -1855,6 +1903,20 @@ namespace
             }
             else if (node == SY_AI)
                 loadAifDraft();
+            else if (node == SY_CAL_SHUNT_SAVE)
+            {
+                const bool ok = jwplcAnalogShuntSave((uint8_t)dCalCh, lroundf(dShunt * 1000.0f) / 1000.0f);
+                if (ok)
+                    loadShuntDraft();
+                showCalPoints();
+                updateCal();
+                JWPLC_Display.systemNotice("SHUNT", ok ? "GUARDADO" : "NO SE PUDO GUARDAR", ok ? 1500 : 3000);
+            }
+            else if (node == SY_CAL) // salió descartando el shunt
+            {
+                loadShuntDraft();
+                updateShunt();
+            }
             else if (node == SY_CAL_PTS) // salió descartando
             {
                 loadCalDraft();

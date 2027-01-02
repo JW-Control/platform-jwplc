@@ -461,6 +461,39 @@ namespace
         }
     }
 
+    bool editsDigits(const JWPLC_UIMenuNode &node)
+    {
+        return node.digitEdit && node.type == JWPLC_UI_MENU_EDIT_NUM && node.kind == JWPLC_UI_MENU_VALUE_FLOAT;
+    }
+
+    uint8_t integerDigits(const JWPLC_UIMenuNode &node)
+    {
+        uint8_t n = 1;
+        for (uint32_t v = (uint32_t)node.max; v >= 10; v /= 10)
+            ++n;
+        return n;
+    }
+
+    uint32_t power10(uint8_t n)
+    {
+        uint32_t p = 1;
+        while (n-- > 0)
+            p *= 10;
+        return p;
+    }
+
+    // «4[9]4.700 ohm»: todas las cifras, con la que se está cambiando entre corchetes.
+    void formatDigits(const MenuRuntime &m, const JWPLC_UIMenuNode &node, char *out, size_t size)
+    {
+        char digits[20];
+        const uint8_t ints = integerDigits(node);
+        snprintf(digits, sizeof(digits), "%0*.*f", (int)(ints + (node.decimals ? node.decimals + 1 : 0)), (int)node.decimals,
+                 (double)m.editFloat);
+        const uint8_t at = m.editCursor < ints ? m.editCursor : (uint8_t)(m.editCursor + 1); // salta el punto
+        const bool unit = node.unit != nullptr && node.unit[0] != '\0';
+        snprintf(out, size, "%.*s[%c]%s%s%s", (int)at, digits, digits[at], digits + at + 1, unit ? " " : "", unit ? node.unit : "");
+    }
+
     void formatNode(const MenuRuntime &m, const JWPLC_UIMenuNode &node, bool editingRow, char *out, size_t size)
     {
         out[0] = '\0';
@@ -541,7 +574,9 @@ namespace
             return;
         }
 
-        if (editingRow)
+        if (editingRow && editsDigits(node))
+            formatDigits(m, node, out, size);
+        else if (editingRow)
             formatNumber(node, m.editFloat, m.editInt, out, size);
         else
             formatNumber(node, readValue(node), (node.kind == JWPLC_UI_MENU_VALUE_INT32 && node.value != nullptr)
@@ -679,6 +714,8 @@ namespace
                 m.editFloat = node.emptyStart != nullptr ? *node.emptyStart : node.min;
                 m.editFloat = m.editFloat < node.min ? node.min : (m.editFloat > node.max ? node.max : m.editFloat);
             }
+        if (editsDigits(node))
+            m.editCursor = (uint8_t)(integerDigits(node) - 1); // unidades
         markRow(m, pos);
     }
 
@@ -1006,6 +1043,34 @@ namespace
                 markRow(m, pos);
             }
             return lr || ud || left > 0 || right > 0;
+        }
+
+        if (editsDigits(node))
+        {
+            const uint8_t last = (uint8_t)(integerDigits(node) + node.decimals - 1);
+            uint8_t cursor = m.editCursor;
+            for (uint8_t i = 0; i < left && cursor > 0; ++i)
+                cursor--;
+            for (uint8_t i = 0; i < right && cursor < last; ++i)
+                cursor++;
+
+            const float scale = (float)power10(node.decimals);
+            const uint32_t lo = (uint32_t)lroundf(node.min * scale);
+            const uint32_t hi = (uint32_t)lroundf(node.max * scale);
+            const uint32_t v = (uint32_t)lroundf(m.editFloat * scale);
+            const uint32_t place = power10((uint8_t)(last - cursor));
+            uint32_t q = v / place;
+            const bool ud = JWPLC_Buttons.applyAxis(&q, 0, hi / place, BTN_DOWN, BTN_UP, false, false);
+            if (ud)
+            {
+                const uint32_t next = q * place + v % place;
+                m.editFloat = (float)(next < lo ? lo : (next > hi ? hi : next)) / scale;
+            }
+            const bool changed = ud || cursor != m.editCursor;
+            m.editCursor = cursor;
+            if (changed)
+                markRow(m, pos);
+            return changed || left > 0 || right > 0;
         }
 
         const uint32_t maxIdx = stepCount(node);
@@ -1402,7 +1467,7 @@ namespace
         char value[32];
         formatNode(m, node, editingRow, value, sizeof(value));
         if (editingRow && node.kind != JWPLC_UI_MENU_VALUE_BOOL &&
-            node.type != JWPLC_UI_MENU_EDIT_IP && node.type != JWPLC_UI_MENU_EDIT_PIN)
+            node.type != JWPLC_UI_MENU_EDIT_IP && node.type != JWPLC_UI_MENU_EDIT_PIN && !editsDigits(node))
         {
             char framed[34];
             snprintf(framed, sizeof(framed), "<%s>", value);
@@ -1936,7 +2001,7 @@ namespace
         {
             formatNode(m, node, editingRow, raw, sizeof(raw));
             if (editingRow && node.type != JWPLC_UI_MENU_EDIT_IP && node.type != JWPLC_UI_MENU_EDIT_PIN &&
-                node.kind != JWPLC_UI_MENU_VALUE_BOOL)
+                node.kind != JWPLC_UI_MENU_VALUE_BOOL && !editsDigits(node))
             {
                 char framed[40];
                 snprintf(framed, sizeof(framed), "<%s>", raw);

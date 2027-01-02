@@ -4,6 +4,7 @@ Pedido del propietario: calibrar cada entrada desde el propio equipo, llenando s
 
 ```text
 A22_5_CALCULO_HOST=PASS       (0, 1, 2 y 3 puntos; 24 mA; otro shunt; cero negativo)
+A22_5_SHUNT_CONFIG=PASS_SIM     (guarda, sobrevive al reinicio, por entrada, fijo por programa, descartar, recalibrar; falta placa)
 A22_5_CONFIG_SIMULADOR=PASS   (registrar, rechazar, guardar, descartar, reiniciar y conservar)
 A22_5_COMPILA_V3_V2=PASS
 A22_5_FABRICA_SIMULADOR=PASS  (fijar, calibrar encima, volver a fábrica y reiniciar)
@@ -46,6 +47,12 @@ los puntos no corresponden a la plantilla anotada (tabla cargada por el grabador
   120 kΩ** (antes no se compensaba: con 500 Ω leía 0,4 % de menos). Medir el shunt antes de conectarlo al borne.
   El ADS1115 queda siempre en ±2,048 V (antes ±1,024 V con shunt < 300 Ω): con otra ganancia la tabla de tensión no
   valdría para 250 Ω. Con 250 Ω, 20 mA = 0,83 V en el ADC, ~13 600 cuentas (1,5 µA por cuenta).
+- **Shunt editable en CONFIG** (pedido del propietario, 02/01/2027). En CALIBRAR con señal en mA, la fila SHUNT se escribe
+  cifra por cifra (◄ ► eligen la cifra, ▲ ▼ la cambian), de 10 a 999,999 Ω con 3 decimales, uno por entrada. Se guarda con
+  «GUARDAR SHUNT» en NVS «jwai»/«shunt», clave aparte: «cfg» y «jwcal» no cambian de formato. Si el programa llama a
+  `JWPLC_AI.shunt()`, manda el programa y la fila queda fija con «(PROGRAMA)». Si cambia el valor redondeado, la tabla de mA
+  deja de valer: la confirmación avisa «DEBE RECALIBRAR LOS mA» y ESTADO muestra «ERA xxx ohm». Con el shunt sin guardar no
+  se capturan puntos.
 
 Se aplica a `volts()`, `milliamps()`, `value()`, `read()`, `fault()` y `analogRead(AI0_x)`. `JWPLC_AI.calibrated(AI0_1)` dice si
 la entrada tiene calibración vigente.

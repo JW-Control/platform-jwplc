@@ -479,6 +479,9 @@ float presion = JWPLC_AI.value(AI0_1);
 uint8_t falla = JWPLC_AI.fault(AI0_1);  // AI_OK, AI_NO_MODULE, AI_OPEN_LOOP o AI_OVERRANGE
 ```
 
+- `JWPLC_AI.shunt()` es opcional: el shunt de cada entrada también se escribe en CONFIG › AJUSTES DEL PLC › ENTRADAS
+  ANALOGICAS › CALIBRAR (señal en mA), con 3 decimales, y queda guardado en el equipo. Si el programa lo fija, manda el
+  programa y CONFIG lo muestra como `(PROGRAMA)`. `JWPLC_AI.shunt(AI0_1)` devuelve el valor en uso.
 - Las entradas necesitan los 24 V del equipo. Solo con el cable USB dan `AI_NO_MODULE` y la pantalla muestra `---`; al
   conectar los 24 V aparecen solas, sin reiniciar.
 - En la pantalla de inicio, el valor pasa a amarillo desde 10,5 V o 20,2 mA (aviso) y a rojo desde 12 V o 20,5 mA

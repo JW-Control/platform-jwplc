@@ -88,6 +88,11 @@ void jwplcAnalogConfigGet(JWPLC_AIConfig *out);
 bool jwplcAnalogConfigSave(const JWPLC_AIConfig *cfg);
 bool jwplcAnalogMainsFixed(void);
 bool jwplcAnalogFilterFixed(uint8_t channel);
+// Shunt de una entrada en Ω (el vigente lo da JWPLC_AI.shunt()): guardarlo («jwai», clave «shunt») y si lo fijó el programa.
+bool jwplcAnalogShuntSave(uint8_t channel, float ohm);
+bool jwplcAnalogShuntFixed(uint8_t channel);
+// mA que da una tensión del borne sin tabla de corriente: calibración de tensión y el shunt exacto, como los lee el programa.
+float jwplcAnalogShuntMilliamps(uint8_t channel, int32_t uv);
 
 // Uso interno de CONFIG (JWPLC_SysScreen).
 // Media y variación pico a pico (µV del borne, sin corregir) de los últimos 640 ms. false si faltan muestras.
@@ -134,7 +139,8 @@ public:
     void mode(uint16_t entrada, uint8_t modo);
     uint8_t mode(uint16_t entrada);        // modo configurado (AI_0_10V por defecto)
     // Shunt de corriente en Ω: AI_SHUNT_250, AI_SHUNT_500 o el valor medido con el multímetro (p. ej. 249.6).
-    void shunt(uint16_t entrada, float ohm);
+    void shunt(uint16_t entrada, float ohm);        // si el programa lo fija, CONFIG no lo cambia
+    float shunt(uint16_t entrada);                  // el vigente (500 si nadie lo cambió)
     void filter(uint16_t entrada, uint8_t filtro);  // si el programa lo fija, CONFIG no lo cambia
     uint8_t filter(uint16_t entrada);
     void mains(uint8_t red);                        // AI_MAINS_60HZ, AI_MAINS_50HZ o AI_MAINS_FAST, para todas las entradas
