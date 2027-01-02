@@ -1035,7 +1035,8 @@ namespace JWPLCIdleScreen
             (rtc->month != g_lastRtcMonth) ||
             (rtc->year != g_lastRtcYear);
 
-        if (!ALTO_240 && strcmp(g_panel.sdNote, g_lastSdNote) != 0)
+        const bool noteChanged = !ALTO_240 && strcmp(g_panel.sdNote, g_lastSdNote) != 0;
+        if (noteChanged)
         {
             strcpy(g_lastSdNote, g_panel.sdNote);
             dateChanged = true;
@@ -1136,7 +1137,7 @@ namespace JWPLCIdleScreen
 
             const bool note = !ALTO_240 && g_panel.sdNote[0] != '\0';
             tft->setTextSize(1);
-            if (!ALTO_240) // el aviso es más largo que la fecha
+            if (noteChanged) // el aviso es más largo que la fecha
                 tft->fillRect(RTC_DATE_X, RTC_DATE_Y, LEFT_DIV_X - RTC_DATE_X - 2, 8, C_BG);
             tft->setTextColor(note ? C_SD_NOTE : ALTO_240 ? C_SECONDARY : C_TEXT, C_BG);
             tft->setCursor(RTC_DATE_X, RTC_DATE_Y);

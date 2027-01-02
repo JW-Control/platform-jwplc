@@ -433,10 +433,13 @@ namespace
         return JWPLC_UIMenuBarStyle(m, "CONFIG");
     }
 
-    void buildPages()
-    {
-        const uint8_t R = JWPLC_UI_MENU_ROOT;
+    // Cada fila pasa por copias temporales de JWPLC_UIMenuNode y el compilador no reutiliza su sitio: en una sola función eran
+    // más de 6 KB de pila y desbordaban loopTask (8 KB) al arrancar. Por eso va por partes y ninguna se integra en otra.
+#define BUILD_STEP __attribute__((noinline))
+    constexpr uint8_t R = JWPLC_UI_MENU_ROOT;
 
+    BUILD_STEP void buildRoot()
+    {
         // Raíz: cuatro categorías con descripción.
         const char *const descs[ROOT_COUNT] = {"ESTADO, CICLO, EVENTOS, MEMORIA, MICROSD",
                                                "DIRECCION IP, DHCP, MASCARA Y MAC",
@@ -450,7 +453,10 @@ namespace
                                                ROOT_COUNT, 0, 2, false);
             pages[PAGE_ROOT] = JWPLC_UIMenuBarStyle(m, nullptr, "MENU PRINCIPAL");
         }
+    }
 
+    BUILD_STEP void buildDiag()
+    {
         // DIAGNOSTICO
         diagNodes[DG_PLC] = section(R, "ESTADO DEL PLC", "PLC");
         diagNodes[DG_PLC_MODE] = text(DG_PLC, "MODO", sMode, &tMode);
@@ -473,6 +479,10 @@ namespace
             sEvtShow[i] = (i == 0);
             diagNodes[DG_EVT_FIRST + i] = JWPLC_UIMenuNodeShowIf(text(DG_EVT, sEvtTime[i], sEvtText[i]), &sEvtShow[i], true);
         }
+    }
+
+    BUILD_STEP void buildDiagMemory()
+    {
         diagNodes[DG_MEM] = section(R, "MEMORIA", "MEMORIA");
         diagNodes[DG_MEM_PCT] = text(DG_MEM, "HEAP USADO", sHeapPct);
         diagNodes[DG_MEM_USE] = text(DG_MEM, "USO/TOTAL", sHeapUse);
@@ -488,7 +498,10 @@ namespace
         diagNodes[DG_SD_FORMAT] = JWPLC_UIMenuNodeShowIf(
             prot(JWPLC_UIMenuAction(DG_SD, "FORMATEAR TARJETA"), CONFIRM_SD_FORMAT), &sSdCanFormat, true);
         pages[PAGE_DIAG] = page(0xE1, PAGE_NAMES[PAGE_DIAG], diagNodes, DG_COUNT);
+    }
 
+    BUILD_STEP void buildNet()
+    {
         // RED ETHERNET
         redNodes[RD_ACT] = section(R, "VER IP Y RED ACTIVA", "RED ACTIVA");
         redNodes[RD_ACT_ORIGIN] = text(RD_ACT, "ORIGEN", sNetOrigin);
@@ -512,7 +525,10 @@ namespace
         redNodes[RD_MAC_BASE] = text(RD_MAC, "BASE", sMacBase);
         redNodes[RD_PROJECT] = prot(JWPLC_UIMenuAction(R, "USAR RED DEL PROYECTO"), CONFIRM_RED_PROJECT);
         pages[PAGE_RED] = page(0xE2, PAGE_NAMES[PAGE_RED], redNodes, RD_COUNT);
+    }
 
+    BUILD_STEP void buildBus()
+    {
         // BUS Y EXPANSIONES
         busNodes[BS_PORT] = section(R, "ESTADO DEL BUS", "ESTADO DEL BUS");
         busNodes[BS_PORT_PROTO] = text(BS_PORT, "PROTOCOLO", sBusProto);
@@ -534,7 +550,10 @@ namespace
         busNodes[BS_PROJECT] = JWPLC_UIMenuNodeShowIf(
             prot(JWPLC_UIMenuAction(R, "USAR RTU DEL PROYECTO"), CONFIRM_RTU_PROJECT), &notJwBus, true);
         pages[PAGE_BUS] = page(0xE3, PAGE_NAMES[PAGE_BUS], busNodes, BS_COUNT);
+    }
 
+    BUILD_STEP void buildSysDisplay()
+    {
         // AJUSTES DEL PLC
         sysNodes[SY_LCD] = section(R, "PANTALLA Y BRILLO", "PANTALLA", &lcdDirty);
         sysNodes[SY_LCD_BRIGHT] = JWPLC_UIMenuNodeShowIf(
@@ -545,6 +564,10 @@ namespace
             prot(JWPLC_UIMenuEditEnum(SY_LCD, "APAGAR", &dOff, TIME_TEXTS, TIME_COUNT)), &hasBacklight, true);
         sysNodes[SY_LCD_IDLE] = prot(JWPLC_UIMenuEditEnum(SY_LCD, "RETORNO IDLE", &dIdle, TIME_TEXTS, TIME_COUNT));
         sysNodes[SY_LCD_SAVE] = saveRow(SY_LCD, "GUARDAR", &lcdDirty, CONFIRM_LCD_SAVE);
+    }
+
+    BUILD_STEP void buildSysClock()
+    {
         sysNodes[SY_RTC] = section(R, "FECHA Y HORA", nullptr, &rtcDirty);
         sysNodes[SY_RTC_YEAR] = JWPLC_UIMenuNodeLRStep(prot(JWPLC_UIMenuEditNum(SY_RTC, "AÑO", &dYear, 2000, 2099, 1)), 10);
         sysNodes[SY_RTC_MONTH] = num2(SY_RTC, "MES", &dMonth, 1, 12);
@@ -553,7 +576,11 @@ namespace
         sysNodes[SY_RTC_MIN] = num2(SY_RTC, "MINUTO", &dMinute, 0, 59);
         sysNodes[SY_RTC_SEC] = num2(SY_RTC, "SEGUNDO", &dSecond, 0, 59);
         sysNodes[SY_RTC_SAVE] = saveRow(SY_RTC, "GUARDAR", &rtcDirty, CONFIRM_RTC_SAVE);
+    }
+
 #if defined(JWPLC_BASIC_V3)
+    BUILD_STEP void buildSysAnalog()
+    {
         // Variante de la placa (A22_10): con 2 AI solo se ofrecen AI0.0 y AI0.1; sin AI la sección no aparece.
         const uint8_t aiN = jwplcIdentityAnalogInputs() > 4 ? 4 : jwplcIdentityAnalogInputs();
         calHasAi = aiN > 0;
@@ -570,6 +597,10 @@ namespace
             prot(JWPLC_UIMenuEditEnum(SY_AI, "RED (TODAS)", &dAifMains, AIF_MAINS, 3)), &aifMainsEdit, true);
         sysNodes[SY_AIF_MAINS_FIX] = JWPLC_UIMenuNodeShowIf(text(SY_AI, "RED", sAifMains), &aifMainsFixed, true);
         sysNodes[SY_AIF_SAVE] = saveRow(SY_AI, "GUARDAR", &aifDirty, CONFIRM_AIF_SAVE);
+    }
+
+    BUILD_STEP void buildSysCal()
+    {
         sysNodes[SY_CAL] = section(SY_AI, "CALIBRAR", calInTitle);
         sysNodes[SY_CAL_KIND] = JWPLC_UIMenuEditEnum(SY_CAL, "SEÑAL", &dCalKind, CAL_KINDS, 2);
         sysNodes[SY_CAL_SHUNT] = JWPLC_UIMenuNodeShowIf(text(SY_CAL, "SHUNT", sCalShunt), &calIsMa, true);
@@ -578,6 +609,10 @@ namespace
         sysNodes[SY_CAL_PTS] = prot(section(SY_CAL, "PUNTOS", calTitle, &calDirty));
         sysNodes[SY_CAL_PSTATE] = text(SY_CAL_PTS, "ESTADO", sCalState, &tCalState);
         sysNodes[SY_CAL_PREAD] = text(SY_CAL_PTS, "LECTURA", sCalRead, &tCalRead);
+    }
+
+    BUILD_STEP void buildSysCalPoints()
+    {
         for (uint8_t i = 0; i < CAL_N; ++i)
         {
             JWPLC_UIMenuNode n = JWPLC_UIMenuEditNum(SY_CAL_PTS, calLabel[i], &dCalPoint[i], 0.0f, 10.0f, 0.001f);
@@ -590,7 +625,12 @@ namespace
         sysNodes[SY_CAL_ADD] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuNodeFormat(JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(SY_CAL_PTS, "AÑADIR PUNTO"), "AÑADIR"), "+"), &calCanAdd, true);
         sysNodes[SY_CAL_SAVE] = saveRow(SY_CAL_PTS, "GUARDAR", &calDirty, CONFIRM_CAL_SAVE);
         sysNodes[SY_CAL_FACTORY] = prot(JWPLC_UIMenuAction(SY_CAL, "VALOR DE FABRICA"), CONFIRM_CAL_FACTORY);
-#else
+    }
+#endif
+
+    BUILD_STEP void buildSysRest()
+    {
+#if !defined(JWPLC_BASIC_V3)
         sysNodes[SY_CAL] = section(R, "ENTRADAS ANALOGICAS", "ANALOGICAS");
 #endif
         sysNodes[SY_CAL_STATE] = text(SY_CAL, "ESTADO", sCalState, &tCalState);
@@ -610,6 +650,24 @@ namespace
         sysNodes[SY_PIN] = prot(JWPLC_UIMenuEditPin(PIN_PARENT, "CAMBIAR PIN", newPin, 4), CONFIRM_PIN);
         pages[PAGE_SYS] = page(0xE4, PAGE_NAMES[PAGE_SYS], sysNodes, SY_COUNT);
     }
+
+    void buildPages()
+    {
+        buildRoot();
+        buildDiag();
+        buildDiagMemory();
+        buildNet();
+        buildBus();
+        buildSysDisplay();
+        buildSysClock();
+#if defined(JWPLC_BASIC_V3)
+        buildSysAnalog();
+        buildSysCal();
+        buildSysCalPoints();
+#endif
+        buildSysRest();
+    }
+#undef BUILD_STEP
 
     bool checkPin(const char *pin)
     {
