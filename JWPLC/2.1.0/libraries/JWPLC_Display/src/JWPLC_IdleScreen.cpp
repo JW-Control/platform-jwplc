@@ -577,21 +577,9 @@ namespace JWPLCIdleScreen
     // Valor con coma decimal, la milésima aparte (se dibuja en letra ×1: así caben 10 V y más) y la unidad (V o mA, según el modo del canal). Distingue:
     //   lectura ausente (sin Bottom o sin muestras): «---» en gris y sin barra;
     //   error detectado: valor en rojo y «ABR» (lazo abierto) o «ALT» (sobre rango) en lugar de la unidad;
-    //   aviso: desde 10,5 V o 20,2 mA y aún sin falla: valor en amarillo y unidad con «!»;
+    //   aviso: desde 10,5 V en el borne o 20,5 mA (rojo desde 12 V o 21 mA), y en 4-20 mA por debajo de 3,8 mA: valor en amarillo y unidad con «!»;
     //   cero válido: «0,00» en blanco con la unidad.
     // No existe un modo «deshabilitado» en JWPLC_AI: todos los canales se leen.
-    // El aviso entra en 10,50 V (20,20 mA) y sale por debajo de 10,48 V (20,15 mA): con la señal justo a
-    // fondo de escala no parpadea.
-    static bool g_aiAviso[JWPLC_AI_CHANNELS] = {};
-    static bool avisoAnalog(uint8_t i, long medida, long entra, long sale)
-    {
-        if (medida >= entra)
-            g_aiAviso[i] = true;
-        else if (medida < sale)
-            g_aiAviso[i] = false;
-        return g_aiAviso[i];
-    }
-
     static void formatAnalog(uint8_t i, char *texto, size_t n, char *milesima, char *unidad, size_t nu, uint16_t *color,
                              uint16_t *colorUnidad, int16_t *barra)
     {
@@ -610,7 +598,7 @@ namespace JWPLCIdleScreen
         }
 
         const bool corriente = JWPLC_AI.mode(entrada) != AI_0_10V;
-        bool aviso = false;
+        const bool aviso = jwplcAnalogWarn(i);
         // Milésimas de mA o de V. La entrada no mide negativos: un -1 por ruido en cero se muestra como cero.
         long mil = corriente ? lroundf(JWPLC_AI.milliamps(entrada) * 1000.0f) : (long)JWPLC_AI.millivolts(entrada);
         if (mil < 0)
@@ -619,12 +607,10 @@ namespace JWPLCIdleScreen
         *milesima = (char)('0' + mil % 10);
         if (corriente)
         {
-            aviso = avisoAnalog(i, mil, 20200, 20150);
             snprintf(unidad, nu, aviso ? "mA!" : "mA");
         }
         else
         {
-            aviso = avisoAnalog(i, mil, 10500, 10480);
             snprintf(unidad, nu, aviso ? "V!" : "V");
         }
 
@@ -732,7 +718,7 @@ namespace JWPLCIdleScreen
         tft->fillRect(IP_X, IP_LABEL_Y, w, 8, C_BG);
         tft->setTextColor(C_SECONDARY, C_BG);
         tft->setCursor(IP_X, IP_LABEL_Y);
-        tft->print(note ? "MICROSD" : "IP");
+        tft->print(!note ? "IP" : strncmp(value, "PLC ", 4) == 0 ? "ESTADO" : "MICROSD"); // PLC detenido en CONFIG
         tft->fillRect(IP_X, IP_VALUE_Y, w, 8, C_BG);
         tft->setTextColor(note ? C_SD_NOTE : C_TEXT, C_BG);
         tft->setCursor(IP_X, IP_VALUE_Y);

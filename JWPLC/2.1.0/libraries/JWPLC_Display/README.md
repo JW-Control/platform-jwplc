@@ -906,7 +906,7 @@ cambian de 10 en 10 pasos.
 - La variable solo cambia al confirmar con OK; ESC la deja como estaba.
 - Tipos: `float`, `int32_t` y `bool`. Las variables y la tabla de nodos deben
   ser globales o `static`.
-- Hasta 4 niveles, 64 nodos por menú, 4 menús y uno por página.
+- Hasta 5 niveles, 64 nodos por menú, 4 menús y uno por página.
 - Mientras su página está abierta, el MENU usa UP/DOWN/LEFT/RIGHT/OK; el
   sketch no debe leer esas teclas para otra cosa en esa página.
 - `JWPLC_UIMenuView(...)` muestra un valor sin dejar editarlo.

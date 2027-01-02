@@ -207,9 +207,10 @@ int main(int argc, char **argv)
             JWPLC_UIMenuSubmenu(0, "B"),
             JWPLC_UIMenuSubmenu(1, "C"),
             JWPLC_UIMenuSubmenu(2, "D"),
-            JWPLC_UIMenuView(3, "E", &temperatura)};
-        JWPLC_UIMenu bad = JWPLC_UIMenuField(1, 0, 0, 100, 100, "X", deep, 5);
-        check(!JWPLCUI::setMenus(&bad, 1), "rechaza profundidad 5 (el máximo es 4 desde alpha.22)");
+            JWPLC_UIMenuSubmenu(3, "E"),
+            JWPLC_UIMenuView(4, "F", &temperatura)};
+        JWPLC_UIMenu bad = JWPLC_UIMenuField(1, 0, 0, 100, 100, "X", deep, 6);
+        check(!JWPLCUI::setMenus(&bad, 1), "rechaza profundidad 6 (el máximo es 5 desde alpha.22)");
         JWPLC_UIMenuNode fwd[] = {JWPLC_UIMenuView(1, "D", &temperatura), JWPLC_UIMenuSubmenu(JWPLC_UI_MENU_ROOT, "A")};
         bad = JWPLC_UIMenuField(1, 0, 0, 100, 100, "X", fwd, 2);
         check(!JWPLCUI::setMenus(&bad, 1), "rechaza padre declarado después");

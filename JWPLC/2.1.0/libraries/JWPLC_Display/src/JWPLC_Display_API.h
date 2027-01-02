@@ -23,9 +23,13 @@ struct JWPLC_SysConfirmText
     const char *question = nullptr;
     const char *line1 = nullptr;
     const char *line2 = nullptr;
+    const char *line3 = nullptr; // con line3, la pregunta va en letra mediana y hay sitio para cuatro líneas; «!» al principio = en ámbar
+    const char *line4 = nullptr;
     const char *verb = nullptr;
     const char *note = nullptr;
     bool stops = false;
+    const char *rejectTitle = nullptr; // ahora no se puede: en vez de preguntar sale este aviso y no cambia nada
+    const char *rejectText = nullptr;  // líneas separadas con «\n»
     bool choose = false; // CANCELAR / verb con ▲ ▼, empezando en CANCELAR: para lo que no tiene vuelta atrás
 };
 
@@ -153,6 +157,9 @@ public:
     void enterSystem();
     bool systemActive() const;
     bool systemLocked() const;
+    void systemLock();                  // cierra la sesión de administrador
+    void systemBack(uint8_t levels);    // sube niveles en la vista abierta, sin preguntar
+    void systemSelect(uint8_t node);    // lleva el cursor a una fila de la vista abierta
     bool systemChanged(uint8_t *page, uint8_t *node);
     void systemNotice(const char *title, const char *text, uint16_t ms = 1500);
     // A22: pregunta que no nace del menú (p. ej. la web pide detener el PLC). Se muestra desde cualquier vista, con los

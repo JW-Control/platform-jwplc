@@ -596,6 +596,89 @@ static void vigilarLoop(uint32_t now)
 }
 #endif
 
+#if !defined(JWPLC_RECOVERY_BUILD)
+// ============================================================================
+// STOP / RUN del PLC (aprobado por el propietario 02/01/2027), CONFIG > AJUSTES DEL PLC
+// ============================================================================
+// STOP: loop() y loop1() terminan su vuelta y no se vuelven a llamar; las salidas quedan en 0 y los relés sin habilitar
+// (EN_IO en 0). Pantalla, red, Modbus y diagnóstico siguen. RUN: se vuelve a llamar a loop(), sin setup(). Las salidas
+// recuperan el valor que tenían y los relés se habilitan al terminar la primera vuelta, ya con las entradas de ahora.
+// Un corte de energía arranca siempre en RUN. Las tareas que cree el propio sketch no se detienen.
+#define JWPLC_STOP_WAIT_MS 3000UL  // una vuelta más larga que esto no retrasa el apagado de las salidas
+#define JWPLC_START_WAIT_MS 200UL  // igual al arrancar: no se espera más a la primera vuelta
+
+static volatile uint8_t g_plcState = JWPLC_PLC_RUN;
+static volatile bool g_plcHold = false; // no llamar a loop() ni a loop1()
+static volatile bool g_loopHeld = false;
+static volatile bool g_loop1Held = false;
+static volatile bool g_plcTurn = false; // loop() terminó una vuelta desde que se pidió RUN
+static uint8_t g_plcOutputs = 0;
+static uint32_t g_plcSinceMs = 0;
+
+extern "C" uint8_t jwplcPlcState(void)
+{
+  return g_plcState;
+}
+
+extern "C" bool jwplcPlcHold(void)
+{
+  return g_plcHold;
+}
+
+extern "C" bool jwplcPlcStop(void)
+{
+  if (g_plcState != JWPLC_PLC_RUN)
+  {
+    return false;
+  }
+  g_plcSinceMs = millis();
+  g_plcState = JWPLC_PLC_STOPPING;
+  g_plcHold = true;
+  return true;
+}
+
+extern "C" bool jwplcPlcRun(void)
+{
+  if (g_plcState != JWPLC_PLC_STOP)
+  {
+    return false;
+  }
+  JWPLC_writeOutputs(g_plcOutputs); // todavía sin habilitar los relés
+  g_plcSinceMs = millis();
+  g_plcTurn = false;
+  g_plcState = JWPLC_PLC_STARTING;
+  g_plcHold = false;
+  return true;
+}
+
+// Desde jwplcSystemTask.
+static void plcTick(uint32_t now)
+{
+  const uint32_t elapsed = now - g_plcSinceMs;
+  if (g_plcState == JWPLC_PLC_STOPPING)
+  {
+    const bool held = g_loopHeld && (loop1TaskHandle == NULL || g_loop1Held);
+    if (!held && elapsed < JWPLC_STOP_WAIT_MS)
+    {
+      return;
+    }
+    g_plcOutputs = JWPLC_readOutputs();
+    gpio_set_level((gpio_num_t)EN_IO, 0);
+    JWPLC_writeOutputs(0);
+    g_plcState = JWPLC_PLC_STOP;
+  }
+  else if (g_plcState == JWPLC_PLC_STOP)
+  {
+    gpio_set_level((gpio_num_t)EN_IO, 0); // el reintento del TCA6424A lo pondría en 1
+  }
+  else if (g_plcState == JWPLC_PLC_STARTING && (g_plcTurn || elapsed >= JWPLC_START_WAIT_MS))
+  {
+    gpio_set_level((gpio_num_t)EN_IO, jwplcGetIOState()->initialized ? 1 : 0);
+    g_plcState = JWPLC_PLC_RUN;
+  }
+}
+#endif
+
 void loopTask(void *pvParameters)
 {
   delay(getArduinoSetupWaitTime_ms());
@@ -678,7 +761,28 @@ void loopTask(void *pvParameters)
     }
     runLoopService();
 
+#if !defined(JWPLC_RECOVERY_BUILD)
+    if (g_plcHold)
+    {
+      g_loopHeld = true;
+      cycleStarted = false;
+#if JWPLC_EXACT_CYCLE
+      cycleOff();
+#endif
+#if JWPLC_SAFE_MODE
+      ++g_loopVueltas;
+#endif
+      g_h3e0b_outside_start_us = 0;
+      vTaskDelay(1);
+      continue;
+    }
+    g_loopHeld = false;
+#endif
+
     loop();
+#if !defined(JWPLC_RECOVERY_BUILD)
+    g_plcTurn = true;
+#endif
 #if JWPLC_SAFE_MODE
     ++g_loopVueltas;
 #endif
@@ -828,6 +932,18 @@ void loop1Task(void *pvParameters)
 #if CONFIG_FREERTOS_UNICORE
     yieldIfNecessary();
 #endif
+#if !defined(JWPLC_RECOVERY_BUILD)
+    if (g_plcHold)
+    {
+      g_loop1Held = true;
+#if JWPLC_SAFE_MODE
+      ++g_loop1Vueltas;
+#endif
+      vTaskDelay(1);
+      continue;
+    }
+    g_loop1Held = false;
+#endif
     loop1();
 #if JWPLC_SAFE_MODE
     ++g_loop1Vueltas;
@@ -924,6 +1040,8 @@ void jwplcSystemTask(void *pvParameters)
       lastIoRetry = now;
       jwplcPeripheralsRetryIO();
     }
+
+    plcTick(now);
 
     if ((uint32_t)(now - lastRtcTick) >= getJWPLCRTCPeriod_ms())
     {

@@ -479,13 +479,20 @@ float presion = JWPLC_AI.value(AI0_1);
 uint8_t falla = JWPLC_AI.fault(AI0_1);  // AI_OK, AI_NO_MODULE, AI_OPEN_LOOP o AI_OVERRANGE
 ```
 
-- `JWPLC_AI.shunt()` es opcional: el shunt de cada entrada también se escribe en CONFIG › AJUSTES DEL PLC › ENTRADAS
-  ANALOGICAS › CALIBRAR (señal en mA), con 3 decimales, y queda guardado en el equipo. Si el programa lo fija, manda el
-  programa y CONFIG lo muestra como `(PROGRAMA)`. `JWPLC_AI.shunt(AI0_1)` devuelve el valor en uso.
+- `mode()`, `shunt()`, `filter()` y `mains()` son opcionales: lo que el programa no fija se elige en CONFIG › AJUSTES DEL PLC ›
+  ENTRADAS ANALOGICAS y queda guardado en el equipo (de fábrica, 0-10 V). Lo que el programa fija manda, y CONFIG lo muestra
+  como `(PROGRAMA)`. Para dejar fija una entrada en voltaje hay que llamar a `mode(AI0_x, AI_0_10V)`.
+- El shunt se escribe en CONFIG con 3 decimales. No se acepta uno que con 20 mA pase de 10,5 V (máximo 527 Ω). Cambiar el tipo
+  o el shunt desde CONFIG requiere el PLC en STOP. `JWPLC_AI.shunt(AI0_1)` devuelve el valor en uso.
 - Las entradas necesitan los 24 V del equipo. Solo con el cable USB dan `AI_NO_MODULE` y la pantalla muestra `---`; al
   conectar los 24 V aparecen solas, sin reiniciar.
-- En la pantalla de inicio, el valor pasa a amarillo desde 10,5 V o 20,2 mA (aviso) y a rojo desde 12 V o 20,5 mA
-  (`AI_OVERRANGE`).
+- Colores en la pantalla de inicio y en CONFIG. En corriente siguen la NAMUR NE43 y cuenta también la tensión del borne: manda lo
+  que se pase primero.
+
+  | Señal | Normal | Amarillo | Rojo |
+  |---|---|---|---|
+  | 0-10 V | hasta 10,5 V | desde 10,5 V | desde 12 V (`AI_OVERRANGE`) |
+  | 4-20 mA | 3,8 a 20,5 mA | desde 20,5 mA o 10,5 V; entre 3,6 y 3,8 mA | desde 21 mA o 12 V (`AI_OVERRANGE`); 3,6 mA o menos (`AI_OPEN_LOOP`) |
 
 Ejemplo completo: `08.Entradas_Analogicas_v3`.
 

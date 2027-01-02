@@ -9,7 +9,7 @@
 //   └ Estado │ Red │ RTU │ Programas ────────────────┘  pestañas, ◄► en la raíz
 //
 // - Las filas protegidas piden el PIN: se abre la página del PIN, se edita y se comprueba con el callback del
-//   proveedor. Desbloqueado queda hasta salir (ESC en la raíz) o 5 min sin teclas.
+//   proveedor. La sesión dura hasta salir, 120 s sin teclas o systemLock(). Cinco PIN errados seguidos bloquean el acceso 60 s.
 // - Los nodos con confirmPopupId preguntan en un recuadro propio (texto del proveedor por id), no en las ventanas
 //   emergentes del proyecto.
 // - systemNotice() muestra un aviso (lo pide el proveedor desde su loop).
@@ -37,6 +37,9 @@ namespace
     constexpr int16_t NAV_Y = JWPLC_DISPLAY_H - 20; // barra inferior (v2: 150)
     constexpr int16_t NAV_H = 20;
     constexpr uint32_t IDLE_EXIT_MS = 5UL * 60UL * 1000UL;
+    constexpr uint32_t SESSION_MS = 120UL * 1000UL;  // sin teclas: se cierra la sesión de administrador
+    constexpr uint8_t PIN_TRIES = 5;
+    constexpr uint32_t PIN_LOCK_MS = 60UL * 1000UL;
 
     constexpr uint16_t C_TITLE_BG = 0x09CC; // #0B3A66
     constexpr uint16_t C_GREEN = 0x3E8D;    // #3BD16F
@@ -80,6 +83,35 @@ namespace
     bool g_confirmYes = false;    // opción marcada
     bool g_waitRelease = false;
     uint32_t g_activityMs = 0;
+
+    // Intentos de PIN. Solo en RAM y no se reinician al salir de CONFIG: entrar otra vez no levanta el bloqueo.
+    uint8_t g_pinFails = 0;
+    bool g_pinBlocked = false;
+    uint32_t g_pinBlockedAt = 0;
+    int16_t g_blockShown = -1; // segundos dibujados en el aviso ACCESO BLOQUEADO; -1 = ese aviso no está abierto
+    uint32_t g_pinKey = 0;     // cifras ya dibujadas
+    bool g_pinFooterLast = false;
+
+    int16_t pinBlockedLeft()
+    {
+        const uint32_t ms = millis() - g_pinBlockedAt;
+        if (!g_pinBlocked || ms >= PIN_LOCK_MS)
+        {
+            g_pinBlocked = false;
+            return 0;
+        }
+        return (int16_t)((PIN_LOCK_MS - ms + 999) / 1000);
+    }
+
+    uint32_t pinKey()
+    {
+        uint8_t cursor, digits;
+        const uint8_t *d = JWPLCUISysMenu::pinEdit(g_count, &cursor, &digits);
+        uint32_t k = 1u + cursor;
+        for (uint8_t i = 0; i < digits; ++i)
+            k = k * 11u + (uint32_t)(d[i] - '0');
+        return k;
+    }
 
     bool g_fullDirty = true;
     bool g_titleDirty = true;
@@ -152,6 +184,7 @@ namespace
     void closeBox()
     {
         g_overlay = OVERLAY_NONE;
+        g_blockShown = -1;
         g_fullDirty = true; // lo que tapaba el recuadro
     }
 
@@ -161,7 +194,17 @@ namespace
         g_noticeTitle[sizeof(g_noticeTitle) - 1] = '\0';
         setNoticeText(text);
         g_noticeUntil = millis() + (ms > 0 ? ms : 1500);
+        g_blockShown = -1;
         openBox(OVERLAY_NOTICE);
+    }
+
+    void showPinBlocked()
+    {
+        char text[20];
+        const int16_t left = pinBlockedLeft();
+        snprintf(text, sizeof(text), "ESPERA %d S", left);
+        showNotice("ACCESO BLOQUEADO", text, 5000);
+        g_blockShown = left;
     }
 
     // ------------------------------------------------------------------ dibujo
@@ -378,6 +421,26 @@ namespace
         t.fillRect(0, 43, SCREEN_W, fy - 43, JWPLC_TFT_BLACK);
 
         const bool big = JWPLC_DISPLAY_H >= 240;
+        if (ct.line3 != nullptr) // hasta cuatro líneas: la pregunta va en letra mediana
+        {
+            bText(t, B_X, 55, ct.question, B_AMBER, 2);
+            const char *const rows[4] = {ct.line1, ct.line2, ct.line3, ct.line4};
+            for (uint8_t i = 0; i < 4; ++i)
+            {
+                const int16_t ry = (int16_t)(87 + 24 * i);
+                if (rows[i] == nullptr || ry + 14 >= fy)
+                    continue;
+                const bool warn = rows[i][0] == '!';
+                const char *row = rows[i] + (warn ? 1 : 0);
+                bText(t, B_X, ry, row, warn ? B_AMBER : i == 0 ? B_TEXT : B_SECONDARY,
+                      (int16_t)strlen(row) * 12 > B_END - B_X ? 1 : 2);
+            }
+            char okText[24];
+            snprintf(okText, sizeof(okText), "OK %s", ct.verb);
+            bFooter(t, "ESC VOLVER", okText, B_AMBER);
+            g_boxDirty = false;
+            return;
+        }
         const uint8_t qs = big ? 3 : 2;
         char qa[24];
         char qb[24];
@@ -434,17 +497,22 @@ namespace
 
     void bDrawNotice(JWPLC_TFTClass &t)
     {
-        bBoxHeader(t, "AVISO", B_HEADER, B_SECONDARY);
         const int16_t fy = JWPLC_DISPLAY_H - 30;
-        t.fillRect(0, 43, SCREEN_W, fy - 43, JWPLC_TFT_BLACK);
-        bText(t, B_X, 56, g_noticeTitle, B_TEXT, 2);
-        // Texto en hasta 4 líneas de 23 caracteres (GLCD ×2), cortando en espacios.
+        if (g_boxDirty)
+        {
+            bBoxHeader(t, "AVISO", B_HEADER, B_SECONDARY);
+            t.fillRect(0, 43, SCREEN_W, fy - 43, JWPLC_TFT_BLACK);
+            bText(t, B_X, 56, g_noticeTitle, B_TEXT, 2);
+            bFooter(t, "", "OK CERRAR", B_ACCENT);
+        }
+        // Texto en hasta 4 líneas de 23 caracteres (GLCD ×2), cortando en espacios o donde haya «\n».
         constexpr uint8_t COLS = 23;
         char line[COLS + 1];
         const char *p = g_noticeText;
         for (uint8_t row = 0; row < 4 && *p != '\0'; ++row)
         {
-            size_t n = strlen(p);
+            const char *nl = strchr(p, '\n');
+            size_t n = nl != nullptr ? (size_t)(nl - p) : strlen(p);
             if (n > COLS)
             {
                 n = COLS;
@@ -455,19 +523,52 @@ namespace
             }
             memcpy(line, p, n);
             line[n] = '\0';
-            for (size_t k = 0; k < n; ++k) // la pantalla del sistema va en mayúsculas
-                if (line[k] >= 'a' && line[k] <= 'z')
+            for (size_t k = 0; k < n; ++k) // la pantalla del sistema va en mayúsculas, menos la unidad mA
+                if (line[k] >= 'a' && line[k] <= 'z' && !(line[k] == 'm' && line[k + 1] == 'A'))
                     line[k] = (char)(line[k] - 'a' + 'A');
             const int16_t y = (int16_t)(84 + row * 20);
             if (y + 14 >= fy)
                 break;
             bText(t, B_X, y, line, B_SECONDARY, 2);
+            if (g_blockShown >= 0) // la cuenta se acorta al bajar de 10: tapa lo que sobra
+                bText(t, (int16_t)(B_X + n * 12), y, " ", B_SECONDARY, 2);
             p += n;
-            while (*p == ' ')
+            while (*p == ' ' || *p == '\n')
                 p++;
         }
-        bFooter(t, "", "OK CERRAR", B_ACCENT);
         g_boxDirty = false;
+    }
+
+    // Pantalla del PIN: la vista de la que se viene, la fila que lo pidió y las cifras.
+    void bDrawPin(JWPLC_TFTClass &t, bool full)
+    {
+        uint8_t cursor, digits;
+        const uint8_t *d = JWPLCUISysMenu::pinEdit(g_count, &cursor, &digits);
+        const int16_t fy = JWPLC_DISPLAY_H - 30;
+        if (full)
+        {
+            t.fillRect(0, 0, SCREEN_W, fy, JWPLC_TFT_BLACK);
+            JWPLCUISysMenu::drawHeaderAs(g_returnPage, t, "", B_AMBER, B_HEADER, B_SECONDARY);
+            bText(t, B_X, 62, "ACCESO ADMIN", B_TEXT, 2);
+            bText(t, B_X, 85, JWPLCUISysMenu::selectedLabel(g_returnPage), B_SECONDARY, 1);
+        }
+        char text[20];
+        size_t n = 0;
+        for (uint8_t i = 0; i < digits && n + 5 < sizeof(text); ++i)
+            n += (size_t)snprintf(text + n, sizeof(text) - n, i == cursor ? "[%c] " : "%c ", i == cursor ? (char)d[i] : i < cursor ? '*' : '-');
+        bText(t, B_X, 104, text, B_ACCENT, 2);
+        if (fy >= 180)
+        {
+            snprintf(text, sizeof(text), "DIGITO %u DE %u", (unsigned)cursor + 1, (unsigned)digits);
+            bText(t, B_X, 154, text, B_SECONDARY, 2);
+        }
+        const uint32_t key = pinKey();
+        if (full || g_pinFooterLast != (cursor + 1 == digits))
+        {
+            g_pinFooterLast = cursor + 1 == digits;
+            bFooter(t, "ESC CANCELAR", g_pinFooterLast ? "OK ENTRAR" : "OK SEGUIR", B_ACCENT);
+        }
+        g_pinKey = key;
     }
 
     void bOpenCategory(uint8_t page)
@@ -527,6 +628,48 @@ void jwplcSysScreenExit()
     if (g_overlay == OVERLAY_ASK)
         g_askAnswer = JWPLC_DisplayClass::SYSTEM_ASK_REJECTED;
     g_overlay = OVERLAY_NONE;
+}
+
+// Abre la pregunta que pidió el menú, o el motivo por el que ahora no se puede.
+static void openPendingConfirm()
+{
+    uint8_t id;
+    if (g_overlay != OVERLAY_NONE || !JWPLCUISysMenu::confirmPending(&id))
+        return;
+    g_confirmId = id;
+    JWPLC_SysConfirmText ct;
+    if (g_confirmFill != nullptr)
+        g_confirmFill(id, &ct);
+    if (ct.rejectTitle != nullptr)
+    {
+        JWPLCUISysMenu::resolveConfirm(false);
+        showNotice(ct.rejectTitle, ct.rejectText, 5000);
+        return;
+    }
+    g_confirmChoose = ct.choose;
+    g_confirmYes = false;
+    openBox(OVERLAY_CONFIRM);
+}
+
+// 120 s sin teclas: se cierra la sesión. Se cancela lo que estaba a medias (pregunta, cifra o PIN); los borradores quedan.
+static void endSession()
+{
+    if (g_overlay == OVERLAY_CONFIRM)
+    {
+        closeBox();
+        JWPLCUISysMenu::resolveConfirm(false);
+    }
+    if (onPinPage())
+    {
+        memset(g_pinBuf, 0, sizeof(g_pinBuf));
+        setPage(g_returnPage);
+    }
+    if (JWPLCUISysMenu::locked())
+        return;
+    JWPLCUISysMenu::cancelEdit(g_page);
+    JWPLCUISysMenu::setLocked(true);
+    JWPLCUISysMenu::invalidate(g_page);
+    g_fullDirty = true;
 }
 
 static bool barNavInput()
@@ -596,6 +739,19 @@ bool jwplcSysScreenInput()
         g_activityMs = now;
     else if (now - g_activityMs >= IDLE_EXIT_MS)
         return true;
+    if (now - g_activityMs >= SESSION_MS)
+        endSession();
+    if (g_overlay == OVERLAY_NOTICE && g_blockShown >= 0 && pinBlockedLeft() != g_blockShown)
+    {
+        g_blockShown = pinBlockedLeft();
+        if (g_blockShown == 0)
+            closeBox();
+        else
+        {
+            snprintf(g_noticeText, sizeof(g_noticeText), "ESPERA %d S", g_blockShown);
+            g_menuDirty = true;
+        }
+    }
 
     if (g_overlay == OVERLAY_ASK)
     {
@@ -652,20 +808,33 @@ bool jwplcSysScreenInput()
             setPage(g_returnPage);
             if (ok)
             {
+                // Sigue con lo que se había pedido: abre el editor o la pregunta de esa fila.
+                g_pinFails = 0;
                 JWPLCUISysMenu::setLocked(false);
                 g_titleDirty = true;
-                showNotice("PIN", "Desbloqueado", 1200);
+                JWPLCUISysMenu::activate(g_page);
+                openPendingConfirm();
+            }
+            else if (++g_pinFails >= PIN_TRIES)
+            {
+                g_pinFails = 0;
+                g_pinBlocked = true;
+                g_pinBlockedAt = now;
+                showPinBlocked();
             }
             else
             {
-                showNotice("PIN", "PIN INCORRECTO", 1800);
+                char text[24];
+                const uint8_t left = (uint8_t)(PIN_TRIES - g_pinFails);
+                snprintf(text, sizeof(text), left == 1 ? "QUEDA %u INTENTO" : "QUEDAN %u INTENTOS", (unsigned)left);
+                showNotice("PIN INCORRECTO", text, 2500);
             }
+            g_menuDirty = JWPLCUISysMenu::poll(g_page);
+            return false;
         }
-        else if (!JWPLCUISysMenu::editing(g_page))
-        {
+        if (!JWPLCUISysMenu::editing(g_page))
             setPage(g_returnPage); // ESC: sin cambios
-        }
-        g_menuDirty = JWPLCUISysMenu::poll(g_page);
+        g_menuDirty = g_bar && onPinPage() ? pinKey() != g_pinKey : JWPLCUISysMenu::poll(g_page);
         return false;
     }
 
@@ -704,6 +873,10 @@ bool jwplcSysScreenInput()
         {
             showNotice("PIN", "No disponible", 1500);
         }
+        else if (pinBlockedLeft() > 0)
+        {
+            showPinBlocked();
+        }
         else
         {
             g_returnPage = g_page;
@@ -715,17 +888,7 @@ bool jwplcSysScreenInput()
         }
     }
 
-    uint8_t id;
-    if (g_overlay == OVERLAY_NONE && JWPLCUISysMenu::confirmPending(&id))
-    {
-        g_confirmId = id;
-        JWPLC_SysConfirmText ct;
-        if (g_confirmFill != nullptr)
-            g_confirmFill(id, &ct);
-        g_confirmChoose = ct.choose;
-        g_confirmYes = false;
-        openBox(OVERLAY_CONFIRM);
-    }
+    openPendingConfirm();
 
     if (JWPLCUISysMenu::locked() != g_drawnLocked)
         g_titleDirty = true;
@@ -745,7 +908,9 @@ static void barDraw(JWPLC_TFTClass &t, bool full)
 {
     if (full || g_fullDirty)
     {
-        if (g_overlay == OVERLAY_NONE)
+        if (g_overlay == OVERLAY_NONE && onPinPage())
+            bDrawPin(t, true);
+        else if (g_overlay == OVERLAY_NONE)
             JWPLCUISysMenu::drawFull(g_page, t);
         g_fullDirty = false;
         g_menuDirty = false;
@@ -758,8 +923,12 @@ static void barDraw(JWPLC_TFTClass &t, bool full)
     }
     else if (g_overlay == OVERLAY_NOTICE)
     {
-        if (g_boxDirty)
+        if (g_boxDirty || (g_menuDirty && g_blockShown >= 0))
             bDrawNotice(t);
+    }
+    else if (g_menuDirty && onPinPage())
+    {
+        bDrawPin(t, false);
     }
     else if (g_menuDirty)
     {
@@ -852,6 +1021,21 @@ void JWPLC_DisplayClass::setSystemConfirmProvider(void (*fill)(uint8_t id, JWPLC
 bool JWPLC_DisplayClass::systemLocked() const
 {
     return JWPLCUISysMenu::locked();
+}
+
+void JWPLC_DisplayClass::systemLock()
+{
+    JWPLCUISysMenu::setLocked(true);
+}
+
+void JWPLC_DisplayClass::systemBack(uint8_t levels)
+{
+    JWPLCUISysMenu::back(g_page, levels);
+}
+
+void JWPLC_DisplayClass::systemSelect(uint8_t node)
+{
+    JWPLCUISysMenu::select(g_page, node);
 }
 
 bool JWPLC_DisplayClass::systemChanged(uint8_t *page, uint8_t *node)

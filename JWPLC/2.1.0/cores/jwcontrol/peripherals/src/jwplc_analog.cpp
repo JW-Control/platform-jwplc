@@ -41,7 +41,8 @@ namespace
     {
         uint8_t  modo = AI_0_10V;
         uint8_t  filtro = AI_FILTER_LOW;
-        bool     filtroFijo = false; // lo fijó el programa
+        bool     modoFijo = false;   // lo fijó el programa (distinto de «no llamó a mode()»)
+        bool     filtroFijo = false; // igual
         bool     shuntFijo = false;  // igual
         uint16_t shunt = 500;        // Ω redondeados: casar la tabla de corriente
         float    shuntOhm = 500.0f;  // Ω exactos (medidos con el multímetro o AI_SHUNT_250/500)
@@ -88,15 +89,11 @@ namespace
         uint8_t        version;
         JWPLC_AIConfig c;
     };
-    JWPLC_AIConfig g_cfg = {JWPLC_AI_MAINS_DEFAULT, {AI_FILTER_LOW, AI_FILTER_LOW, AI_FILTER_LOW, AI_FILTER_LOW}};
-    // Shunt por entrada elegido en CONFIG. Clave propia «shunt»: «cfg» conserva su formato y lo ya guardado sigue valiendo.
-    constexpr uint8_t SHUNT_VERSION = 1;
-    struct ShuntStore
-    {
-        uint8_t version;
-        float   ohm[JWPLC_AI_CHANNELS];
-    };
-    ShuntStore g_shunt = {SHUNT_VERSION, {500.0f, 500.0f, 500.0f, 500.0f}};
+    JWPLC_AIConfig g_cfg = {JWPLC_AI_MAINS_DEFAULT,
+                            {AI_0_10V, AI_0_10V, AI_0_10V, AI_0_10V},
+                            {AI_FILTER_LOW, AI_FILTER_LOW, AI_FILTER_LOW, AI_FILTER_LOW},
+                            {500.0f, 500.0f, 500.0f, 500.0f},
+                            {}};
 
     bool ohmValido(float ohm)
     {
@@ -203,9 +200,21 @@ namespace
         portEXIT_CRITICAL(&g_mux);
     }
 
+    // La tabla guarda el shunt redondeado (su formato no cambia). El exacto de la tabla del usuario está en g_cfg.calShunt:
+    // así 247,910 y 248,000 Ω no se confunden. La de fábrica y las anteriores se comparan redondeadas.
+    bool mismoShunt(const JWPLC_AICalTable &t, uint8_t ch, float ohm)
+    {
+        if (t.shunt != (uint16_t)lroundf(ohm))
+            return false;
+        const float exacto = g_cfg.calShunt[ch];
+        const bool usuario = memcmp(&t, &g_cal.t[ch][JWPLC_AI_CAL_MA], sizeof(t)) == 0;
+        return !usuario || exacto <= 0.0f || lroundf(exacto * 1000.0f) == lroundf(ohm * 1000.0f);
+    }
+
     bool sirve(const JWPLC_AICalTable &t, uint8_t ch, uint8_t kind)
     {
-        return jwplcAnalogCalCount(&t) >= JWPLC_AI_CAL_MIN_POINTS && (kind == JWPLC_AI_CAL_V || t.shunt == g_ch[ch].shunt);
+        return jwplcAnalogCalCount(&t) >= JWPLC_AI_CAL_MIN_POINTS &&
+               (kind == JWPLC_AI_CAL_V || mismoShunt(t, ch, g_ch[ch].shuntOhm));
     }
 
     // Tabla vigente. Si ninguna corresponde al shunt actual devuelve la que haya, para que CONFIG pueda avisarlo.
@@ -279,14 +288,21 @@ namespace
         if (!g_mainsFixed)
             g_mains = g_cfg.mains;
         for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
-            if (!g_ch[i].filtroFijo && g_ch[i].filtro != g_cfg.filter[i])
+        {
+            Canal &c = g_ch[i];
+            if (!c.filtroFijo && c.filtro != g_cfg.filter[i])
             {
-                g_ch[i].filtro = g_cfg.filter[i];
-                reiniciarFiltro(g_ch[i]);
+                c.filtro = g_cfg.filter[i];
+                reiniciarFiltro(c);
             }
-        for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
-            if (!g_ch[i].shuntFijo && g_ch[i].shuntOhm != g_shunt.ohm[i])
-                ponerShunt(g_ch[i], g_shunt.ohm[i]);
+            if (!c.shuntFijo && c.shuntOhm != g_cfg.shunt[i])
+                ponerShunt(c, g_cfg.shunt[i]);
+            if (!c.modoFijo && c.modo != g_cfg.mode[i])
+            {
+                c.modo = g_cfg.mode[i];
+                reiniciarFiltro(c);
+            }
+        }
         portEXIT_CRITICAL(&g_mux);
     }
 
@@ -294,8 +310,33 @@ namespace
     {
         bool ok = c.mains <= AI_MAINS_50HZ;
         for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
-            ok = ok && c.filter[i] <= AI_FILTER_HIGH;
+            ok = ok && c.filter[i] <= AI_FILTER_HIGH && (c.mode[i] == AI_0_10V || c.mode[i] == AI_4_20MA) && ohmValido(c.shunt[i]);
         return ok;
+    }
+
+    // Las placas ajustadas antes del 02/01/2027 tienen filtro y shunt en dos claves («cfg» y «shunt»), sin tipo de entrada.
+    void leerConfigAnterior(nvs_handle_t h)
+    {
+        uint8_t f[2 + JWPLC_AI_CHANNELS]; // versión, red, filtros
+        size_t len = sizeof(f);
+        if (nvs_get_blob(h, "cfg", f, &len) == ESP_OK && len == sizeof(f) && f[0] == 1)
+        {
+            if (f[1] <= AI_MAINS_50HZ)
+                g_cfg.mains = f[1];
+            for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+                if (f[2 + i] <= AI_FILTER_HIGH)
+                    g_cfg.filter[i] = f[2 + i];
+        }
+        struct
+        {
+            uint8_t version;
+            float   ohm[JWPLC_AI_CHANNELS];
+        } r;
+        len = sizeof(r);
+        if (nvs_get_blob(h, "shunt", &r, &len) == ESP_OK && len == sizeof(r) && r.version == 1)
+            for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
+                if (ohmValido(r.ohm[i]))
+                    g_cfg.shunt[i] = r.ohm[i];
     }
 
     void cargarConfig()
@@ -305,14 +346,10 @@ namespace
         {
             CfgStore s;
             size_t len = sizeof(s);
-            if (nvs_get_blob(h, "cfg", &s, &len) == ESP_OK && len == sizeof(s) && s.version == CFG_VERSION && configValida(s.c))
+            if (nvs_get_blob(h, "ch", &s, &len) == ESP_OK && len == sizeof(s) && s.version == CFG_VERSION && configValida(s.c))
                 g_cfg = s.c;
-            ShuntStore r;
-            len = sizeof(r);
-            if (nvs_get_blob(h, "shunt", &r, &len) == ESP_OK && len == sizeof(r) && r.version == SHUNT_VERSION)
-                for (uint8_t i = 0; i < JWPLC_AI_CHANNELS; ++i)
-                    if (ohmValido(r.ohm[i]))
-                        g_shunt.ohm[i] = r.ohm[i];
+            else
+                leerConfigAnterior(h);
             nvs_close(h);
         }
         aplicarConfig();
@@ -571,6 +608,14 @@ extern "C" bool jwplcAnalogCalSave(uint8_t ch, uint8_t kind, const JWPLC_AICalTa
     portENTER_CRITICAL(&g_mux);
     g_cal = nueva;
     portEXIT_CRITICAL(&g_mux);
+    if (kind == JWPLC_AI_CAL_MA)
+    {
+        // Si esto falla, la tabla queda guardada y se compara con el valor anterior: a lo más pide recalibrar.
+        static JWPLC_AIConfig c;
+        c = g_cfg;
+        c.calShunt[ch] = table->mask != 0 ? g_ch[ch].shuntOhm : 0.0f;
+        return jwplcAnalogConfigSave(&c);
+    }
     return true;
 }
 
@@ -795,6 +840,7 @@ void JWPLC_AIClass::mode(uint16_t entrada, uint8_t m)
     if (i < 0 || m > AI_4_20MA)
         return;
     portENTER_CRITICAL(&g_mux);
+    g_ch[i].modoFijo = true; // manda el programa: CONFIG lo muestra y no lo cambia
     if (g_ch[i].modo != m)
     {
         g_ch[i].modo = m;
@@ -868,11 +914,14 @@ extern "C" bool jwplcAnalogConfigSave(const JWPLC_AIConfig *cfg)
 {
     if (!configValida(*cfg))
         return false;
-    CfgStore s = {CFG_VERSION, *cfg};
+    CfgStore s;
+    memset(&s, 0, sizeof(s)); // sin restos en el relleno
+    s.version = CFG_VERSION;
+    s.c = *cfg;
     nvs_handle_t h;
     if (nvs_open("jwai", NVS_READWRITE, &h) != ESP_OK)
         return false;
-    const bool ok = nvs_set_blob(h, "cfg", &s, sizeof(s)) == ESP_OK && nvs_commit(h) == ESP_OK;
+    const bool ok = nvs_set_blob(h, "ch", &s, sizeof(s)) == ESP_OK && nvs_commit(h) == ESP_OK;
     nvs_close(h);
     if (!ok)
         return false;
@@ -886,22 +935,20 @@ extern "C" bool jwplcAnalogShuntFixed(uint8_t channel)
     return channel < JWPLC_AI_CHANNELS && g_ch[channel].shuntFijo;
 }
 
-extern "C" bool jwplcAnalogShuntSave(uint8_t channel, float ohm)
+extern "C" bool jwplcAnalogModeFixed(uint8_t channel)
 {
-    if (channel >= JWPLC_AI_CHANNELS || !ohmValido(ohm))
-        return false;
-    ShuntStore s = g_shunt;
-    s.ohm[channel] = ohm;
-    nvs_handle_t h;
-    if (nvs_open("jwai", NVS_READWRITE, &h) != ESP_OK)
-        return false;
-    const bool ok = nvs_set_blob(h, "shunt", &s, sizeof(s)) == ESP_OK && nvs_commit(h) == ESP_OK;
-    nvs_close(h);
-    if (!ok)
-        return false;
-    g_shunt = s;
-    aplicarConfig();
-    return true;
+    return channel < JWPLC_AI_CHANNELS && g_ch[channel].modoFijo;
+}
+
+extern "C" bool jwplcAnalogShuntFits(float ohm)
+{
+    return ohmValido(ohm) &&
+           JWPLC_AI_SHUNT_MAX_MA / 1000.0f * (ohm * DIVISOR_OHM / (ohm + DIVISOR_OHM)) <= JWPLC_AI_SHUNT_MAX_V;
+}
+
+extern "C" bool jwplcAnalogCalMatches(uint8_t channel, const JWPLC_AICalTable *table, float ohm)
+{
+    return channel < JWPLC_AI_CHANNELS && mismoShunt(*table, channel, ohm);
 }
 
 extern "C" float jwplcAnalogShuntMilliamps(uint8_t channel, int32_t uv)
@@ -978,11 +1025,11 @@ uint8_t JWPLC_AIClass::fault(uint16_t entrada)
     if (!leerCanal(i, &uv))
         return AI_NO_MODULE;
     if (g_ch[i].modo == AI_0_10V)
-        return (uv >= 12000000) ? AI_OVERRANGE : AI_OK;
+        return (uv >= JWPLC_AI_HIGH_UV) ? AI_OVERRANGE : AI_OK;
     const float ma = miliamperiosDe(i, uv);
-    if (g_ch[i].modo == AI_4_20MA && ma < 3.8f)
+    if (g_ch[i].modo == AI_4_20MA && ma <= JWPLC_AI_OPEN_MA)
         return AI_OPEN_LOOP;
-    return (ma > 20.5f) ? AI_OVERRANGE : AI_OK;
+    return (ma >= JWPLC_AI_HIGH_MA || uv >= JWPLC_AI_HIGH_UV) ? AI_OVERRANGE : AI_OK;
 }
 
 bool JWPLC_AIClass::present()
@@ -1021,3 +1068,18 @@ extern "C" uint32_t jwplc_analogReadMilliVolts(uint16_t pin)
 }
 
 #endif // JWPLC_HAS_ADS1115
+
+bool jwplcAnalogWarn(uint8_t channel)
+{
+    static bool on[JWPLC_AI_CHANNELS] = {};
+    if (channel >= JWPLC_AI_CHANNELS)
+        return false;
+    const long mv = JWPLC_AI.millivolts(channel);
+    const long ua = JWPLC_AI.mode(channel) != AI_0_10V ? lroundf(JWPLC_AI.milliamps(channel) * 1000.0f) : 0;
+    const bool lazo = JWPLC_AI.mode(channel) == AI_4_20MA;
+    if (mv >= JWPLC_AI_WARN_MV || ua >= JWPLC_AI_WARN_UA || (lazo && ua < JWPLC_AI_LOW_UA))
+        on[channel] = true;
+    else if (mv < JWPLC_AI_WARN_OFF_MV && ua < JWPLC_AI_WARN_OFF_UA && (!lazo || ua >= JWPLC_AI_LOW_OFF_UA))
+        on[channel] = false;
+    return on[channel];
+}

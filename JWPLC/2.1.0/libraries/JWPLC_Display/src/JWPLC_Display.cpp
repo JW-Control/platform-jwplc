@@ -786,6 +786,13 @@ extern "C" void jwplcRs485ActivityCallback(void)
 #if JWPLC_DISPLAY_H >= 240
 static char g_ethIpText[16] = "SIN RED"; // IDLE v3: va bajo los indicadores
 #endif
+// PLC detenido en CONFIG (main.cpp). Débil: el core de la v2 va precompilado y la recibe al cierre de la versión.
+extern "C" uint8_t jwplcPlcState(void) __attribute__((weak));
+static bool plcStopped()
+{
+    return jwplcPlcState != nullptr && jwplcPlcState() == JWPLC_PLC_STOP;
+}
+
 static char g_idleSdNote[16] = ""; // vacío = se ve la IP (v3) o la fecha (v2)
 static JW_SDFault g_loggedSdFault = JW_SD_FAULT_NONE;
 
@@ -804,7 +811,7 @@ static void updateIdleSdNote()
     char note[sizeof(g_idleSdNote)] = "";
     if ((millis() / 3000U) % 2U != 0)
     {
-        const char *text = JW_SDFormat::running(JWPLC_SD) ? "FORMATEANDO" : JWPLC_SD.faultText();
+        const char *text = plcStopped() ? "PLC DETENIDO" : JW_SDFormat::running(JWPLC_SD) ? "FORMATEANDO" : JWPLC_SD.faultText();
         size_t n = 0;
         for (; *text != '\0' && n < sizeof(note) - 1; ++text)
         {
@@ -1606,7 +1613,7 @@ extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC
         {
             JWPLCIdleScreen::StatusPanel panel;
             panel.pwr = true;
-            panel.run = g_runLed;
+            panel.run = g_runLed && !plcStopped();
             panel.err = g_errLed;
             memcpy(panel.errCode, g_errCode, sizeof(panel.errCode));
 

@@ -16,13 +16,20 @@
 
 JWPLC_SysScreenClass JWPLC_SysScreen;
 
+// STOP / RUN (main.cpp). Débiles: el core de la v2 va precompilado y las recibe al cierre de la versión; hasta entonces las
+// filas DETENER PLC y ARRANCAR PLC no salen.
+extern "C" bool jwplcPlcStop(void) __attribute__((weak));
+extern "C" bool jwplcPlcRun(void) __attribute__((weak));
+extern "C" uint8_t jwplcPlcState(void) __attribute__((weak));
+
 // A22 (R3.4.1): CONFIG del JWPLC Basic. Raíz con cuatro categorías (página 0) y una página por categoría, todas en el
 // estilo BAR del motor de JWPLC_Display (el mismo de los MENU del proyecto). Los rótulos siguen Menu-CONFIG-R3.4.json.
 //
 //   CONFIG ─ DIAGNOSTICO       PLC, ciclo, eventos, memoria, microSD (lectura)
 //          ─ RED ETHERNET      red activa, IP y DHCP (borrador → guardar y reiniciar), MAC, usar la del proyecto
 //          ─ BUS Y EXPANSIONES estado del bus, equipos, ajustes Modbus RTU (sólo con Modbus RTU), usar el del proyecto
-//          ─ AJUSTES DEL PLC   pantalla y brillo, fecha y hora, calibración AI (por puntos, solo v3), restaurar firmware, PIN
+//          ─ AJUSTES DEL PLC   pantalla y brillo, fecha y hora, entradas analógicas (solo v3), restaurar firmware,
+//                              PIN y sesión, detener y arrancar el PLC
 //
 // Las ediciones cambian un borrador por sección; «Guardar» pide confirmación. Red y RTU se guardan en la NVS "jwcfg" y
 // reinician el PLC; pantalla y reloj se aplican sin reiniciar. Salir de una sección con borrador pregunta si se
@@ -53,8 +60,11 @@ namespace
         CONFIRM_RTC_SAVE,
         CONFIRM_CAL_SAVE,
         CONFIRM_CAL_FACTORY,
-        CONFIRM_AIF_SAVE,
-        CONFIRM_SHUNT_SAVE,
+        CONFIRM_CAL_TPL,
+        CONFIRM_AI_SAVE,
+        CONFIRM_MAINS_SAVE,
+        CONFIRM_PLC_STOP,
+        CONFIRM_PLC_RUN,
         CONFIRM_DISCARD,
         CONFIRM_STOP,
         CONFIRM_SD_FORMAT,
@@ -173,26 +183,50 @@ namespace
     bool rtcLoaded = false;
 
 #if defined(JWPLC_BASIC_V3)
-    // Filtro AI: red eléctrica (común) y suavizado por entrada. Lo que fija el programa se muestra, pero no se edita.
+    // Entradas analógicas. Lo que fija el programa se muestra con «(PROGRAMA)» y no recibe el cursor.
     const char *const AIF_MAINS[] = {"RAPIDO", "60 Hz", "50 Hz"};
     const char *const AIF_FILTERS[] = {"NINGUNO", "DEBIL", "MEDIO", "FUERTE"};
-    int32_t dAifMains = 0;
-    int32_t dAifFilter[4] = {};
-    bool aifDirty = false;
-    bool aifMainsEdit = true;
-    bool aifMainsFixed = false;
-    bool aifEdit[4] = {};
-    bool aifFixed[4] = {};
-    char sAifMains[24] = "";
-    char sAiRead[16] = "...";
-    uint8_t tAiRead = JWPLC_UI_MENU_TONE_NORMAL;
-    char calInTitle[16] = "CALIBRAR";
-    char sAifFilter[4][24] = {};
+    const char *const AI_TYPES[] = {"0-10 V", "4-20 mA"};
+    const bool kNever = false;
 
-    // Calibración AI. Un borrador por entrada y señal: se puede pasar de una a otra sin perder los puntos.
+    // Lista: el valor en uso de cada entrada.
+    bool aiShow[4] = {};
+    char sAi[4][16] = {"...", "...", "...", "..."};
+    uint8_t tAi[4] = {};
+
+    // 50/60 Hz, común a todas.
+    int32_t dMains = 0;
+    bool mainsDirty = false;
+    bool mainsSame = true;
+    bool mainsEdit = true;
+    bool mainsFixed = false;
+    char sMains[24] = "";
+    char sAiCount[4] = "";
+
+    // AI0.x / AJUSTES: borrador de la entrada abierta.
+    int32_t aiCh = 0;
+    int32_t dType = 0; // 0 = 0-10 V, 1 = 4-20 mA
+    float dShunt = 500.0f;
+    int32_t dFilter = 0;
+    bool aiDirty = false;
+    bool aiClean = true;
+    bool typeEdit = true, typeFixed = false;
+    bool shuntEdit = false, shuntFixed = false;
+    bool filterEdit = true, filterFixed = false;
+    bool askedStop = false; // la pregunta abierta en GUARDAR es la de detener el PLC
+    bool noteRecal = false, noteShunt = false;
+    char aiTitle[20] = "AI0.0 / AJUSTES";
+    char aiSaveLabel[16] = "GUARDAR AI0.0";
+    char aiCalLabel[20] = "CALIBRAR 0-10 V";
+    char sType[24] = "", sShunt[24] = "", sFilter[24] = "", sAiUse[16] = "";
+    uint8_t tAiUse = JWPLC_UI_MENU_TONE_NORMAL;
+    const uint8_t tWarn = JWPLC_UI_MENU_TONE_WARN;
+    const uint8_t tMuted = JWPLC_UI_MENU_TONE_MUTED;
+
+    // Calibración AI. Un borrador por entrada y señal, en RAM: sobrevive al cierre de la sesión y de CONFIG por inactividad.
     constexpr uint8_t CAL_N = JWPLC_AI_CAL_POINTS;
     const char *const CAL_INPUTS[] = {"AI0.0", "AI0.1", "AI0.2", "AI0.3"};
-    const char *const CAL_KINDS[] = {"0-10 V", "0-20 mA"};
+    const char *const *const CAL_KINDS = AI_TYPES;
     struct CalTemplate
     {
         uint8_t id; // se guarda en JWPLC_AICalTable::reserved; 0 = la de siempre, para leer lo ya calibrado
@@ -208,16 +242,27 @@ namespace
         {{1, 2, {0, 10}}, {2, 3, {0, 5, 10}}, {0, 6, {0, 2, 4, 6, 8, 10}}, {3, 4, {0, 0.3f, 1, 10}}, {CAL_TPL_CUSTOM, 0, {}}},
         {{1, 2, {4, 20}}, {2, 3, {4, 12, 20}}, {0, 6, {0, 4, 8, 12, 16, 20}}, {CAL_TPL_CUSTOM, 0, {}}, {CAL_TPL_CUSTOM, 0, {}}}};
     int32_t dCalTpl = 0;
-    char calTitle[16] = "PUNTOS";
+    char calTitle[20] = "PUNTOS";
     uint8_t calRows = 2; // filas visibles del personalizado
     bool calShow[CAL_N];
     bool calCanAdd = false;
-    char calLabel[CAL_N][16];
+    char calLabel[CAL_N][12];
+    char sCalPoint[CAL_N][12];     // «PENDIENTE» o «OK 10.007»
+    char calViewTitle[CAL_N][20];
+    char calViewAction[CAL_N][24];
+    JWPLC_UIMenuEditView calView[CAL_N];
+    char sCalLive[16] = "...";     // lectura en la vista de medir un punto
+    char sCalPrev[16] = "";        // la misma lectura con la tabla en borrador
+    char calTableLabel[12] = "TABLA V";
+    char calNewLabel[14] = "NUEVA TABLA";
+    char sCalProgress[8] = "0/2 >";
+    char sCalCount[8] = "0/2";
+    char calRangeLabel[12] = "RANGO";
+    char sCalRange[16] = "";
     float calNow = 0; // lectura actual: una fila vacía se empieza a editar desde aquí
     constexpr int32_t CAL_NOISE_UV = 30000;     // variación máxima en 640 ms para aceptar el punto
     constexpr int32_t CAL_MAX_OFFSET_UV = 300000; // diferencia creíble con la señal: 0,3 V + 10 %
     JWPLC_AICalTable calDraft[4][2];
-    int32_t dCalCh = 0;
     char sUsb[20] = "LIBRE (PIN 0000)"; // carga por USB (A22-16)
     uint8_t tUsb = JWPLC_UI_MENU_TONE_NORMAL;
     bool usbCanOpen = false;
@@ -225,18 +270,18 @@ namespace
     bool calHasAi = true; // la placa tiene entradas analógicas (identidad de fábrica): si no, no se ofrece calibrar
     int32_t dCalKind = JWPLC_AI_CAL_V;
     bool calIsMa = false;
-    float dCalPoint[CAL_N];        // lo que muestra cada fila: valor registrado o el nominal
+    float dCalPoint[CAL_N];        // valor real de cada punto: el registrado, el escrito o el nominal
     uint8_t tCalPoint[CAL_N];
-    char calPrefix[CAL_N][4];      // «OK » en los puntos registrados
-    char sCalShunt[24] = "";
-    float dShunt = 500.0f; // de la entrada elegida; se guarda aparte de los puntos
-    bool shuntDirty = false;
-    bool shuntEdit = false;
-    bool shuntFixed = false;
     bool calDirty = false;
 #endif
 
     char newPin[7] = "";
+    bool plcRunning = true;   // lo informa el HAL de OpenPLC o el programa (notePlcRunning)
+    bool plcNoted = false;
+    bool sessionOpen = false; // hay sesión de administrador: se ofrece CERRAR SESION
+    bool plcCanStop = false;
+    bool plcCanRun = false;
+    bool plcNotice = false;   // se pidió DETENER o ARRANCAR aquí: avisar cuando termine
     bool jwBus = false;  // el puerto RS-485 está en JW-Bus: se ocultan los ajustes RTU
     bool notJwBus = true;
 #if defined(JWPLC_BASIC_V3)
@@ -356,46 +401,57 @@ namespace
         SY_RTC_SEC,
         SY_RTC_SAVE,
 #if defined(JWPLC_BASIC_V3)
-        SY_AI, // todo lo de una entrada: se elige arriba y el resto de la vista es de ella
-        SY_CAL_INPUT,
-        SY_AI_READ,
+        SY_AI, // lista con el valor en uso de cada entrada
+        SY_AI_CH0,
+        SY_MAINS = SY_AI_CH0 + 4,
+        SY_MAINS_ALL,
+        SY_MAINS_N,
+        SY_MAINS_EDIT,
+        SY_MAINS_FIX,
+        SY_MAINS_SAVE,
+        SY_MAINS_SAME,
+        SY_CH, // AI0.x / AJUSTES: una sola vista para las cuatro entradas
+        SY_CH_TYPE,
+        SY_CH_TYPE_FIX,
+        SY_CH_USE,
+        SY_CH_SHUNT,
+        SY_CH_SHUNT_FIX,
+        SY_CH_FILTER,
+        SY_CH_FILTER_FIX,
+        SY_CH_SAVE,
         SY_CAL,
-        SY_AIF_F0,
-        SY_AIF_MAINS = SY_AIF_F0 + 8, // antes, dos filas por entrada: la editable y la fijada por el programa
-        SY_AIF_MAINS_FIX,
-        SY_AIF_SAVE,
-#else
-        SY_CAL,
-#endif
-#if defined(JWPLC_BASIC_V3)
-        SY_CAL_KIND,
-        SY_CAL_TPL_V,
-        SY_CAL_TPL_MA,
-        SY_CAL_SHUNT,
-        SY_CAL_SHUNT_FIX,
-        SY_CAL_SHUNT_SAVE,
-#endif
+        SY_CH_RECAL,
+        SY_CH_NOTE,
         SY_CAL_STATE,
         SY_CAL_READ,
-#if defined(JWPLC_BASIC_V3)
+        SY_CAL_RANGE,
+        SY_CAL_TPL_V,
+        SY_CAL_TPL_MA,
         SY_CAL_PTS,
-        SY_CAL_PSTATE,
-        SY_CAL_PREAD,
+        SY_CAL_FACTORY,
+        SY_CAL_PREV,
         SY_CAL_V0,
         SY_CAL_ADD = SY_CAL_V0 + JWPLC_AI_CAL_POINTS,
         SY_CAL_SAVE,
-        SY_CAL_FACTORY,
+#else
+        SY_CAL,
+        SY_CAL_STATE,
+        SY_CAL_READ,
 #endif
         SY_FIRMWARE,
+        SY_SEC, // SEGURIDAD: carga por USB (v3), PIN y sesión
 #if defined(JWPLC_BASIC_V3)
-        SY_SEC, // SEGURIDAD: carga por USB y PIN
         SY_USB_STATE,
         SY_USB_ON,
         SY_USB_OFF,
 #endif
         SY_PIN,
+        SY_LOGOUT,
+        SY_PLC_STOP,
+        SY_PLC_RUN,
         SY_COUNT
     };
+    static_assert(SY_COUNT <= 64, "una página del menú admite 64 filas");
     JWPLC_UIMenuNode sysNodes[SY_COUNT];
 
     JWPLC_UIMenu pages[PAGE_COUNT];
@@ -445,6 +501,12 @@ namespace
 #define BUILD_STEP __attribute__((noinline))
     constexpr uint8_t R = JWPLC_UI_MENU_ROOT;
 
+    // Al entrar en una vista (más abajo).
+    void openChannel(uint8_t node);
+    void openMains(uint8_t node);
+    void openCal(uint8_t node);
+    void openCalPoints(uint8_t node);
+
     BUILD_STEP void buildRoot()
     {
         // Raíz: cuatro categorías con descripción.
@@ -458,7 +520,7 @@ namespace
         {
             JWPLC_UIMenu m = JWPLC_UIMenuField(0xE0, 0, 0, JWPLC_DISPLAY_W, JWPLC_DISPLAY_H, "CONFIG", rootNodes,
                                                ROOT_COUNT, 0, 2, false);
-            pages[PAGE_ROOT] = JWPLC_UIMenuBarStyle(m, nullptr, "MENU PRINCIPAL");
+            pages[PAGE_ROOT] = JWPLC_UIMenuBarStyle(m, nullptr);
         }
     }
 
@@ -586,55 +648,102 @@ namespace
     }
 
 #if defined(JWPLC_BASIC_V3)
-    BUILD_STEP void buildSysAnalog()
+    BUILD_STEP void buildSysAnalogList()
     {
         // Variante de la placa (A22_10): con 2 AI solo se ofrecen AI0.0 y AI0.1; sin AI la sección no aparece.
         const uint8_t aiN = jwplcIdentityAnalogInputs() > 4 ? 4 : jwplcIdentityAnalogInputs();
         calHasAi = aiN > 0;
-        sysNodes[SY_AI] = JWPLC_UIMenuNodeShowIf(section(R, "ENTRADAS ANALOGICAS", "ANALOGICAS", &aifDirty), &calHasAi, true);
-        sysNodes[SY_CAL_INPUT] = JWPLC_UIMenuEditEnum(SY_AI, "ENTRADA", &dCalCh, CAL_INPUTS, aiN > 0 ? aiN : 1);
-        sysNodes[SY_AI_READ] = text(SY_AI, "LECTURA", sAiRead, &tAiRead);
+        snprintf(sAiCount, sizeof(sAiCount), "%u", (unsigned)aiN);
+        sysNodes[SY_AI] = JWPLC_UIMenuNodeShowIf(section(R, "ENTRADAS ANALOGICAS", "ENTRADAS ANALOGICAS"), &calHasAi, true);
         for (uint8_t i = 0; i < 4; ++i)
         {
-            sysNodes[SY_AIF_F0 + 2 * i] = JWPLC_UIMenuNodeShowIf(
-                prot(JWPLC_UIMenuEditEnum(SY_AI, "SUAVIZADO", &dAifFilter[i], AIF_FILTERS, 4)), &aifEdit[i], true);
-            sysNodes[SY_AIF_F0 + 2 * i + 1] = JWPLC_UIMenuNodeShowIf(text(SY_AI, "SUAVIZ.", sAifFilter[i]), &aifFixed[i], true);
+            aiShow[i] = i < aiN;
+            JWPLC_UIMenuNode &n = sysNodes[SY_AI_CH0 + i];
+            n = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuNodeTone(JWPLC_UIMenuAction(SY_AI, CAL_INPUTS[i]), &tAi[i]), &aiShow[i], true);
+            n.shownText = sAi[i];
+            n.opens = SY_CH;
+            n.beforeOpen = openChannel;
         }
-        sysNodes[SY_AIF_MAINS] = JWPLC_UIMenuNodeShowIf(
-            prot(JWPLC_UIMenuEditEnum(SY_AI, "RED (TODAS)", &dAifMains, AIF_MAINS, 3)), &aifMainsEdit, true);
-        sysNodes[SY_AIF_MAINS_FIX] = JWPLC_UIMenuNodeShowIf(text(SY_AI, "RED", sAifMains), &aifMainsFixed, true);
-        sysNodes[SY_AIF_SAVE] = saveRow(SY_AI, "GUARDAR", &aifDirty, CONFIRM_AIF_SAVE);
+    }
+
+    BUILD_STEP void buildSysAnalogMains()
+    {
+        sysNodes[SY_MAINS] = section(SY_AI, "50/60 Hz PARA TODAS", "FILTRO 50/60 Hz", &mainsDirty);
+        sysNodes[SY_MAINS].beforeOpen = openMains;
+        sysNodes[SY_MAINS_ALL] = text(SY_MAINS, "AFECTA A TODAS", "", &tWarn);
+        sysNodes[SY_MAINS_N] = text(SY_MAINS, "ENTRADAS", sAiCount);
+        sysNodes[SY_MAINS_EDIT] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuEditEnum(SY_MAINS, "FILTRO", &dMains, AIF_MAINS, 3)), &mainsEdit, true);
+        sysNodes[SY_MAINS_FIX] = JWPLC_UIMenuNodeShowIf(text(SY_MAINS, "FILTRO", sMains), &mainsFixed, true);
+        sysNodes[SY_MAINS_SAVE] = JWPLC_UIMenuNodeShowIf(
+            JWPLC_UIMenuNodeOkText(saveRow(SY_MAINS, "APLICAR A TODAS", &mainsDirty, CONFIRM_MAINS_SAVE), "APLICAR"), &mainsDirty, true);
+        sysNodes[SY_MAINS_SAME] = JWPLC_UIMenuNodeShowIf(text(SY_MAINS, "SIN CAMBIOS", "", &tMuted), &mainsSame, true);
+    }
+
+    BUILD_STEP void buildSysAnalogChannel()
+    {
+        sysNodes[SY_CH] = JWPLC_UIMenuNodeShowIf(section(R, "AI", aiTitle, &aiDirty), &kNever, true); // se abre desde la lista
+        sysNodes[SY_CH_TYPE] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuEditEnum(SY_CH, "TIPO DE ENTRADA", &dType, AI_TYPES, 2)), &typeEdit, true);
+        sysNodes[SY_CH_TYPE_FIX] = JWPLC_UIMenuNodeShowIf(text(SY_CH, "TIPO", sType), &typeFixed, true);
+        sysNodes[SY_CH_USE] = text(SY_CH, "EN USO", sAiUse, &tAiUse);
+        sysNodes[SY_CH_SHUNT] = JWPLC_UIMenuNodeShowIf(
+            JWPLC_UIMenuNodeDigits(prot(JWPLC_UIMenuEditNum(SY_CH, "SHUNT OHM", &dShunt, 10.0f, 999.999f, 0.001f, 3))), &shuntEdit, true);
+        sysNodes[SY_CH_SHUNT_FIX] = JWPLC_UIMenuNodeShowIf(text(SY_CH, "SHUNT", sShunt), &shuntFixed, true);
+        sysNodes[SY_CH_FILTER] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuEditEnum(SY_CH, "SUAVIZADO", &dFilter, AIF_FILTERS, 4)), &filterEdit, true);
+        sysNodes[SY_CH_FILTER_FIX] = JWPLC_UIMenuNodeShowIf(text(SY_CH, "SUAV.", sFilter), &filterFixed, true);
+    }
+
+    BUILD_STEP void buildSysAnalogSave()
+    {
+        sysNodes[SY_CH_SAVE] = JWPLC_UIMenuNodeShowIf(saveRow(SY_CH, aiSaveLabel, &aiDirty, CONFIRM_AI_SAVE), &aiDirty, true);
+        sysNodes[SY_CAL] = JWPLC_UIMenuNodeShowIf(section(SY_CH, aiCalLabel, aiCalLabel, &calDirty), &aiClean, true);
+        sysNodes[SY_CAL].beforeOpen = openCal;
+        sysNodes[SY_CH_RECAL] = JWPLC_UIMenuNodeShowIf(text(SY_CH, "RECALIBRAR mA", "", &tWarn), &noteRecal, true);
+        sysNodes[SY_CH_NOTE] = JWPLC_UIMenuNodeShowIf(text(SY_CH, "SHUNT EXTERNO", "", &tMuted), &noteShunt, true);
     }
 
     BUILD_STEP void buildSysCal()
     {
-        sysNodes[SY_CAL] = section(SY_AI, "CALIBRAR", calInTitle, &shuntDirty);
-        sysNodes[SY_CAL_KIND] = JWPLC_UIMenuEditEnum(SY_CAL, "SEÑAL", &dCalKind, CAL_KINDS, 2);
-        sysNodes[SY_CAL_SHUNT] = JWPLC_UIMenuNodeShowIf(
-            JWPLC_UIMenuNodeDigits(prot(JWPLC_UIMenuEditNum(SY_CAL, "SHUNT", &dShunt, 10.0f, 999.999f, 0.001f, 3, "ohm"))), &shuntEdit, true);
-        sysNodes[SY_CAL_SHUNT_FIX] = JWPLC_UIMenuNodeShowIf(text(SY_CAL, "SHUNT", sCalShunt), &shuntFixed, true);
-        sysNodes[SY_CAL_SHUNT_SAVE] = JWPLC_UIMenuNodeShowIf(saveRow(SY_CAL, "GUARDAR SHUNT", &shuntDirty, CONFIRM_SHUNT_SAVE), &shuntDirty, true);
+        sysNodes[SY_CAL_STATE] = text(SY_CAL, calTableLabel, sCalState, &tCalState);
+        sysNodes[SY_CAL_READ] = text(SY_CAL, "LECTURA", sAiUse, &tAiUse);
+        sysNodes[SY_CAL_RANGE] = text(SY_CAL, calRangeLabel, sCalRange);
         sysNodes[SY_CAL_TPL_V] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuEditEnum(SY_CAL, "PLANTILLA", &dCalTpl, CAL_TPL_NAMES[0], 5), &calIsMa, false);
         sysNodes[SY_CAL_TPL_MA] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuEditEnum(SY_CAL, "PLANTILLA", &dCalTpl, CAL_TPL_NAMES[1], 4), &calIsMa, true);
-        sysNodes[SY_CAL_PTS] = prot(section(SY_CAL, "PUNTOS", calTitle, &calDirty));
-        sysNodes[SY_CAL_PSTATE] = text(SY_CAL_PTS, "ESTADO", sCalState, &tCalState);
-        sysNodes[SY_CAL_PREAD] = text(SY_CAL_PTS, "LECTURA", sCalRead, &tCalRead);
+        sysNodes[SY_CAL_PTS] = JWPLC_UIMenuNodeOkText(prot(section(SY_CAL, calNewLabel, calTitle)), "ABRIR");
+        sysNodes[SY_CAL_PTS].draftFlag = &calDirty; // avisa SIN GUARDAR; al volver no pregunta: el borrador sigue en CALIBRAR
+        sysNodes[SY_CAL_PTS].shownText = sCalProgress;
+        sysNodes[SY_CAL_PTS].beforeOpen = openCalPoints;
+        sysNodes[SY_CAL_FACTORY] = prot(JWPLC_UIMenuAction(SY_CAL, "VOLVER A FABRICA"), CONFIRM_CAL_FACTORY);
+    }
+
+    BUILD_STEP void buildSysCalPoint(uint8_t i)
+    {
+        JWPLC_UIMenuNode &n = sysNodes[SY_CAL_V0 + i];
+        n = JWPLC_UIMenuNodeOkText(JWPLC_UIMenuNodeTone(prot(JWPLC_UIMenuNodeDigits(
+                JWPLC_UIMenuEditNum(SY_CAL_PTS, calLabel[i], &dCalPoint[i], 0.0f, 10.0f, 0.001f, 3))), &tCalPoint[i]), "MEDIR");
+        n = JWPLC_UIMenuNodeShowIf(n, &calShow[i], true);
+        n.shownText = sCalPoint[i];
+        n.emptyStart = &calNow;
+        n.editView = &calView[i];
+        calView[i].title = calViewTitle[i];
+        calView[i].action = calViewAction[i];
+        calView[i].liveLabel = "LECTURA";
+        calView[i].live = sCalLive;
+        calView[i].prompt = "VALOR DEL MULTIMETRO";
+        calView[i].hint = "\x11 \x10 CIFRA     \x1E \x1F VALOR";
+        calView[i].okText = "TOMAR";
     }
 
     BUILD_STEP void buildSysCalPoints()
     {
+        sysNodes[SY_CAL_PREV] = text(SY_CAL_PTS, "PREVIA", sCalPrev, &tCalRead);
         for (uint8_t i = 0; i < CAL_N; ++i)
-        {
-            JWPLC_UIMenuNode n = JWPLC_UIMenuEditNum(SY_CAL_PTS, calLabel[i], &dCalPoint[i], 0.0f, 10.0f, 0.001f);
-            n.decimals = 3;
-            n.valuePrefix = calPrefix[i];
-            n.emptyStart = &calNow;
-            n = JWPLC_UIMenuNodeLRStep(JWPLC_UIMenuNodeTone(prot(n), &tCalPoint[i]), 100);
-            sysNodes[SY_CAL_V0 + i] = JWPLC_UIMenuNodeShowIf(n, &calShow[i], true);
-        }
-        sysNodes[SY_CAL_ADD] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuNodeFormat(JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(SY_CAL_PTS, "AÑADIR PUNTO"), "AÑADIR"), "+"), &calCanAdd, true);
-        sysNodes[SY_CAL_SAVE] = saveRow(SY_CAL_PTS, "GUARDAR", &calDirty, CONFIRM_CAL_SAVE);
-        sysNodes[SY_CAL_FACTORY] = prot(JWPLC_UIMenuAction(SY_CAL, "VALOR DE FABRICA"), CONFIRM_CAL_FACTORY);
+            buildSysCalPoint(i);
+        sysNodes[SY_CAL_ADD] = JWPLC_UIMenuNodeShowIf(JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(SY_CAL_PTS, "AÑADIR PUNTO"), "AÑADIR"), &calCanAdd, true);
+        sysNodes[SY_CAL_SAVE] = saveRow(SY_CAL_PTS, "GUARDAR TABLA", &calDirty, CONFIRM_CAL_SAVE);
+        sysNodes[SY_CAL_SAVE].shownText = sCalCount;
     }
 #endif
 
@@ -642,22 +751,33 @@ namespace
     {
 #if !defined(JWPLC_BASIC_V3)
         sysNodes[SY_CAL] = section(R, "ENTRADAS ANALOGICAS", "ANALOGICAS");
-#endif
         sysNodes[SY_CAL_STATE] = text(SY_CAL, "ESTADO", sCalState, &tCalState);
         sysNodes[SY_CAL_READ] = text(SY_CAL, "LECTURA", sCalRead, &tCalRead);
+#endif
         sysNodes[SY_FIRMWARE] = prot(JWPLC_UIMenuAction(R, "RESTAURAR FIRMWARE"), CONFIRM_FIRMWARE);
-#if defined(JWPLC_BASIC_V3)
+    }
+
+    BUILD_STEP void buildSysSecurity()
+    {
         sysNodes[SY_SEC] = section(R, "SEGURIDAD", "SEGURIDAD");
+#if defined(JWPLC_BASIC_V3)
         sysNodes[SY_USB_STATE] = text(SY_SEC, "USB", sUsb, &tUsb);
         sysNodes[SY_USB_ON] = JWPLC_UIMenuNodeShowIf(
             prot(JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(SY_SEC, "HABILITAR USB 10 MIN"), "HABILITAR")), &usbCanOpen, true);
         sysNodes[SY_USB_OFF] = JWPLC_UIMenuNodeShowIf(
             JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(SY_SEC, "BLOQUEAR USB AHORA"), "BLOQUEAR"), &usbCanClose, true);
-        constexpr uint8_t PIN_PARENT = SY_SEC;
-#else
-        constexpr uint8_t PIN_PARENT = R;
 #endif
-        sysNodes[SY_PIN] = prot(JWPLC_UIMenuEditPin(PIN_PARENT, "CAMBIAR PIN", newPin, 4), CONFIRM_PIN);
+        sysNodes[SY_PIN] = prot(JWPLC_UIMenuEditPin(SY_SEC, "CAMBIAR PIN", newPin, 4), CONFIRM_PIN);
+        sysNodes[SY_LOGOUT] = JWPLC_UIMenuNodeShowIf(
+            JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(SY_SEC, "CERRAR SESION"), "CERRAR"), &sessionOpen, true);
+    }
+
+    BUILD_STEP void buildSysPlc()
+    {
+        sysNodes[SY_PLC_STOP] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(R, "DETENER PLC"), "DETENER"), CONFIRM_PLC_STOP), &plcCanStop, true);
+        sysNodes[SY_PLC_RUN] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(R, "ARRANCAR PLC"), "ARRANCAR"), CONFIRM_PLC_RUN), &plcCanRun, true);
         pages[PAGE_SYS] = page(0xE4, PAGE_NAMES[PAGE_SYS], sysNodes, SY_COUNT);
     }
 
@@ -671,13 +791,24 @@ namespace
         buildSysDisplay();
         buildSysClock();
 #if defined(JWPLC_BASIC_V3)
-        buildSysAnalog();
+        buildSysAnalogList();
+        buildSysAnalogMains();
+        buildSysAnalogChannel();
+        buildSysAnalogSave();
         buildSysCal();
         buildSysCalPoints();
 #endif
         buildSysRest();
+        buildSysSecurity();
+        buildSysPlc();
     }
 #undef BUILD_STEP
+
+    // El programa no está corriendo: detenido desde aquí, desde la web o por el propio programa.
+    bool plcStopped()
+    {
+        return (jwplcPlcState != nullptr && jwplcPlcState() == JWPLC_PLC_STOP) || (plcNoted && !plcRunning);
+    }
 
     bool checkPin(const char *pin)
     {
@@ -754,17 +885,6 @@ namespace
         dId = r.slaveId;
     }
 
-#if defined(JWPLC_BASIC_V3)
-    void loadAifDraft()
-    {
-        JWPLC_AIConfig c;
-        jwplcAnalogConfigGet(&c);
-        dAifMains = c.mains;
-        for (uint8_t k = 0; k < 4; ++k)
-            dAifFilter[k] = c.filter[k];
-    }
-#endif
-
     void loadLcdDraft()
     {
         const JWPLC_DisplayConfig &c = JWPLC_SysConfig.display();
@@ -794,30 +914,46 @@ namespace
     }
 
 #if defined(JWPLC_BASIC_V3)
+    uint16_t aiPin()
+    {
+        return (uint16_t)(AI0_0 + aiCh);
+    }
+
+    const char *aiModeName(uint8_t mode)
+    {
+        return mode == AI_0_10V ? "0-10 V" : mode == AI_0_20MA ? "0-20 mA" : "4-20 mA";
+    }
+
     JWPLC_AICalTable &calTable()
     {
-        return calDraft[dCalCh & 3][dCalKind & 1];
+        return calDraft[aiCh & 3][dCalKind & 1];
     }
 
-    void loadShuntDraft()
+    // Tabla de corriente del usuario hecha con otro shunt.
+    bool calOtherShunt(uint8_t ch, float ohm)
     {
-        dShunt = JWPLC_AI.shunt((uint16_t)(AI0_0 + dCalCh));
+        JWPLC_AICalTable u;
+        return jwplcAnalogCalGetStored(ch, JWPLC_AI_CAL_MA, false, &u) && u.mask != 0 && !jwplcAnalogCalMatches(ch, &u, ohm);
     }
 
-    // Después de cambiar la entrada, la señal o el valor.
-    void updateShunt()
+    struct AiChange
     {
-        const float now = JWPLC_AI.shunt((uint16_t)(AI0_0 + dCalCh));
-        const bool fixed = jwplcAnalogShuntFixed((uint8_t)dCalCh);
-        shuntFixed = calIsMa && fixed;
-        shuntEdit = calIsMa && !fixed;
-        shuntDirty = !fixed && lroundf(dShunt * 1000.0f) != lroundf(now * 1000.0f);
-        snprintf(sCalShunt, sizeof(sCalShunt), "%.3f (PROGRAMA)", (double)now);
-    }
+        bool ma;     // con el borrador, la entrada queda en corriente
+        bool type;
+        bool shunt;  // solo si queda en corriente: en voltaje no se toca el valor guardado
+        bool filter;
+    };
 
-    bool calShuntChanged(const JWPLC_AICalTable &t)
+    AiChange aiChange(const JWPLC_AIConfig &c)
     {
-        return dCalKind == JWPLC_AI_CAL_MA && t.mask != 0 && t.shunt != jwplcAnalogShunt((uint8_t)dCalCh);
+        const uint8_t ch = (uint8_t)(aiCh & 3);
+        AiChange d;
+        const bool fixed = jwplcAnalogModeFixed(ch);
+        d.ma = fixed ? JWPLC_AI.mode(aiPin()) != AI_0_10V : dType == 1;
+        d.type = !fixed && dType != (c.mode[ch] == AI_0_10V ? 0 : 1);
+        d.shunt = d.ma && !jwplcAnalogShuntFixed(ch) && lroundf(dShunt * 1000.0f) != lroundf(c.shunt[ch] * 1000.0f);
+        d.filter = !jwplcAnalogFilterFixed(ch) && dFilter != c.filter[ch];
+        return d;
     }
 
     const CalTemplate &calTpl()
@@ -825,23 +961,26 @@ namespace
         return CAL_TPLS[calIsMa ? 1 : 0][dCalTpl];
     }
 
-    // Filas de puntos según la entrada, la señal y la plantilla elegidas.
-    void showCalPoints()
+    uint8_t calTarget()
+    {
+        return calTpl().n ? calTpl().n : calRows;
+    }
+
+    // Filas de puntos según la plantilla y lo ya registrado. seed: también los valores de partida.
+    void showCalPoints(bool seed)
     {
         const JWPLC_AICalTable &t = calTable();
-        const bool other = calShuntChanged(t);
-        calIsMa = dCalKind == JWPLC_AI_CAL_MA;
         const CalTemplate &p = calTpl();
-        snprintf(calInTitle, sizeof(calInTitle), "CALIBRAR %s", CAL_INPUTS[dCalCh & 3]);
-        snprintf(calTitle, sizeof(calTitle), "PUNTOS %s", CAL_INPUTS[dCalCh & 3]);
-        const uint8_t rows = p.n ? p.n : calRows;
-        const float top = calIsMa ? 20.0f : 10.0f;
+        const uint8_t rows = calTarget();
+        const char *unit = calIsMa ? "mA" : "V";
+        snprintf(calTitle, sizeof(calTitle), "%s / PUNTOS %s", CAL_INPUTS[aiCh & 3], unit);
         calCanAdd = p.n == 0 && rows < CAL_N;
         for (uint8_t i = 0; i < CAL_N; ++i)
         {
             const bool set = (t.mask & (1u << i)) != 0;
             JWPLC_UIMenuNode &n = sysNodes[SY_CAL_V0 + i];
             calShow[i] = i < rows;
+            snprintf(calViewTitle[i], sizeof(calViewTitle[i]), "%s / PUNTO %u", CAL_INPUTS[aiCh & 3], (unsigned)i + 1);
             if (p.n)
             {
                 // Margen: hasta 1 V (2 mA) del nominal, sin llegar al punto vecino.
@@ -852,17 +991,25 @@ namespace
                     hi = (p.nominal[i + 1] - p.nominal[i]) / 2;
                 n.min = p.nominal[i] < lo ? 0.0f : p.nominal[i] - lo;
                 n.max = p.nominal[i] + hi;
-                snprintf(calLabel[i], sizeof(calLabel[i]), "PUNTO %g %s", (double)p.nominal[i], calIsMa ? "mA" : "V");
+                snprintf(calLabel[i], sizeof(calLabel[i]), "%g %s", (double)p.nominal[i], unit);
+                snprintf(calViewAction[i], sizeof(calViewAction[i]), "APLICA %g %s", (double)p.nominal[i], unit);
             }
             else
             {
                 n.min = 0.0f;
-                n.max = top * 1.1f;
+                n.max = (calIsMa ? 20.0f : 10.0f) * 1.1f;
                 snprintf(calLabel[i], sizeof(calLabel[i]), "PUNTO %u", (unsigned)i + 1);
+                strcpy(calViewAction[i], "APLICA LA REFERENCIA");
             }
-            dCalPoint[i] = set ? t.real[i] / 1000.0f : (p.n ? p.nominal[i] : NAN);
-            strcpy(calPrefix[i], set ? "OK " : "");
-            tCalPoint[i] = !set ? JWPLC_UI_MENU_TONE_MUTED : (other ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_OK);
+            if (set)
+                dCalPoint[i] = t.real[i] / 1000.0f;
+            else if (seed)
+                dCalPoint[i] = p.n ? p.nominal[i] : NAN;
+            if (set)
+                snprintf(sCalPoint[i], sizeof(sCalPoint[i]), "OK %.3f", (double)dCalPoint[i]);
+            else
+                strcpy(sCalPoint[i], "PENDIENTE");
+            tCalPoint[i] = set ? JWPLC_UI_MENU_TONE_OK : JWPLC_UI_MENU_TONE_NORMAL;
         }
     }
 
@@ -888,24 +1035,6 @@ namespace
                 return i;
         }
         return custom;
-    }
-
-    void countCalRows()
-    {
-        calRows = 2;
-        for (uint8_t i = 2; i < CAL_N; ++i)
-            if (calTable().mask & (1u << i))
-                calRows = i + 1;
-    }
-
-    // Entrada y señal elegidas: su borrador o, si no tiene puntos, lo guardado, con su plantilla.
-    void tplFromTable()
-    {
-        calIsMa = dCalKind == JWPLC_AI_CAL_MA;
-        if (calTable().mask == 0)
-            jwplcAnalogCalGet((uint8_t)dCalCh, (uint8_t)dCalKind, &calTable());
-        dCalTpl = tplOf(calTable(), (uint8_t)(dCalKind & 1));
-        countCalRows();
     }
 
     // Copia ordenada de menor a mayor y sin huecos: el personalizado se puede llenar en cualquier orden.
@@ -934,41 +1063,124 @@ namespace
         return o;
     }
 
-    void selectCalInput(int32_t ch)
+    // Puntos que faltan para poder guardar: todos los de la plantilla o dos en el personalizado.
+    uint8_t calMissing()
     {
-        dCalCh = ch & 3;
-        dCalKind = JWPLC_AI.mode((uint16_t)dCalCh) == AI_0_10V ? JWPLC_AI_CAL_V : JWPLC_AI_CAL_MA;
-        tplFromTable();
-        loadShuntDraft();
-        showCalPoints();
+        const uint8_t n = jwplcAnalogCalCount(&calTable());
+        const uint8_t need = calTpl().n ? calTpl().n : JWPLC_AI_CAL_MIN_POINTS;
+        return n < need ? need - n : 0;
     }
 
-    // Otra plantilla: se empieza de cero en el borrador; lo guardado sigue valiendo hasta GUARDAR.
+    // Lectura con una tabla: valor en V o mA. Sin tabla de corriente que valga, el shunt exacto, como la lee el programa.
+    float calRead(const JWPLC_AICalTable &t, int32_t uv)
+    {
+        const uint8_t ch = (uint8_t)(aiCh & 3);
+        const uint16_t shunt = jwplcAnalogShunt(ch);
+        if (calIsMa && (jwplcAnalogCalCount(&t) < JWPLC_AI_CAL_MIN_POINTS || t.shunt != shunt))
+            return jwplcAnalogShuntMilliamps(ch, uv);
+        uv = jwplcAnalogCalApply(&t, (uint8_t)dCalKind, shunt, uv);
+        return calIsMa ? uv / 1000.0f / (float)shunt : uv / 1000000.0f;
+    }
+
+    void updateCal()
+    {
+        const uint8_t ch = (uint8_t)(aiCh & 3);
+        const char *unit = calIsMa ? "mA" : "V";
+        JWPLC_AICalTable t;
+        jwplcAnalogCalGet(ch, (uint8_t)dCalKind, &t);
+        tCalState = JWPLC_UI_MENU_TONE_MUTED;
+        if (calIsMa && calOtherShunt(ch, JWPLC_AI.shunt(aiPin())))
+        {
+            strcpy(sCalState, "OTRO SHUNT");
+            tCalState = JWPLC_UI_MENU_TONE_WARN;
+        }
+        else if (t.mask == 0)
+            strcpy(sCalState, "SIN TABLA");
+        else if (jwplcAnalogCalIsFactory(ch, (uint8_t)dCalKind))
+            strcpy(sCalState, "DE FABRICA");
+        else
+        {
+            snprintf(sCalState, sizeof(sCalState), "%u PUNTOS", (unsigned)jwplcAnalogCalCount(&t));
+            tCalState = JWPLC_UI_MENU_TONE_OK;
+        }
+        snprintf(calTableLabel, sizeof(calTableLabel), "TABLA %s", unit);
+        strcpy(calRangeLabel, calIsMa ? "SHUNT OHM" : "RANGO");
+        if (calIsMa)
+            snprintf(sCalRange, sizeof(sCalRange), "%.3f", (double)JWPLC_AI.shunt(aiPin()));
+        else
+            strcpy(sCalRange, "0-10 V");
+
+        const uint8_t n = jwplcAnalogCalCount(&calTable());
+        calDirty = n > 0;
+        strcpy(calNewLabel, n > 0 ? "CONTINUAR" : "NUEVA TABLA");
+        snprintf(sCalProgress, sizeof(sCalProgress), "%u/%u >", (unsigned)n, (unsigned)calTarget());
+        snprintf(sCalCount, sizeof(sCalCount), "%u/%u", (unsigned)n, (unsigned)calTarget());
+        // Con puntos tomados, otra plantilla los borra: se pregunta.
+        sysNodes[SY_CAL_TPL_V].confirmPopupId = calDirty ? CONFIRM_CAL_TPL : 0xFFU;
+        sysNodes[SY_CAL_TPL_MA].confirmPopupId = calDirty ? CONFIRM_CAL_TPL : 0xFFU;
+
+        int32_t uv = 0, pp = 0;
+        if (!jwplcAnalogCalSample(ch, &uv, &pp))
+        {
+            strcpy(sCalLive, JWPLC_AI.present() ? "..." : "SIN MODULO");
+            strcpy(sCalPrev, sCalLive);
+            tCalRead = JWPLC_UI_MENU_TONE_MUTED;
+            return;
+        }
+        calNow = calRead(t, uv); // la tabla activa sigue en uso mientras se toman los puntos
+        snprintf(sCalLive, sizeof(sCalLive), "%.3f %s", (double)calNow, unit);
+        tCalRead = JWPLC_UI_MENU_TONE_MUTED;
+        if (n < JWPLC_AI_CAL_MIN_POINTS)
+            snprintf(sCalPrev, sizeof(sCalPrev), "FALTAN %u", (unsigned)(JWPLC_AI_CAL_MIN_POINTS - n));
+        else
+        {
+            snprintf(sCalPrev, sizeof(sCalPrev), "%.3f %s", (double)calRead(calSorted(calTable()), uv), unit);
+            tCalRead = pp > CAL_NOISE_UV ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_NORMAL; // ámbar: aún inestable
+        }
+    }
+
+    // Otra plantilla: el borrador empieza de cero; lo guardado sigue valiendo hasta GUARDAR TABLA.
     void selectCalTpl()
     {
-        JWPLC_AICalTable saved;
-        jwplcAnalogCalGet((uint8_t)dCalCh, (uint8_t)dCalKind, &saved);
-        calTable() = saved.mask != 0 && tplOf(saved, (uint8_t)(dCalKind & 1)) == dCalTpl ? saved : JWPLC_AICalTable{};
-        countCalRows();
-        showCalPoints();
+        calTable() = JWPLC_AICalTable{};
+        calRows = 2;
+        showCalPoints(true);
+        updateCal();
     }
 
-    void loadCalDraft()
+    void openCal(uint8_t)
     {
-        for (uint8_t c = 0; c < 4; ++c)
-            for (uint8_t k = 0; k < 2; ++k)
-                jwplcAnalogCalGet(c, k, &calDraft[c][k]);
-        showCalPoints();
+        calIsMa = JWPLC_AI.mode(aiPin()) != AI_0_10V;
+        dCalKind = calIsMa ? JWPLC_AI_CAL_MA : JWPLC_AI_CAL_V;
+        JWPLC_AICalTable t = calTable();
+        calRows = 2;
+        if (t.mask == 0)
+            jwplcAnalogCalGet((uint8_t)aiCh, (uint8_t)dCalKind, &t); // solo para proponer la misma plantilla
+        else
+            for (uint8_t i = 2; i < CAL_N; ++i)
+                if (t.mask & (1u << i))
+                    calRows = i + 1;
+        dCalTpl = tplOf(t, (uint8_t)dCalKind);
+        showCalPoints(true);
+        updateCal();
     }
 
-    // Un borrador sin puntos no es un cambio: elegir otra plantilla no borra lo guardado.
-    bool calTableDirty(uint8_t c, uint8_t k)
+    void openCalPoints(uint8_t)
     {
-        if (calDraft[c][k].mask == 0)
-            return false;
-        JWPLC_AICalTable saved;
-        jwplcAnalogCalGet(c, k, &saved);
-        return memcmp(&saved, &calDraft[c][k], sizeof(saved)) != 0;
+        showCalPoints(true);
+        updateCal();
+    }
+
+    // Después de registrar un punto: al siguiente pendiente o a GUARDAR TABLA.
+    void nextCalPoint()
+    {
+        for (uint8_t i = 0; i < calTarget(); ++i)
+            if ((calTable().mask & (1u << i)) == 0)
+            {
+                JWPLC_Display.systemSelect((uint8_t)(SY_CAL_V0 + i));
+                return;
+            }
+        JWPLC_Display.systemSelect(SY_CAL_SAVE);
     }
 
     // OK sobre un punto: toma lo que está midiendo el ADC y lo asocia al valor real que escribió el usuario.
@@ -976,15 +1188,13 @@ namespace
     const char *captureCalPoint(uint8_t i)
     {
         int32_t uv = 0, pp = 0;
-        if (calIsMa && shuntDirty)
-            return "GUARDE ANTES EL SHUNT";
         if (!JWPLC_AI.present())
             return "NO RESPONDE EL MODULO ANALOGICO";
-        if (!jwplcAnalogCalSample((uint8_t)dCalCh, &uv, &pp))
+        if (!jwplcAnalogCalSample((uint8_t)aiCh, &uv, &pp))
             return "ESPERE UN SEGUNDO Y REPITA";
         if (pp > CAL_NOISE_UV)
             return "SEÑAL INESTABLE: ESPERE Y REPITA";
-        const uint16_t shunt = jwplcAnalogShunt((uint8_t)dCalCh);
+        const uint16_t shunt = jwplcAnalogShunt((uint8_t)aiCh);
         const int32_t real = (int32_t)lroundf(dCalPoint[i] * 1000.0f);
         const int64_t expected = (int64_t)real * (calIsMa ? shunt : 1000);
         const int64_t diff = uv > expected ? uv - expected : expected - uv;
@@ -992,7 +1202,7 @@ namespace
             return calIsMa ? "NO COINCIDE: REVISE SEÑAL Y SHUNT" : "NO COINCIDE CON LA SEÑAL";
 
         JWPLC_AICalTable t = calTable();
-        if (calShuntChanged(t))
+        if (calIsMa && t.mask != 0 && t.shunt != shunt)
             t = JWPLC_AICalTable{}; // los puntos de otro shunt no se mezclan
         // Deben crecer junto con los puntos vecinos, separados al menos 0,2 V del borne.
         for (uint8_t j = 0; j < CAL_N; ++j)
@@ -1014,65 +1224,79 @@ namespace
         return nullptr;
     }
 
-    void updateCal()
+    // Textos, avisos y filas visibles de la lista, del filtro común y de la entrada abierta.
+    void updateAnalog()
     {
-        const JWPLC_AICalTable &t = calTable();
-        const uint16_t shunt = jwplcAnalogShunt((uint8_t)dCalCh);
-        uint8_t n = 0;
-        for (uint8_t i = 0; i < CAL_N; ++i)
-            n += (t.mask >> i) & 1u;
-        updateShunt();
-        JWPLC_AICalTable inUse = calSorted(t); // con la que se muestra LECTURA
-        if (n == 0)
+        JWPLC_AIConfig c;
+        jwplcAnalogConfigGet(&c);
+        const bool present = JWPLC_AI.present();
+        for (uint8_t i = 0; i < 4; ++i)
         {
-            jwplcAnalogCalGet((uint8_t)dCalCh, (uint8_t)dCalKind, &inUse);
-            strcpy(sCalState, inUse.mask != 0 ? "SIGUE LA ANTERIOR" : "SIN CALIBRAR");
-            tCalState = inUse.mask != 0 ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_NORMAL;
-        }
-        else if (calShuntChanged(t))
-        {
-            snprintf(sCalState, sizeof(sCalState), "ERA %u ohm", (unsigned)t.shunt);
-            tCalState = JWPLC_UI_MENU_TONE_WARN;
-        }
-        else if (n < JWPLC_AI_CAL_MIN_POINTS)
-        {
-            strcpy(sCalState, "FALTA 1 PUNTO");
-            tCalState = JWPLC_UI_MENU_TONE_WARN;
-        }
-        else
-        {
-            if (jwplcAnalogCalIsFactory((uint8_t)dCalCh, (uint8_t)dCalKind) &&
-                !calTableDirty((uint8_t)dCalCh, (uint8_t)dCalKind))
-                strcpy(sCalState, "DE FABRICA");
-            else
-                snprintf(sCalState, sizeof(sCalState), "%u PUNTOS", (unsigned)n);
-            tCalState = JWPLC_UI_MENU_TONE_OK;
-        }
-        if (n > 0 && !calShuntChanged(t) && calTpl().n && n < calTpl().n)
-        {
-            snprintf(sCalState, sizeof(sCalState), "%u DE %u PUNTOS", (unsigned)n, (unsigned)calTpl().n);
-            tCalState = JWPLC_UI_MENU_TONE_WARN;
+            if (!aiShow[i])
+                continue;
+            const uint16_t in = (uint16_t)(AI0_0 + i);
+            const uint8_t fault = JWPLC_AI.fault(in);
+            if (fault == AI_NO_MODULE)
+            {
+                strcpy(sAi[i], present ? "..." : "SIN MODULO");
+                tAi[i] = present ? JWPLC_UI_MENU_TONE_MUTED : JWPLC_UI_MENU_TONE_ERROR;
+                continue;
+            }
+            const bool ma = JWPLC_AI.mode(in) != AI_0_10V;
+            snprintf(sAi[i], sizeof(sAi[i]), "%.3f %s", (double)(ma ? JWPLC_AI.milliamps(in) : JWPLC_AI.volts(in)), ma ? "mA" : "V");
+            // Los mismos colores que la pantalla de inicio.
+            tAi[i] = fault != AI_OK ? JWPLC_UI_MENU_TONE_ERROR : jwplcAnalogWarn(i) ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_NORMAL;
         }
 
-        // Lectura con el borrador aplicado: al registrar un punto se ve enseguida el resultado.
-        int32_t uv = 0, pp = 0;
-        if (!jwplcAnalogCalSample((uint8_t)dCalCh, &uv, &pp))
-        {
-            strcpy(sCalRead, JWPLC_AI.present() ? "..." : "SIN MODULO");
-            tCalRead = JWPLC_UI_MENU_TONE_MUTED;
-            return;
-        }
-        float v;
-        if (calIsMa && (jwplcAnalogCalCount(&inUse) < JWPLC_AI_CAL_MIN_POINTS || inUse.shunt != shunt))
-            v = jwplcAnalogShuntMilliamps((uint8_t)dCalCh, uv); // sin tabla que valga: el shunt exacto, como la lee el programa
-        else
-        {
-            uv = jwplcAnalogCalApply(&inUse, (uint8_t)dCalKind, shunt, uv);
-            v = calIsMa ? uv / 1000.0f / (float)shunt : uv / 1000000.0f;
-        }
-        calNow = v;
-        snprintf(sCalRead, sizeof(sCalRead), "%.3f %s", (double)v, calIsMa ? "mA" : "V");
-        tCalRead = pp > CAL_NOISE_UV ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_NORMAL; // ámbar: aún inestable
+        mainsFixed = jwplcAnalogMainsFixed();
+        mainsEdit = !mainsFixed;
+        mainsDirty = mainsEdit && dMains != c.mains;
+        mainsSame = mainsEdit && !mainsDirty;
+        snprintf(sMains, sizeof(sMains), "%s (PROGRAMA)", AIF_MAINS[JWPLC_AI.mains()]);
+
+        const uint8_t ch = (uint8_t)(aiCh & 3);
+        const AiChange d = aiChange(c);
+        const uint8_t mode = JWPLC_AI.mode(aiPin());
+        strcpy(sAiUse, sAi[ch]);
+        tAiUse = tAi[ch];
+        aiDirty = d.type || d.shunt || d.filter;
+        aiClean = !aiDirty;
+        typeFixed = jwplcAnalogModeFixed(ch);
+        typeEdit = !typeFixed;
+        shuntFixed = d.ma && jwplcAnalogShuntFixed(ch);
+        shuntEdit = d.ma && !shuntFixed;
+        filterFixed = jwplcAnalogFilterFixed(ch);
+        filterEdit = !filterFixed;
+        noteRecal = aiClean && d.ma && calOtherShunt(ch, JWPLC_AI.shunt(aiPin()));
+        noteShunt = aiClean && d.ma && !noteRecal;
+        snprintf(aiTitle, sizeof(aiTitle), "%s / AJUSTES", CAL_INPUTS[ch]);
+        snprintf(aiSaveLabel, sizeof(aiSaveLabel), "GUARDAR %s", CAL_INPUTS[ch]);
+        snprintf(aiCalLabel, sizeof(aiCalLabel), "CALIBRAR %s", aiModeName(mode));
+        snprintf(sType, sizeof(sType), "%s (PROGRAMA)", aiModeName(mode));
+        snprintf(sShunt, sizeof(sShunt), "%g (PROGRAMA)", (double)JWPLC_AI.shunt(aiPin()));
+        snprintf(sFilter, sizeof(sFilter), "%s (PROGRAMA)", AIF_FILTERS[JWPLC_AI.filter(aiPin())]);
+        calIsMa = mode != AI_0_10V;
+        dCalKind = calIsMa ? JWPLC_AI_CAL_MA : JWPLC_AI_CAL_V;
+        updateCal();
+    }
+
+    void openChannel(uint8_t node)
+    {
+        aiCh = (node - SY_AI_CH0) & 3;
+        JWPLC_AIConfig c;
+        jwplcAnalogConfigGet(&c);
+        dType = c.mode[aiCh] == AI_0_10V ? 0 : 1;
+        dShunt = c.shunt[aiCh];
+        dFilter = c.filter[aiCh];
+        updateAnalog();
+    }
+
+    void openMains(uint8_t)
+    {
+        JWPLC_AIConfig c;
+        jwplcAnalogConfigGet(&c);
+        dMains = c.mains;
+        updateAnalog();
     }
 #endif
 
@@ -1086,27 +1310,19 @@ namespace
 
     void loadDrafts()
     {
-#if defined(JWPLC_BASIC_V3)
-        loadCalDraft();
-        selectCalInput(0);
-#endif
         JWPLC_SysConfig.reload();
         loadNetDraft();
         loadRtuDraft();
         loadLcdDraft();
         loadRtcDraft();
 #if defined(JWPLC_BASIC_V3)
-        loadAifDraft();
+        openMains(0);
+        openChannel(SY_AI_CH0); // los borradores de calibración no se tocan: siguen donde quedaron
 #endif
         memset(newPin, 0, sizeof(newPin));
     }
 
 #if defined(JWPLC_BASIC_V3)
-    bool aifChanged(const JWPLC_AIConfig &saved, uint8_t i)
-    {
-        return i < jwplcIdentityAnalogInputs() && !jwplcAnalogFilterFixed(i) && dAifFilter[i] != saved.filter[i];
-    }
-
     void updateUsb()
     {
         const bool own = jwplcUsbProtected();
@@ -1123,46 +1339,26 @@ namespace
             strcpy(sUsb, "BLOQUEADO");
     }
 
-    void updateAif()
-    {
-        JWPLC_AIConfig c;
-        jwplcAnalogConfigGet(&c);
-        aifMainsFixed = jwplcAnalogMainsFixed();
-        aifMainsEdit = !aifMainsFixed;
-        snprintf(sAifMains, sizeof(sAifMains), "%s (PROGRAMA)", AIF_MAINS[JWPLC_AI.mains()]);
-        aifDirty = aifMainsEdit && dAifMains != c.mains;
-        for (uint8_t i = 0; i < 4; ++i)
-        {
-            const bool fixed = jwplcAnalogFilterFixed(i);
-            aifFixed[i] = i == dCalCh && fixed;
-            aifEdit[i] = i == dCalCh && !fixed;
-            snprintf(sAifFilter[i], sizeof(sAifFilter[i]), "%s (PROGRAMA)", AIF_FILTERS[JWPLC_AI.filter(AI0_0 + i)]);
-            aifDirty = aifDirty || aifChanged(c, i);
-        }
-
-        // Lo mismo que lee el programa: con su filtro y la calibración guardada.
-        const uint16_t in = (uint16_t)(AI0_0 + dCalCh);
-        const bool ma = JWPLC_AI.mode(in) != AI_0_10V;
-        if (JWPLC_AI.present())
-            snprintf(sAiRead, sizeof(sAiRead), "%.3f %s", (double)(ma ? JWPLC_AI.milliamps(in) : JWPLC_AI.volts(in)), ma ? "mA" : "V");
-        else
-            strcpy(sAiRead, "SIN MODULO");
-        tAiRead = JWPLC_AI.present() ? JWPLC_UI_MENU_TONE_NORMAL : JWPLC_UI_MENU_TONE_MUTED;
-    }
 #endif
 
     // Borradores con cambios respecto a lo guardado (se recalcula en cada service()).
     void updateDirty()
     {
 #if defined(JWPLC_BASIC_V3)
-        updateAif();
+        updateAnalog();
         updateUsb();
-        updateShunt();
-        calDirty = false;
-        for (uint8_t c = 0; c < 4; ++c)
-            for (uint8_t k = 0; k < 2; ++k)
-                calDirty = calDirty || calTableDirty(c, k);
 #endif
+        sessionOpen = !JWPLC_Display.systemLocked();
+        const bool canPlc = jwplcPlcState != nullptr;
+        const uint8_t plc = canPlc ? jwplcPlcState() : JWPLC_PLC_RUN;
+        plcCanStop = canPlc && (plc == JWPLC_PLC_RUN || plc == JWPLC_PLC_STARTING);
+        plcCanRun = canPlc && !plcCanStop;
+        if (plcNotice && (plc == JWPLC_PLC_STOP || plc == JWPLC_PLC_RUN))
+        {
+            plcNotice = false;
+            JWPLC_Display.systemNotice(plc == JWPLC_PLC_STOP ? "PLC DETENIDO" : "PLC EN MARCHA",
+                                       plc == JWPLC_PLC_STOP ? "SALIDAS APAGADAS" : "SIGUE EL PROGRAMA", 2500);
+        }
         const jwcfg::NetConfig &n = JWPLC_SysConfig.net();
         if (dDhcp != n.dhcp)
             netDirty = true;
@@ -1181,8 +1377,6 @@ namespace
     }
 
     // ------------------------------------------------------------------ estado
-    bool plcRunning = true;
-    bool plcNoted = false;
     bool rtuNoted = false;
     uint32_t rtuBaud = 0;
     uint8_t rtuFormat = 0;
@@ -1314,8 +1508,9 @@ namespace
     void updateStatus()
     {
         // PLC
-        strcpy(sMode, plcRunning ? "RUN" : "STOP");
-        tMode = plcRunning ? JWPLC_UI_MENU_TONE_OK : JWPLC_UI_MENU_TONE_WARN;
+        const bool run = !plcStopped();
+        strcpy(sMode, run ? "RUN" : "STOP");
+        tMode = run ? JWPLC_UI_MENU_TONE_OK : JWPLC_UI_MENU_TONE_WARN;
         const uint32_t up = millis() / 1000;
         if (up >= 86400)
             snprintf(sUptime, sizeof(sUptime), "%lud %02lu:%02lu", (unsigned long)(up / 86400),
@@ -1494,14 +1689,15 @@ namespace
             }
         }
 
-#if defined(JWPLC_BASIC_V3)
-        updateCal();
-#endif
     }
 
     // ------------------------------------------------------------------ confirmaciones
     char cLine1[28];
-    char cLine2[24];
+    char cLine2[28];
+    char cLine3[28];
+    char cLine4[28];
+    char cTitle[20];
+    char cReject[48];
 
     // Pedido de detener el PLC (requestStop). Lo escribe la tarea web y lo atiende la de la pantalla.
     volatile uint8_t stopNow = JWPLC_SysScreenClass::STOP_NONE;
@@ -1513,6 +1709,8 @@ namespace
     {
         cLine1[0] = '\0';
         cLine2[0] = '\0';
+        cLine3[0] = '\0';
+        cLine4[0] = '\0';
         t->line1 = cLine1;
         t->line2 = cLine2;
         switch (id)
@@ -1584,63 +1782,128 @@ namespace
             t->note = "SIN REINICIAR EL PLC";
             break;
 #if defined(JWPLC_BASIC_V3)
-        case CONFIRM_AIF_SAVE:
+        case CONFIRM_AI_SAVE:
         {
-            t->question = "GUARDAR CAMBIOS?";
             JWPLC_AIConfig c;
             jwplcAnalogConfigGet(&c);
-            snprintf(cLine1, sizeof(cLine1), "RED %s", AIF_MAINS[aifMainsEdit ? dAifMains : c.mains]);
-            for (uint8_t i = 0; i < 4; ++i)
-                if (aifChanged(c, i))
-                    snprintf(cLine2 + strlen(cLine2), sizeof(cLine2) - strlen(cLine2), "%s%s", cLine2[0] ? " " : "", CAL_INPUTS[i]);
-            if (cLine2[0] != '\0')
-                strcat(cLine1, ", SUAVIZADO DE"); // «RED 60 Hz, SUAVIZADO DE» / «AI0.0 AI0.3»
+            const AiChange d = aiChange(c);
+            const uint8_t ch = (uint8_t)(aiCh & 3);
+            if (d.ma && !jwplcAnalogShuntFixed(ch) && !jwplcAnalogShuntFits(dShunt))
+            {
+                // El mayor shunt que cabe, con el divisor de 120 kΩ en paralelo.
+                const float eq = JWPLC_AI_SHUNT_MAX_V * 1000.0f / JWPLC_AI_SHUNT_MAX_MA;
+                t->rejectTitle = "SHUNT FUERA DE RANGO";
+                snprintf(cReject, sizeof(cReject), "20 mA SUPERA %.1f V\nMAXIMO %u OHM", (double)JWPLC_AI_SHUNT_MAX_V,
+                         (unsigned)(eq * 120000.0f / (120000.0f - eq)));
+                t->rejectText = cReject;
+                break;
+            }
+            if ((d.type || d.shunt) && !plcStopped())
+            {
+                // Desde aquí mismo: ir a DETENER PLC obligaría a salir y perder el borrador. Empieza en CANCELAR.
+                askedStop = true;
+                t->question = "DETENER PLC?";
+                strcpy(cLine1, "EL CAMBIO REQUIERE STOP");
+                t->verb = "DETENER";
+                t->stops = true;
+                t->choose = true;
+                break;
+            }
+            askedStop = false;
+            snprintf(cTitle, sizeof(cTitle), "GUARDAR %s?", CAL_INPUTS[ch]);
+            t->question = cTitle;
+            t->verb = "GUARDAR";
+            t->line3 = cLine3;
+            t->line4 = cLine4;
+            char *const rows[3] = {cLine2, cLine3, cLine4};
+            uint8_t n = 0;
+            if (d.type)
+                snprintf(cLine1, sizeof(cLine1), "%s > %s", aiModeName(c.mode[ch]), AI_TYPES[dType]);
             else
-                strcpy(cLine2, "SUAVIZADO SIN CAMBIOS");
-            t->verb = "GUARDAR";
-            t->note = "SIN REINICIAR EL PLC";
+                strcpy(cLine1, aiModeName(JWPLC_AI.mode(aiPin())));
+            const bool recal = d.ma && calOtherShunt(ch, dShunt);
+            if (d.ma)
+                snprintf(rows[n++], sizeof(cLine2), "SHUNT %.3f OHM", (double)dShunt);
+            if (d.filter)
+                snprintf(rows[n++], sizeof(cLine2), "SUAVIZADO %s", AIF_FILTERS[dFilter]);
+            if (recal && n < 3)
+                strcpy(rows[n++], "!RECALIBRAR mA");
+            if ((d.type || d.shunt) && n < 3)
+                strcpy(rows[n++], d.ma ? "REVISA SHUNT EXTERNO" : "REVISA EL CABLEADO");
             break;
         }
-        case CONFIRM_SHUNT_SAVE:
-        {
-            t->question = "GUARDAR SHUNT?";
-            snprintf(cLine1, sizeof(cLine1), "%s  %.3f > %.3f", CAL_INPUTS[dCalCh & 3],
-                     (double)JWPLC_AI.shunt((uint16_t)(AI0_0 + dCalCh)), (double)dShunt);
-            JWPLC_AICalTable saved;
-            jwplcAnalogCalGet((uint8_t)dCalCh, JWPLC_AI_CAL_MA, &saved);
-            strcpy(cLine2, saved.mask != 0 && saved.shunt != (uint16_t)lroundf(dShunt) ? "DEBE RECALIBRAR LOS mA" : "SE APLICA AL INSTANTE");
-            t->verb = "GUARDAR";
-            t->note = "SIN REINICIAR EL PLC";
+        case CONFIRM_MAINS_SAVE:
+            t->question = "APLICAR FILTRO?";
+            t->verb = "APLICAR";
+            snprintf(cLine1, sizeof(cLine1), "%s ENTRADAS", sAiCount);
+            strcpy(cLine2, AIF_MAINS[dMains]);
+            t->line3 = cLine3;
             break;
-        }
+        case CONFIRM_CAL_TPL:
+            t->question = "CAMBIAR PLANTILLA?";
+            t->verb = "CAMBIAR";
+            strcpy(cLine1, "BORRA LOS PUNTOS TOMADOS");
+            strcpy(cLine2, "SIGUE LA TABLA ACTIVA");
+            t->line3 = cLine3;
+            break;
         case CONFIRM_CAL_SAVE:
         {
-            uint8_t used = 0;
-            for (uint8_t c = 0; c < 4; ++c)
-                for (uint8_t k = 0; k < 2; ++k)
-                    used += calTableDirty(c, k) ? 1 : 0;
-            t->question = "GUARDAR CALIBRACION?";
-            if (used == 1)
-                for (uint8_t c = 0; c < 4; ++c)
-                    for (uint8_t k = 0; k < 2; ++k)
-                        if (calTableDirty(c, k))
-                            snprintf(cLine1, sizeof(cLine1), "%s  %s", CAL_INPUTS[c], CAL_KINDS[k]);
-            if (used != 1)
-                snprintf(cLine1, sizeof(cLine1), "%u TABLAS CAMBIADAS", (unsigned)used);
-            strcpy(cLine2, "SE APLICA AL INSTANTE");
+            const uint8_t missing = calMissing();
+            if (missing > 0)
+            {
+                t->rejectTitle = missing == 1 ? "FALTA 1 PUNTO" : "FALTAN PUNTOS";
+                t->rejectText = calTpl().n ? "COMPLETA LA LISTA" : "REGISTRA AL MENOS DOS";
+                break;
+            }
+            t->question = "GUARDAR TABLA?";
             t->verb = "GUARDAR";
-            t->note = "SIN REINICIAR EL PLC";
+            snprintf(cLine1, sizeof(cLine1), "%s / %s", CAL_INPUTS[aiCh & 3], CAL_KINDS[dCalKind & 1]);
+            snprintf(cLine2, sizeof(cLine2), "%u PUNTOS", (unsigned)jwplcAnalogCalCount(&calTable()));
+            strcpy(cLine3, "REEMPLAZA LA ANTERIOR");
+            strcpy(cLine4, "SOLO ESTA TABLA");
+            t->line3 = cLine3;
+            t->line4 = cLine4;
             break;
         }
         case CONFIRM_CAL_FACTORY:
+        {
+            const uint8_t ch = (uint8_t)(aiCh & 3);
+            JWPLC_AICalTable u;
+            if (calDirty)
+            {
+                t->rejectTitle = "HAY UN BORRADOR";
+                t->rejectText = "TERMINA O DESCARTA";
+                break;
+            }
+            if (!jwplcAnalogCalGetStored(ch, (uint8_t)dCalKind, false, &u) || u.mask == 0)
+            {
+                t->rejectTitle = "SIN CAMBIOS";
+                t->rejectText = "NO HAY TABLA PROPIA QUE BORRAR";
+                break;
+            }
             t->question = "VOLVER A FABRICA?";
-            snprintf(cLine1, sizeof(cLine1), "%s  %s", CAL_INPUTS[dCalCh & 3], CAL_KINDS[dCalKind & 1]);
-            strcpy(cLine2, jwplcAnalogCalHasFactory((uint8_t)dCalCh, (uint8_t)dCalKind) ? "BORRA SUS PUNTOS"
-                                                                                        : "QUEDA SIN CALIBRAR");
             t->verb = "BORRAR";
+            snprintf(cLine1, sizeof(cLine1), "%s / %s", CAL_INPUTS[ch], CAL_KINDS[dCalKind & 1]);
+            strcpy(cLine2, "BORRA LA TABLA PROPIA");
+            strcpy(cLine3, jwplcAnalogCalHasFactory(ch, (uint8_t)dCalKind) ? "VUELVE LA DE FABRICA" : "!QUEDA SIN TABLA");
+            t->line3 = cLine3;
+            break;
+        }
+#endif
+        case CONFIRM_PLC_STOP:
+            t->question = "DETENER PLC?";
+            strcpy(cLine1, "TERMINA SU VUELTA Y");
+            strcpy(cLine2, "APAGA LAS SALIDAS");
+            t->verb = "DETENER";
+            t->stops = true;
+            break;
+        case CONFIRM_PLC_RUN:
+            t->question = "ARRANCAR PLC?";
+            strcpy(cLine1, "SIGUE EL PROGRAMA Y");
+            strcpy(cLine2, "VUELVEN LAS SALIDAS");
+            t->verb = "ARRANCAR";
             t->note = "SIN REINICIAR EL PLC";
             break;
-#endif
         case CONFIRM_STOP:
             t->question = "DETENER EL PLC?";
             snprintf(cLine1, sizeof(cLine1), "PIDE: %s", stopWho);
@@ -1889,105 +2152,90 @@ namespace
                 rtcDirty = true;
             }
 #if defined(JWPLC_BASIC_V3)
-            else if (node == SY_AIF_SAVE)
+            else if (node == SY_MAINS_SAVE)
             {
                 JWPLC_AIConfig c;
                 jwplcAnalogConfigGet(&c);
-                if (aifMainsEdit)
-                    c.mains = (uint8_t)dAifMains;
-                for (uint8_t i = 0; i < 4; ++i)
-                    if (aifChanged(c, i))
-                        c.filter[i] = (uint8_t)dAifFilter[i];
+                c.mains = (uint8_t)dMains;
                 const bool ok = jwplcAnalogConfigSave(&c);
-                JWPLC_Display.systemNotice("ENTRADAS ANALOGICAS", ok ? "AJUSTES GUARDADOS" : "NO SE PUDO GUARDAR", ok ? 1500 : 3000);
-            }
-            else if (node == SY_AI)
-                loadAifDraft();
-            else if (node == SY_CAL_SHUNT_SAVE)
-            {
-                const bool ok = jwplcAnalogShuntSave((uint8_t)dCalCh, lroundf(dShunt * 1000.0f) / 1000.0f);
                 if (ok)
-                    loadShuntDraft();
-                showCalPoints();
-                updateCal();
-                JWPLC_Display.systemNotice("SHUNT", ok ? "GUARDADO" : "NO SE PUDO GUARDAR", ok ? 1500 : 3000);
+                    JWPLC_Display.systemBack(1);
+                JWPLC_Display.systemNotice("FILTRO 50/60 Hz", ok ? "APLICADO A TODAS" : "NO SE PUDO GUARDAR", ok ? 1500 : 3000);
             }
-            else if (node == SY_CAL) // salió descartando el shunt
+            else if (node == SY_MAINS) // salió descartando
+                openMains(node);
+            else if (node == SY_CH)
+                openChannel((uint8_t)(SY_AI_CH0 + aiCh));
+            else if (node == SY_CH_SAVE)
             {
-                loadShuntDraft();
-                updateShunt();
+                JWPLC_AIConfig c;
+                jwplcAnalogConfigGet(&c);
+                const AiChange d = aiChange(c);
+                if ((d.type || d.shunt) && !plcStopped())
+                {
+                    if (askedStop)
+                    {
+                        plcNotice = jwplcPlcStop(); // el borrador sigue: falta GUARDAR otra vez
+                        return;
+                    }
+                    // Arrancó con la pregunta de guardar abierta.
+                    JWPLC_Display.systemNotice("PLC EN RUN", "REQUIERE STOP\nBORRADOR CONSERVADO", 4000);
+                    return;
+                }
+                if (d.type)
+                    c.mode[aiCh] = dType == 0 ? AI_0_10V : AI_4_20MA;
+                if (d.shunt)
+                    c.shunt[aiCh] = lroundf(dShunt * 1000.0f) / 1000.0f;
+                if (d.filter)
+                    c.filter[aiCh] = (uint8_t)dFilter;
+                const bool ok = jwplcAnalogConfigSave(&c); // si falla, sigue lo anterior y queda el borrador
+                if (ok)
+                {
+                    if (d.shunt)
+                        calDraft[aiCh][JWPLC_AI_CAL_MA] = JWPLC_AICalTable{}; // los puntos eran del shunt anterior
+                    JWPLC_Display.systemBack(1);
+                }
+                JWPLC_Display.systemNotice(CAL_INPUTS[aiCh & 3], ok ? "AJUSTES GUARDADOS" : "NO SE PUDO GUARDAR", ok ? 1500 : 3000);
             }
-            else if (node == SY_CAL_PTS) // salió descartando
-            {
-                loadCalDraft();
-                selectCalTpl(); // se queda en la plantilla elegida
-                updateCal();
-            }
-            else if (node == SY_CAL_INPUT)
-            {
-                selectCalInput(dCalCh);
-                updateCal();
-            }
-            else if (node == SY_CAL_TPL_V || node == SY_CAL_TPL_MA)
-            {
+            else if (node == SY_CAL || node == SY_CAL_TPL_V || node == SY_CAL_TPL_MA) // descartó u otra plantilla
                 selectCalTpl();
-                updateCal();
-            }
             else if (node == SY_CAL_ADD)
             {
                 if (calRows < CAL_N)
                     ++calRows;
-                showCalPoints();
-            }
-            else if (node == SY_CAL_KIND)
-            {
-                tplFromTable();
-                showCalPoints();
-                updateCal();
+                showCalPoints(false);
+                JWPLC_Display.systemSelect((uint8_t)(SY_CAL_V0 + calRows - 1));
             }
             else if (node >= SY_CAL_V0 && node < SY_CAL_ADD)
             {
-                const char *error = captureCalPoint((uint8_t)((node - SY_CAL_V0) % CAL_N));
-                showCalPoints();
+                const char *error = captureCalPoint((uint8_t)(node - SY_CAL_V0));
+                showCalPoints(false); // si se rechaza, el valor escrito queda para repetir
                 updateCal();
                 if (error != nullptr)
-                    JWPLC_Display.systemNotice("CALIBRACION", error, 3000);
+                    JWPLC_Display.systemNotice("NO SE REGISTRO", error, 4000);
+                else
+                    nextCalPoint();
             }
             else if (node == SY_CAL_SAVE)
             {
-                for (uint8_t c = 0; c < 4; ++c)
-                    for (uint8_t k = 0; k < 2; ++k)
-                        if (calTableDirty(c, k) && jwplcAnalogCalCount(&calDraft[c][k]) == 1)
-                        {
-                            char why[64];
-                            snprintf(why, sizeof(why), "%s %s: REGISTRE AL MENOS 2 PUNTOS", CAL_INPUTS[c], CAL_KINDS[k]);
-                            JWPLC_Display.systemNotice("NO SE GUARDO", why, 4000);
-                            return;
-                        }
-                bool ok = true;
-                for (uint8_t c = 0; c < 4; ++c)
-                    for (uint8_t k = 0; k < 2; ++k)
-                        if (calTableDirty(c, k))
-                        {
-                            calDraft[c][k] = calSorted(calDraft[c][k]);
-                            ok = jwplcAnalogCalSave(c, k, &calDraft[c][k]) && ok;
-                        }
-                showCalPoints(); // ya ordenados
+                if (calMissing() > 0)
+                    return;
+                const JWPLC_AICalTable t = calSorted(calTable());
+                const bool ok = jwplcAnalogCalSave((uint8_t)aiCh, (uint8_t)dCalKind, &t);
+                if (ok)
+                {
+                    calTable() = JWPLC_AICalTable{};
+                    JWPLC_Display.systemBack(2); // a AI0.x / AJUSTES
+                }
                 updateCal();
-                JWPLC_Display.systemNotice("CALIBRACION", ok ? "CALIBRACION GUARDADA" : "ERROR AL GUARDAR EN NVS",
-                                           ok ? 1500 : 3000);
+                JWPLC_Display.systemNotice("CALIBRACION", ok ? "TABLA GUARDADA" : "ERROR AL GUARDAR EN NVS", ok ? 1500 : 3000);
             }
             else if (node == SY_CAL_FACTORY)
             {
                 const JWPLC_AICalTable empty = {};
-                const bool ok = jwplcAnalogCalSave((uint8_t)dCalCh, (uint8_t)dCalKind, &empty);
-                if (ok)
-                    jwplcAnalogCalGet((uint8_t)dCalCh, (uint8_t)dCalKind, &calTable()); // la de fábrica, si hay
-                tplFromTable();
-                showCalPoints();
-                updateCal();
-                JWPLC_Display.systemNotice("CALIBRACION", ok ? "VALOR DE FABRICA" : "ERROR AL GUARDAR EN NVS",
-                                           ok ? 1500 : 3000);
+                const bool ok = jwplcAnalogCalSave((uint8_t)aiCh, (uint8_t)dCalKind, &empty);
+                openCal(node);
+                JWPLC_Display.systemNotice("CALIBRACION", ok ? "TABLA PROPIA BORRADA" : "ERROR AL GUARDAR EN NVS", ok ? 1500 : 3000);
             }
 #endif
             else if (node == SY_FIRMWARE)
@@ -2010,9 +2258,20 @@ namespace
                 JWPLC_Display.systemNotice("CARGA POR USB", "BLOQUEADA", 1500);
             }
 #endif
+            else if (node == SY_PLC_STOP)
+                plcNotice = jwplcPlcStop != nullptr && jwplcPlcStop();
+            else if (node == SY_PLC_RUN)
+                plcNotice = jwplcPlcRun != nullptr && jwplcPlcRun();
+            else if (node == SY_LOGOUT)
+            {
+                JWPLC_Display.systemLock();
+                JWPLC_Display.systemNotice("SESION CERRADA", "EL PIN SE PIDE OTRA VEZ", 1500);
+            }
             else if (node == SY_PIN)
             {
                 const bool ok = JWPLC_SysConfig.setPin(newPin);
+                if (ok)
+                    JWPLC_Display.systemLock(); // la sesión era del PIN anterior
                 memset(newPin, 0, sizeof(newPin));
 #if defined(JWPLC_BASIC_V3)
                 updateUsb();

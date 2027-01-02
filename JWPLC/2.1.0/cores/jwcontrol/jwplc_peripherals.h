@@ -67,6 +67,17 @@ void jwplcSetMinimumCycle(uint16_t ms);
 // Servicio que se atiende en cada vuelta de loop() y cada 1 ms dentro de sus delay(). Lo usa JWPLC_ModbusRTU.
 void jwplcSetLoopService(void (*service)(void));
 bool jwplcLoopDelay(uint32_t ms);
+// STOP / RUN del PLC (main.cpp). jwplcPlcStop() pide terminar la vuelta de loop() y apagar las salidas; jwplcPlcRun() sigue
+// sin pasar por setup(). Devuelven false si el estado no lo permite. jwplcPlcHold(): una tarea que ejecute lógica de
+// proceso fuera de loop() no debe hacerlo mientras sea true.
+#define JWPLC_PLC_RUN 0
+#define JWPLC_PLC_STOPPING 1
+#define JWPLC_PLC_STOP 2
+#define JWPLC_PLC_STARTING 3
+bool jwplcPlcStop(void);
+bool jwplcPlcRun(void);
+uint8_t jwplcPlcState(void);
+bool jwplcPlcHold(void);
 // Muestra la primera pantalla IDLE, completa, al terminar setup().
 void jwplcSystemShowFirstFrame(void);
 #if defined(JWPLC_BASIC_V3)

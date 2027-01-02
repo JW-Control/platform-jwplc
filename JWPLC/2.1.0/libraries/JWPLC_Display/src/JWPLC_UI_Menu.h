@@ -31,7 +31,7 @@ struct JWPLC_TFTFont;
 
 static constexpr uint8_t JWPLC_UI_MENU_MAX_MENUS = 4;
 static constexpr uint8_t JWPLC_UI_MENU_MAX_NODES = 64;
-static constexpr uint8_t JWPLC_UI_MENU_MAX_DEPTH = 4;
+static constexpr uint8_t JWPLC_UI_MENU_MAX_DEPTH = 5;
 static constexpr uint8_t JWPLC_UI_MENU_ROOT = 0xFF;
 
 enum JWPLC_UIMenuNodeType : uint8_t
@@ -67,6 +67,19 @@ enum JWPLC_UIMenuValueKind : uint8_t
     JWPLC_UI_MENU_VALUE_BOOL,
     JWPLC_UI_MENU_VALUE_TEXT, // A21: const char[] (VIEW_TEXT) o char[] (EDIT_PIN)
     JWPLC_UI_MENU_VALUE_IP4   // A21: uint8_t[4]
+};
+
+// Estilo BAR: vista completa para editar un número (CONFIG › medir un punto). Los textos son de quien la provee; live se
+// vuelve a dibujar cuando cambia.
+struct JWPLC_UIMenuEditView
+{
+    const char *title = nullptr;     // cabecera
+    const char *action = nullptr;    // qué hacer («APLICA 10 V»)
+    const char *liveLabel = nullptr; // «LECTURA»
+    const char *live = nullptr;
+    const char *prompt = nullptr;    // qué se escribe («VALOR DEL MULTIMETRO»)
+    const char *hint = nullptr;      // ayuda de teclas, letra pequeña
+    const char *okText = nullptr;    // verbo del pie
 };
 
 // Un nodo del árbol. parent es el índice (en la misma tabla) de un nodo
@@ -115,6 +128,13 @@ struct JWPLC_UIMenuNode
     uint8_t discardConfirmId = 0xFFU; // SUBMENU: confirmación «¿Descartar cambios?» al salir con borrador
     const uint8_t *tone = nullptr;    // color del valor: JWPLC_UI_MENU_TONE_*
     const float *emptyStart = nullptr; // valor vacío (NAN): se ve «---» y se empieza a editar desde aquí
+    // BAR: texto a la derecha mientras no se edita, en lugar del valor o del «>» (lectura en vivo, «2/3»).
+    const char *shownText = nullptr;
+    // ACTION que abre un SUBMENU de la misma tabla: varias filas pueden abrir la misma vista (AI0.0…AI0.3).
+    uint8_t opens = 0xFFU;
+    // Se llama justo antes de entrar a la vista (con el índice de esta fila): prepara sus textos y filas visibles.
+    void (*beforeOpen)(uint8_t node) = nullptr;
+    const JWPLC_UIMenuEditView *editView = nullptr;
     bool digitEdit = false; // EDIT_NUM con float: izquierda/derecha eligen la cifra y arriba/abajo la cambian (min >= 0)
 };
 

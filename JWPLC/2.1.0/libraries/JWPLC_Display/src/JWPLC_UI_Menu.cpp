@@ -56,6 +56,7 @@ namespace
         bool footerDirty;
         uint32_t headerKey; // estado dibujado en la cabecera (EDITANDO, BORRADOR…)
         uint32_t footerKey; // ayudas dibujadas en el pie
+        uint32_t liveKey;   // lectura dibujada en la vista de edición completa
     };
 
     MenuRuntime g_menus[JWPLC_UI_MENU_MAX_MENUS];
@@ -675,6 +676,7 @@ namespace
             return;
         m.depth++;
         m.parent[level(m)] = submenu;
+        m.hiddenMask = hiddenMaskOf(m);
         m.selected[level(m)] = isBar(m) ? firstFocusable(m, submenu) : 0;
         m.scroll[level(m)] = 0;
         markAll(m);
@@ -685,7 +687,27 @@ namespace
         if (m.depth <= 1)
             return;
         m.depth--;
+        m.editing = false;
         markAll(m);
+    }
+
+    // Nodo con vista propia para editarse: ocupa toda la pantalla mientras dura la edición.
+    const JWPLC_UIMenuEditView *openEditView(const MenuRuntime &m)
+    {
+        if (!m.editing || !isBar(m))
+            return nullptr;
+        const int16_t idx = childAt(m, currentParent(m), m.selected[level(m)]);
+        return idx >= 0 ? m.def.nodes[idx].editView : nullptr;
+    }
+
+    void endEdit(MenuRuntime &m, uint8_t pos)
+    {
+        const bool view = openEditView(m) != nullptr;
+        m.editing = false;
+        if (view)
+            markAll(m);
+        else
+            markRow(m, pos);
     }
 
     void startEdit(MenuRuntime &m, const JWPLC_UIMenuNode &node, uint8_t pos)
@@ -718,7 +740,10 @@ namespace
         }
         if (editsDigits(node))
             m.editCursor = (uint8_t)(integerDigits(node) - 1); // unidades
-        markRow(m, pos);
+        if (openEditView(m) != nullptr)
+            markAll(m);
+        else
+            markRow(m, pos);
     }
 
     void commitEdit(MenuRuntime &m, uint8_t nodeIndex, uint8_t pos)
@@ -741,8 +766,7 @@ namespace
             *static_cast<float *>(node.value) = m.editFloat;
 
         m.changedNode = (uint8_t)(nodeIndex + 1);
-        m.editing = false;
-        markRow(m, pos);
+        endEdit(m, pos);
     }
 
     // Índice de paso del valor editado dentro de [min, max].
@@ -800,9 +824,11 @@ namespace
             return;
         }
 
-        if (node.type == JWPLC_UI_MENU_SUBMENU)
+        if (node.type == JWPLC_UI_MENU_SUBMENU || (node.type == JWPLC_UI_MENU_ACTION && node.opens < m.def.nodeCount))
         {
-            enterLevel(m, nodeIdx);
+            if (node.beforeOpen != nullptr)
+                node.beforeOpen(nodeIdx);
+            enterLevel(m, node.type == JWPLC_UI_MENU_SUBMENU ? nodeIdx : node.opens);
             if (node.targetView < 8U && !m.system)
                 JWPLCUI::setPageView(m.def.page, node.targetView);
         }
@@ -958,14 +984,21 @@ namespace
 
         if (JWPLC_Buttons.pressed(BTN_ESC))
         {
-            m.editing = false;
-            markRow(m, pos);
+            endEdit(m, pos);
             JWPLC_Buttons.clearPendingInput();
             return true;
         }
 
         if (JWPLC_Buttons.pressed(BTN_OK))
         {
+            // CONFIG: en el PIN, OK pasa a la cifra siguiente y en la última lo acepta.
+            if (m.system && node.type == JWPLC_UI_MENU_EDIT_PIN && m.editCursor + 1 < pinDigits(node))
+            {
+                m.editCursor++;
+                markRow(m, pos);
+                JWPLC_Buttons.clearPendingInput();
+                return true;
+            }
             if (requestConfirm(m, node, (uint8_t)nodeIndex, pos, true))
             {
                 JWPLC_Buttons.clearPendingInput();
@@ -1100,6 +1133,8 @@ namespace
         return changed || left > 0 || right > 0;
     }
 
+    bool activateSelected(MenuRuntime &m);
+
     bool handleNavigate(MenuRuntime &m)
     {
         const uint8_t lv = level(m);
@@ -1156,11 +1191,18 @@ namespace
 
         if (count == 0 || !ok)
             return consumed;
+        return activateSelected(m) || consumed;
+    }
 
+    // OK sobre la fila marcada.
+    bool activateSelected(MenuRuntime &m)
+    {
+        const uint8_t lv = level(m);
+        const uint8_t parent = currentParent(m);
         const uint8_t pos = m.selected[lv];
         const int16_t nodeIndex = childAt(m, parent, pos);
         if (nodeIndex < 0)
-            return consumed;
+            return false;
         const JWPLC_UIMenuNode &node = m.def.nodes[nodeIndex];
 
         // A21: nodo protegido con el MENU bloqueado: no actúa, pide el PIN.
@@ -1224,7 +1266,7 @@ namespace
             return true;
         }
 
-        return consumed;
+        return false;
     }
 
     // Repinta las filas cuyo valor vinculado cambió desde el último dibujo.
@@ -1255,6 +1297,13 @@ namespace
 
     void pollValues(MenuRuntime &m)
     {
+        if (const JWPLC_UIMenuEditView *view = openEditView(m))
+        {
+            m.hiddenMask = hiddenMaskOf(m);
+            if (!m.fullDirty && m.liveKey != textHash(view->live))
+                m.headerDirty = true; // basta para pedir el dibujo
+            return;
+        }
         if (refreshHidden(m))
             return;
         if (m.fullDirty)
@@ -1271,7 +1320,7 @@ namespace
             if (nodeIndex < 0)
                 break;
             const JWPLC_UIMenuNode &node = m.def.nodes[nodeIndex];
-            if (isActionNode(node) && !(isBar(m) && node.draftFlag != nullptr))
+            if (isActionNode(node) && !isBar(m))
                 continue;
             if (m.editing && pos == m.selected[lv])
                 continue;
@@ -1639,6 +1688,14 @@ namespace
     void barPath(const MenuRuntime &m, char *out, size_t size)
     {
         snprintf(out, size, "%s", m.def.bar.pathRoot != nullptr ? m.def.bar.pathRoot : "");
+        if (m.system)
+        {
+            // CONFIG: la vista anterior y nada más; el resto de la línea es del candado.
+            if (m.depth > 1)
+                snprintf(out, size, "%s > %s", m.def.bar.pathRoot != nullptr ? m.def.bar.pathRoot : "",
+                         effectiveTitle(m, m.parent[m.depth - 2]));
+            return;
+        }
         // Con tres niveles o más no cabe junto al estado: «CONFIG > .. > ANALOGICAS >».
         if (m.depth > 2)
         {
@@ -1663,6 +1720,20 @@ namespace
         *title = effectiveTitle(m, currentParent(m));
     }
 
+    // CONFIG: candado cerrado y OP (consulta) o abierto y ADM (con el PIN), siempre en el mismo sitio.
+    void sysDrawLock(JWPLC_TFTClass &tft, const MenuRuntime &m, int16_t y, uint16_t bg)
+    {
+        const bool adm = !g_sysLocked;
+        const uint16_t color = adm ? m.def.bar.green : m.def.bar.accent;
+        const int16_t x = (int16_t)(m.def.x + 260);
+        tft.fillRect(x, (int16_t)(y + 4), 9, 6, color);
+        tft.fillRect((int16_t)(x + 4), (int16_t)(y + 6), 1, 3, bg);
+        tft.fillRect((int16_t)(x + 1), y, 7, 1, color);
+        tft.fillRect((int16_t)(x + 1), y, 1, 4, color);
+        tft.fillRect((int16_t)(x + 7), y, 1, adm ? 2 : 4, color);
+        barRight(tft, barRightEdge(m), (int16_t)(y + 2), adm ? "ADM" : "OP", color, bg, 1);
+    }
+
     void barDrawHeaderWith(JWPLC_TFTClass &tft, const MenuRuntime &m, const char *tag, uint16_t tagColor, uint16_t bg,
                            uint16_t pathColor)
     {
@@ -1681,7 +1752,12 @@ namespace
             tft.fillRect(x, y, w, 31, bg);
             barGlyphs(effectiveTitle(m, currentParent(m)), title, sizeof(title));
             barText(tft, (int16_t)(x + b.textX), (int16_t)(y + 8), title, b.text, bg, 2);
-            if (tagText[0] != '\0')
+            if (m.system)
+            {
+                sysDrawLock(tft, m, (int16_t)(y + 7), bg);
+                barRight(tft, end, (int16_t)(y + 21), tagText, tagColor, bg, 1);
+            }
+            else if (tagText[0] != '\0')
                 barRight(tft, end, (int16_t)(y + 8), tagText, tagColor, bg, 2);
             return;
         }
@@ -1690,9 +1766,27 @@ namespace
         char pathGlyphs[64];
         const char *t = nullptr;
         barHeaderTexts(m, path, sizeof(path), &t);
+        if (const JWPLC_UIMenuEditView *view = openEditView(m))
+            t = view->title;
         barGlyphs(path, pathGlyphs, sizeof(pathGlyphs));
         const size_t titleLen = barGlyphs(t, title, sizeof(title));
         const size_t tagLen = strlen(tagText);
+        if (m.system)
+        {
+            const int16_t tx = (int16_t)(x + b.textX);
+            const size_t pathRoom = (size_t)((m.def.x + 254 - tx) / 6);
+            if (strlen(pathGlyphs) > pathRoom)
+                pathGlyphs[pathRoom] = '\0';
+            const size_t titleRoom = (size_t)((end - tx - (tagLen > 0 ? (int16_t)(tagLen * 6 + 4) : 0)) / 12);
+            if (titleLen > titleRoom)
+                title[titleRoom] = '\0';
+            tft.fillRect(x, y, w, b.headerHeight, bg);
+            barText(tft, tx, (int16_t)(y + 7), pathGlyphs, pathColor, bg, 1);
+            barText(tft, tx, (int16_t)(y + 22), title, b.text, bg, 2);
+            barRight(tft, end, (int16_t)(y + 26), tagText, tagColor, bg, 1);
+            sysDrawLock(tft, m, (int16_t)(y + 7), bg);
+            return;
+        }
         const int16_t maxPath = (int16_t)((end - (x + b.textX)) / 6);
         if ((int16_t)strlen(pathGlyphs) > maxPath && maxPath > 0)
             pathGlyphs[maxPath] = '\0';
@@ -1722,6 +1816,14 @@ namespace
             *tag = b.subtitle != nullptr ? b.subtitle : "";
             return;
         }
+        if (m.system) // la fila en edición ya va en marrón; aquí solo lo que falta guardar
+        {
+            const uint8_t sec = currentParent(m);
+            const bool draft = sec != JWPLC_UI_MENU_ROOT && m.def.nodes[sec].draftFlag != nullptr && *m.def.nodes[sec].draftFlag;
+            *tag = draft && openEditView(m) == nullptr ? "SIN GUARDAR" : "";
+            *color = b.amber;
+            return;
+        }
         switch (barStatus(m))
         {
         case BAR_STATUS_EDITING:
@@ -1749,7 +1851,8 @@ namespace
         const char *tag;
         uint16_t color;
         barStatusText(m, &tag, &color);
-        return (textHash(tag) ^ ((uint32_t)color << 8) ^ ((uint32_t)m.depth << 28) ^ m.parent[level(m)]) | 1u;
+        const uint32_t title = m.system ? textHash(effectiveTitle(m, currentParent(m))) * 7u + (g_sysLocked ? 0u : 0x10101u) : 0u;
+        return (title ^ textHash(tag) ^ ((uint32_t)color << 8) ^ ((uint32_t)m.depth << 28) ^ m.parent[level(m)]) | 1u;
     }
 
     // Pie: «ESC <nivel anterior>» a la izquierda y el verbo de OK a la derecha.
@@ -1764,6 +1867,12 @@ namespace
             snprintf(back, backSize, "ESC CANCELAR");
             snprintf(ok, okSize, "OK ACEPTAR");
             *okColor = b.amber;
+            const JWPLC_UIMenuEditView *view = openEditView(m);
+            if (view != nullptr && view->okText != nullptr)
+                snprintf(ok, okSize, "OK %s", view->okText);
+            else if (m.system && m.def.nodes[childAt(m, currentParent(m), m.selected[level(m)])].type == JWPLC_UI_MENU_EDIT_PIN &&
+                     m.editCursor + 1 < pinDigits(m.def.nodes[childAt(m, currentParent(m), m.selected[level(m)])]))
+                snprintf(ok, okSize, "OK SEGUIR");
             return;
         }
 
@@ -1772,7 +1881,7 @@ namespace
             snprintf(word, sizeof(word), "%s", b.pathRoot != nullptr ? b.pathRoot : "SALIR");
         else
             firstWord(effectiveTitle(m, m.depth >= 3 ? m.parent[m.depth - 2] : JWPLC_UI_MENU_ROOT), word, sizeof(word));
-        snprintf(back, backSize, "ESC %s", word);
+        snprintf(back, backSize, "ESC %s", m.system && (m.depth > 1 || b.pathRoot != nullptr) ? "VOLVER" : word);
 
         const uint8_t lv = level(m);
         const uint8_t parent = currentParent(m);
@@ -1802,7 +1911,7 @@ namespace
                 verb = "SALIR";
                 break;
             case JWPLC_UI_MENU_ACTION:
-                verb = n.draftFlag != nullptr ? "GUARDAR" : "REVISAR";
+                verb = n.opens != 0xFFU ? "ABRIR" : (n.draftFlag != nullptr ? "GUARDAR" : "REVISAR");
                 break;
             case JWPLC_UI_MENU_EDIT_PIN:
                 verb = "CAMBIAR";
@@ -1818,9 +1927,9 @@ namespace
         snprintf(ok, okSize, "OK %s", verb);
         if (strlen(back) + strlen(ok) > 22) // en GLCD x2 caben 23 caracteres: el nombre de la sección se pisaría con OK
             snprintf(back, backSize, "ESC VOLVER");
-        if (n.type == JWPLC_UI_MENU_ACTION && (n.draftFlag == nullptr || *n.draftFlag))
+        if (n.type == JWPLC_UI_MENU_ACTION && n.opens == 0xFFU && !(m.system && b.pathRoot == nullptr) && (n.draftFlag == nullptr || *n.draftFlag))
             *okColor = b.amber;
-        if (parent != JWPLC_UI_MENU_ROOT && m.def.nodes[parent].draftFlag != nullptr && *m.def.nodes[parent].draftFlag)
+        if (!m.system && parent != JWPLC_UI_MENU_ROOT && m.def.nodes[parent].draftFlag != nullptr && *m.def.nodes[parent].draftFlag)
             *okColor = b.amber;
     }
 
@@ -1890,7 +1999,9 @@ namespace
     // Clave de la fila: valor + estado de borrador + tono (si cambia, la fila se repinta).
     uint32_t barRowKey(const JWPLC_UIMenuNode &node)
     {
-        uint32_t k = valueKey(node);
+        uint32_t k = valueKey(node) ^ (textHash(node.label) * 3u);
+        if (node.shownText != nullptr)
+            k ^= textHash(node.shownText) * 5u;
         if (node.draftFlag != nullptr)
             k ^= *node.draftFlag ? 0x5A5A0000u : 0x00005A5Au;
         if (node.tone != nullptr)
@@ -1970,7 +2081,12 @@ namespace
         char value[40];
         char raw[40];
         uint16_t vColor = b.text;
-        if (node.type == JWPLC_UI_MENU_SUBMENU || node.type == JWPLC_UI_MENU_GO_VIEW)
+        if (node.shownText != nullptr && !editingRow)
+        {
+            snprintf(raw, sizeof(raw), "%s", node.shownText);
+            vColor = draftOn ? b.amber : (draftSave ? b.secondary : toneColor(m, node, interactive && node.opens == 0xFFU ? b.accent : b.text));
+        }
+        else if (node.type == JWPLC_UI_MENU_SUBMENU || node.type == JWPLC_UI_MENU_GO_VIEW)
         {
             snprintf(raw, sizeof(raw), ">");
             vColor = b.accent;
@@ -2003,7 +2119,7 @@ namespace
         else
         {
             formatNode(m, node, editingRow, raw, sizeof(raw));
-            if (editingRow && node.type != JWPLC_UI_MENU_EDIT_IP && node.type != JWPLC_UI_MENU_EDIT_PIN &&
+            if (editingRow && !m.system && node.type != JWPLC_UI_MENU_EDIT_IP && node.type != JWPLC_UI_MENU_EDIT_PIN &&
                 node.kind != JWPLC_UI_MENU_VALUE_BOOL && !editsDigits(node))
             {
                 size_t n = strlen(raw);
@@ -2027,7 +2143,9 @@ namespace
 
         // La etiqueta cede lugar al valor (cifras, unidades y octetos completos).
         const int16_t labelRoom = (int16_t)((end - (int16_t)valueLen * 12 - 6 - tx) / 12);
-        if ((int16_t)labelLen > labelRoom)
+        // CONFIG: si no cabe, el rótulo entero en letra pequeña antes que cortado.
+        const bool small = m.system && (int16_t)labelLen > labelRoom && (int16_t)labelLen <= labelRoom * 2;
+        if ((int16_t)labelLen > labelRoom && !small)
         {
             if (labelRoom >= 2)
             {
@@ -2040,8 +2158,10 @@ namespace
             }
         }
 
-        const uint16_t lColor = draftOn ? b.amber : (selected ? b.text : b.secondary);
-        barText(tft, tx, (int16_t)(y + L.textDy), label, lColor, bg, 2);
+        uint16_t lColor = draftOn ? b.amber : (selected || m.system ? b.text : b.secondary);
+        if (m.system && !interactive && valueLen == 0) // fila de aviso: solo texto, con su color
+            lColor = toneColor(m, node, b.secondary);
+        barText(tft, tx, (int16_t)(y + L.textDy + (small ? 4 : 0)), label, lColor, bg, small ? 1 : 2);
         if (valueLen > 0)
             barRight(tft, end, (int16_t)(y + L.textDy), value, vColor, bg, 2);
 
@@ -2090,8 +2210,55 @@ namespace
             tft.fillRect(bx, (int16_t)(ty + thumb), 3, (int16_t)(end - ty - thumb), b.line);
     }
 
+    // Vista completa para editar un número. full = toda; si no, solo la lectura y las cifras.
+    void barDrawEditView(JWPLC_TFTClass &tft, MenuRuntime &m, const JWPLC_UIMenuEditView &v, bool full)
+    {
+        const JWPLC_UIMenuBar &b = m.def.bar;
+        const uint16_t black = m.def.colors.background;
+        const int16_t x = m.def.x;
+        const int16_t tx = (int16_t)(x + b.textX);
+        const int16_t end = barRightEdge(m);
+        const int16_t y = (int16_t)(m.def.y + b.headerHeight);
+        const JWPLC_UIMenuNode &node = m.def.nodes[childAt(m, currentParent(m), m.selected[level(m)])];
+        char text[40];
+        if (full)
+        {
+            tft.fillRect(x, y, m.def.width, (int16_t)(m.def.y + m.def.height - b.footerHeight - y), black);
+            barDrawHeader(tft, m);
+            barText(tft, tx, (int16_t)(y + 14), v.action != nullptr ? v.action : "", b.text, black, 2);
+            barText(tft, tx, (int16_t)(y + 42), v.liveLabel != nullptr ? v.liveLabel : "", b.secondary, black, 2);
+            barText(tft, tx, (int16_t)(y + 74), v.prompt != nullptr ? v.prompt : "", b.text, black, 2);
+            barText(tft, tx, (int16_t)(y + 142), v.hint != nullptr ? v.hint : "", b.secondary, black, 1);
+            barDrawFooter(tft, m);
+        }
+        m.headerDirty = false;
+        const uint32_t live = textHash(v.live);
+        if (full || live != m.liveKey)
+        {
+            m.liveKey = live;
+            barGlyphs(v.live, text, sizeof(text));
+            tft.fillRect((int16_t)(end - 144), (int16_t)(y + 42), 144, 16, black);
+            barRight(tft, end, (int16_t)(y + 42), text, b.text, black, 2);
+        }
+        if (full || m.dirtyRows != 0)
+        {
+            const int16_t fy = (int16_t)(y + 98);
+            tft.fillRect((int16_t)(x + b.margin), fy, (int16_t)(m.def.width - 2 * b.margin), 34, b.editBg);
+            tft.fillRect((int16_t)(x + b.margin), fy, b.barWidth, 34, b.amber);
+            formatNode(m, node, true, text, sizeof(text));
+            barText(tft, tx, (int16_t)(fy + 6), text, b.amber, b.editBg, 3);
+        }
+        m.fullDirty = false;
+        m.dirtyRows = 0;
+    }
+
     void barDrawFull(JWPLC_TFTClass &tft, MenuRuntime &m)
     {
+        if (const JWPLC_UIMenuEditView *view = openEditView(m))
+        {
+            barDrawEditView(tft, m, *view, true);
+            return;
+        }
         // Cabecera, filas y pie rellenan su propio fondo: aquí sólo los márgenes y los huecos entre filas (en la v3,
         // borrar la pantalla entera son 15 ms de bus que luego se vuelven a pintar).
         const BarLayout L = barLayout(m, currentParent(m));
@@ -2161,6 +2328,11 @@ namespace
             drawFull(tft, m);
             return;
         }
+        if (const JWPLC_UIMenuEditView *view = openEditView(m))
+        {
+            barDrawEditView(tft, m, *view, false);
+            return;
+        }
         if (isBar(m))
         {
             if (m.headerDirty || m.headerKey != barHeaderKey(m))
@@ -2228,6 +2400,8 @@ namespace
                 return false;
 
             if (!isActionNode(node) && node.value == nullptr)
+                return false;
+            if (node.opens != 0xFFU && (node.opens >= menu.nodeCount || menu.nodes[node.opens].type != JWPLC_UI_MENU_SUBMENU))
                 return false;
             if (node.type == JWPLC_UI_MENU_EDIT_ENUM && (node.options == nullptr || node.optionCount == 0))
                 return false;
@@ -2872,6 +3046,9 @@ namespace JWPLCUISysMenu
         MenuRuntime *m = g_sysConfirm.menu;
         if (m == nullptr)
             return;
+        // El PIN pudo vencer con la pregunta abierta: se comprueba otra vez antes de ejecutar.
+        if (accept && !g_sysConfirm.leave && g_sysLocked && m->def.nodes[g_sysConfirm.nodeIdx].locked)
+            accept = false;
         if (g_sysConfirm.leave)
         {
             if (accept)
@@ -2889,6 +3066,62 @@ namespace JWPLCUISysMenu
             m->editing = false; // cancelar descarta la edición
         }
         markAll(*m);
+    }
+
+    const char *selectedLabel(uint8_t page)
+    {
+        if (page >= g_sysCount)
+            return "";
+        const MenuRuntime &m = g_sysMenus[page];
+        const int16_t idx = childAt(m, currentParent(m), m.selected[level(m)]);
+        return idx >= 0 && m.def.nodes[idx].label != nullptr ? m.def.nodes[idx].label : "";
+    }
+
+    void select(uint8_t page, uint8_t node)
+    {
+        if (page >= g_sysCount)
+            return;
+        MenuRuntime &m = g_sysMenus[page];
+        const uint8_t count = childCount(m, currentParent(m));
+        for (uint8_t pos = 0; pos < count; ++pos)
+            if (childAt(m, currentParent(m), pos) == node)
+            {
+                m.selected[level(m)] = pos;
+                m.hiddenMask = hiddenMaskOf(m);
+                ensureVisible(m);
+                markAll(m);
+            }
+    }
+
+    void back(uint8_t page, uint8_t levels)
+    {
+        if (page >= g_sysCount)
+            return;
+        while (levels-- > 0)
+            leaveLevel(g_sysMenus[page]);
+    }
+
+    void activate(uint8_t page)
+    {
+        if (page < g_sysCount && !g_sysMenus[page].editing)
+            activateSelected(g_sysMenus[page]);
+    }
+
+    void cancelEdit(uint8_t page)
+    {
+        if (page < g_sysCount && g_sysMenus[page].editing)
+        {
+            g_sysMenus[page].editing = false;
+            markAll(g_sysMenus[page]);
+        }
+    }
+
+    const uint8_t *pinEdit(uint8_t page, uint8_t *cursor, uint8_t *digits)
+    {
+        const MenuRuntime &m = g_sysMenus[page];
+        *cursor = m.editCursor;
+        *digits = pinDigits(m.def.nodes[0]);
+        return m.editBytes;
     }
 
     bool startEditFirst(uint8_t page)

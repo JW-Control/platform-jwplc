@@ -12,7 +12,7 @@
 // El core convierte en segundo plano (jwplcSystemTask): un canal cada 5 ms a 250 SPS, o sea cada entrada se
 // muestrea cada 20 ms. Cada muestra pasa por un promedio móvil (filtro por canal, como el S7-1200).
 //
-// Uso desde el sketch (solo «.»):
+// Uso desde el sketch (solo «.»). Todo esto es opcional: lo que el programa no fija se elige en CONFIG.
 //   JWPLC_AI.mode(AI0_1, AI_4_20MA);  JWPLC_AI.shunt(AI0_1, AI_SHUNT_250);  JWPLC_AI.filter(AI0_1, AI_FILTER_MEDIUM);
 //   JWPLC_AI.scale(AI0_1, 0.0, 10.0);  JWPLC_AI.value(AI0_1);  JWPLC_AI.fault(AI0_1);
 // analogRead(AI0_x) = JWPLC_AI.read(AI0_x) (escala S7, 27648 = 100 %) y analogReadMilliVolts(AI0_x) = mV del borne.
@@ -51,8 +51,8 @@
 // Shunts de corriente habituales (JWPLC_AI.shunt); se puede pasar también el valor medido, con decimales.
 #define AI_SHUNT_250 250.0f
 #define AI_SHUNT_500 500.0f
-#define AI_OPEN_LOOP  2  // 4–20 mA por debajo de 3,8 mA (NE43): cable cortado o sin shunt
-#define AI_OVERRANGE    3  // > 20,5 mA (NE43) o tensión desde 12,00 V (el ADC llega a 12,288 V)
+#define AI_OPEN_LOOP  2  // 4–20 mA con 3,6 mA o menos (NE43): cable cortado o sin shunt
+#define AI_OVERRANGE    3  // desde 12,00 V en el borne (el ADC llega a 12,288 V) o desde 21,0 mA (NE43)
 
 // Calibración de cada entrada (CONFIG › AJUSTES DEL PLC › ENTRADAS ANALOGICAS › CALIBRAR). Una tabla para tensión y otra para corriente por
 // canal, con los puntos que se pudieron generar: 0-2-4-6-8-10 V o 0-4-8-12-16-20 mA. Entre dos puntos registrados se
@@ -72,12 +72,34 @@ typedef struct
     int32_t  raw[JWPLC_AI_CAL_POINTS];   // lo que midió el ADC: µV del borne sin corregir
 } JWPLC_AICalTable;
 
-// Lo que elige CONFIG › AJUSTES DEL PLC › ENTRADAS ANALOGICAS. NVS, espacio propio «jwai», clave «cfg»: no comparte nada con la calibración («jwcal»).
+// Lo que elige CONFIG › AJUSTES DEL PLC › ENTRADAS ANALOGICAS, todo en un solo registro: NVS, espacio propio «jwai», clave
+// «ch», con número de versión. No comparte nada con la calibración («jwcal»). Lo que fija el programa no se guarda aquí.
 typedef struct
 {
     uint8_t mains;                      // AI_MAINS_*
+    uint8_t mode[JWPLC_AI_CHANNELS];    // AI_0_10V o AI_4_20MA; vale si el programa no llama a JWPLC_AI.mode()
     uint8_t filter[JWPLC_AI_CHANNELS];  // AI_FILTER_*
+    float   shunt[JWPLC_AI_CHANNELS];   // Ω exactos
+    float   calShunt[JWPLC_AI_CHANNELS]; // Ω exactos con los que se guardó la tabla de corriente del usuario; 0 = no se sabe
 } JWPLC_AIConfig;
+
+// Zonas de la lectura (Jeykco, 02/01/2027): normal, aviso en amarillo y fuera de rango en rojo. En corriente, según NAMUR NE43:
+// normal de 3,8 a 20,5 mA y falla con 3,6 mA o menos (lazo abierto, solo 4-20 mA) o desde 21,0 mA. Ahí cuenta también la tensión del borne y manda lo que se pase primero: con
+// 250 Ω avisan los mA; con un shunt cercano al máximo, los voltios. El aviso se quita algo más abajo para no parpadear.
+#define JWPLC_AI_WARN_MV      10500
+#define JWPLC_AI_WARN_OFF_MV  10480
+#define JWPLC_AI_HIGH_UV      12000000
+#define JWPLC_AI_WARN_UA      20500
+#define JWPLC_AI_WARN_OFF_UA  20450
+#define JWPLC_AI_HIGH_MA      21.0f
+#define JWPLC_AI_LOW_UA       3800
+#define JWPLC_AI_LOW_OFF_UA   3830
+#define JWPLC_AI_OPEN_MA      3.6f
+
+// Shunt máximo que acepta CONFIG: 20 mA no pueden dar más de 10,5 V (Jeykco, 02/01/2027).
+// Con el divisor de 120 kΩ en paralelo, el máximo es 527,3 Ω. El ADC lee el borne hasta 12,29 V.
+#define JWPLC_AI_SHUNT_MAX_MA 20.0f
+#define JWPLC_AI_SHUNT_MAX_V  10.5f
 
 #ifdef __cplusplus
 extern "C" {
@@ -88,8 +110,13 @@ void jwplcAnalogConfigGet(JWPLC_AIConfig *out);
 bool jwplcAnalogConfigSave(const JWPLC_AIConfig *cfg);
 bool jwplcAnalogMainsFixed(void);
 bool jwplcAnalogFilterFixed(uint8_t channel);
-// Shunt de una entrada en Ω (el vigente lo da JWPLC_AI.shunt()): guardarlo («jwai», clave «shunt») y si lo fijó el programa.
-bool jwplcAnalogShuntSave(uint8_t channel, float ohm);
+bool jwplcAnalogModeFixed(uint8_t channel);  // el programa llamó a mode(), aunque haya sido para pedir 0-10 V
+// La lectura está en la zona de aviso (o más arriba), según el modo del canal.
+bool jwplcAnalogWarn(uint8_t channel);
+// El shunt deja leer 20 mA sin pasar de 10,5 V en el borne.
+bool jwplcAnalogShuntFits(float ohm);
+// La tabla de corriente corresponde al shunt vigente (o al que se indica), comparado en milésimas si se conoce el exacto.
+bool jwplcAnalogCalMatches(uint8_t channel, const JWPLC_AICalTable *table, float ohm);
 bool jwplcAnalogShuntFixed(uint8_t channel);
 // mA que da una tensión del borne sin tabla de corriente: calibración de tensión y el shunt exacto, como los lee el programa.
 float jwplcAnalogShuntMilliamps(uint8_t channel, int32_t uv);
@@ -136,8 +163,8 @@ class JWPLC_AIClass
 {
 public:
     // Configuración por entrada (AI0_0..AI0_3, o 0..3).
-    void mode(uint16_t entrada, uint8_t modo);
-    uint8_t mode(uint16_t entrada);        // modo configurado (AI_0_10V por defecto)
+    void mode(uint16_t entrada, uint8_t modo);  // opcional: sin esta llamada, el tipo lo elige CONFIG (de fábrica, 0-10 V)
+    uint8_t mode(uint16_t entrada);        // modo vigente
     // Shunt de corriente en Ω: AI_SHUNT_250, AI_SHUNT_500 o el valor medido con el multímetro (p. ej. 249.6).
     void shunt(uint16_t entrada, float ohm);        // si el programa lo fija, CONFIG no lo cambia
     float shunt(uint16_t entrada);                  // el vigente (500 si nadie lo cambió)

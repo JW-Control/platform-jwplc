@@ -588,7 +588,7 @@ void scanOnce()
 // Entre los trozos de una escritura larga en la FRAM, para que guardar un programa grande no atrase el scan.
 void scanIfDue()
 {
-    if (g_task != nullptr && core.mode == MODE_RUN && millis() - g_lastScanMs >= cyclePeriod())
+    if (g_task != nullptr && core.mode == MODE_RUN && !jwplcPlcHold() && millis() - g_lastScanMs >= cyclePeriod())
     {
         scanOnce();
     }
@@ -620,7 +620,11 @@ void task(void *)
             doCommand(qc);
         }
 
-        if (core.mode == MODE_RUN)
+        if (jwplcPlcHold())
+        {
+            writeOutputs(0); // PLC detenido en CONFIG: el modo del Runtime no cambia y sigue al arrancar
+        }
+        else if (core.mode == MODE_RUN)
         {
             scanOnce();
             setScanFirst(false);
@@ -645,7 +649,7 @@ void task(void *)
                 core.engine.setRemoteInputs(x, core.expansion.inputs(x));
             }
         }
-        core.expansion.service(millis(), core.mode == MODE_RUN);
+        core.expansion.service(millis(), core.mode == MODE_RUN && !jwplcPlcHold());
         updateAlarms();
 
         // Vuelta a la pantalla RUN (fuera del batch de pantalla).
