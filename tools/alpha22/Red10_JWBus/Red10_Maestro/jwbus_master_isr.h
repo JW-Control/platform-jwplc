@@ -227,7 +227,7 @@ static bool begin(uint32_t baud)
     uart_ll_rxfifo_rst(HW);
     uart_ll_txfifo_rst(HW);
 #if JWB_RX_UMBRAL
-    uart_ll_set_rxfifo_full_thr(HW, JWB_RX_UMBRAL);
+    uart_ll_set_rxfifo_full_thr(HW, jwbRapido ? JWB_RX_UMBRAL : 1);
     uart_ll_set_rx_tout(HW, JWB_RX_SILENCIO_BITS);
     const uint32_t rxMask = UART_INTR_RXFIFO_FULL | UART_INTR_RXFIFO_TOUT | UART_INTR_RXFIFO_OVF;
 #else

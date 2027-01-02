@@ -199,14 +199,18 @@ struct JwbCrcTabla
     }
 };
 static DRAM_ATTR const JwbCrcTabla jwbCrcTabla;
+static bool jwbRapido = false; // red de 10: se elige por caso
 #endif
 
 static inline uint16_t jwbCrc16(const uint8_t *p, size_t n)
 {
     uint16_t crc = 0xFFFF;
 #if JWB_CRC_TABLA
+    if (jwbRapido)
+    {
     while (n--) crc = (uint16_t)((crc >> 8) ^ jwbCrcTabla.t[(crc ^ *p++) & 0xFF]);
     return crc;
+    }
 #endif
     while (n--)
     {

@@ -12,6 +12,8 @@
 #define TEST_PROFILE 1
 #define JWB_NUM_SLOTS 16
 #define JWB_QUIET 1
+#define JWB_CRC_TABLA 1 // se usan solo en los casos «rápido»
+#define JWB_RX_UMBRAL 8
 #define NUM_DEVICES numEquipos
 #include <stdint.h>
 static uint8_t numEquipos = 9;
@@ -227,6 +229,7 @@ static void medirCiclo(bool (*ciclo)())
 }
 
 static volatile bool correr = false, parar = false, parado = false, abierto = false, abrioBien = false;
+static bool seguido = false;
 static void tareaBus(void *)
 {
     abrioBien = jwmisr::begin(TEST_BAUD); // la interrupción queda en el núcleo de esta tarea
@@ -237,6 +240,7 @@ static void tareaBus(void *)
     while (!parar)
     {
         medirCiclo(cicloJwb);
+        if (seguido) continue;
         if (xTaskDelayUntil(&ultimo, pdMS_TO_TICKS(PERIODO_MS)) == pdFALSE)
         {
             saltados++;
@@ -259,19 +263,24 @@ static uint32_t inicioMs = 0, esperaMs = 0;
 
 static const char *nombre(uint8_t proto) { return proto == red10::RTU ? "Modbus RTU" : "JW-Bus    "; }
 
+static const char *modo(const red10::Caso &c)
+{
+    return c.proto == red10::RTU ? "seguido" : c.rapido ? (c.seguido ? "rapido seguido" : "rapido 5 ms") : (c.seguido ? "seguido" : "5 ms");
+}
+
 static void tabla()
 {
     Serial.println();
     Serial.println("==== RESULTADOS: 16 modulos (4 DI + 4 DO + 4 AI + 4 AO), 60 s por caso ====");
-    Serial.println("caso protocolo   kbps esclavos   ciclos  malos | prom_ms p99_ms max_ms | sin_resp rescates dato_malo crc saltados");
+    Serial.println("caso protocolo   kbps esclavos modo            ciclos  malos act_por_seg | prom_ms p99_ms max_ms | sin_resp rescates dato_malo crc saltados");
     for (uint8_t i = 0; i < red10::NUM_CASOS; i++)
     {
         const Resultado &r = rtc.r[i];
         const red10::Caso &c = red10::CASOS[i];
         if (!r.hecho) { Serial.printf("%4u %s %5lu  (sin medir)\n", i + 1, nombre(c.proto), (unsigned long)c.baud / 1000); continue; }
-        Serial.printf("%4u %s %5lu %8u %8lu %6lu | %7.3f %6.2f %6.2f | %8lu %8lu %9lu %3lu %8lu\n", i + 1, nombre(c.proto),
-                      (unsigned long)c.baud / 1000, red10::contar(r.participan), (unsigned long)r.ciclos,
-                      (unsigned long)(r.ciclos - r.ok), r.prom / 1000.0, r.p99 / 1000.0, r.max / 1000.0,
+        Serial.printf("%4u %s %5lu %8u %-14s %7lu %6lu %11lu | %7.3f %6.2f %6.2f | %8lu %8lu %9lu %3lu %8lu\n", i + 1, nombre(c.proto),
+                      (unsigned long)c.baud / 1000, red10::contar(r.participan), modo(c), (unsigned long)r.ciclos,
+                      (unsigned long)(r.ciclos - r.ok), (unsigned long)((uint64_t)r.ciclos * NUM_SLOTS / DURACION_S), r.prom / 1000.0, r.p99 / 1000.0, r.max / 1000.0,
                       (unsigned long)r.sinRespuesta, (unsigned long)r.rescates, (unsigned long)r.malos,
                       (unsigned long)r.crc, (unsigned long)r.saltados);
     }
@@ -305,6 +314,8 @@ static void abrirCaso()
     participan = red10::elegir(rtc.presentes, c.equipos);
     numEquipos = red10::contar(participan);
     fijarBaud(c.baud);
+    jwbRapido = c.rapido;
+    seguido = c.seguido;
     if (c.proto == red10::RTU)
     {
         JWPLC_ModbusRTU.motor(ASYNC);
@@ -335,8 +346,8 @@ static void pasoCaso()
         return;
     }
     if (millis() - inicioMs < red10::ESPERA_ARRANQUE_MS) { delay(5); return; }
-    Serial.printf("CASO %u de %u | %s a %lu kbps con %u esclavos | midiendo %lu s...\n", rtc.caso + 1, red10::NUM_CASOS,
-                  nombre(c.proto), (unsigned long)c.baud / 1000, numEquipos, (unsigned long)DURACION_S);
+    Serial.printf("CASO %u de %u | %s a %lu kbps con %u esclavos, %s | midiendo %lu s...\n", rtc.caso + 1, red10::NUM_CASOS,
+                  nombre(c.proto), (unsigned long)c.baud / 1000, numEquipos, modo(c), (unsigned long)DURACION_S);
     t0Ms = millis();
     correr = true;
     fase = 2;
