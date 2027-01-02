@@ -31,7 +31,7 @@ struct Resultado
 {
     uint8_t hecho;
     uint16_t participan, conConteo;
-    uint32_t ciclos, ok, prom, p95, p99, min, max, sinRespuesta, malos, rescates, crc, saltados;
+    uint32_t ciclos, ok, prom, p95, p99, min, max, sinRespuesta, malos, rescates, crc, saltados, cubiertos, caidas, regresos;
     red10::Conteo esclavo[red10::ESCLAVOS];
 };
 struct Estado
@@ -146,7 +146,15 @@ static void enviarTrama(uint8_t tipo, uint8_t addr, const uint8_t *p, uint8_t le
     }
     jwmisr::write(f, n);
 }
-static bool esperarSlot(uint8_t want, uint32_t plazoUs, bool reinicia)
+// Módulo ausente (02/01): en la corrida 1 faltó una placa y el ciclo pasó de 2,6 a 72 ms, porque los demás esperan oír la IN
+// del ausente para seguir la cadena. Ahora el maestro manda esa IN en su lugar («cubrir»), así la cadena sigue. Tras 3 ciclos
+// sin respuesta el módulo queda «ausente»: el maestro solo le deja un hueco corto en su turno, por si volvió, y lo cubre.
+static uint8_t fallasSeg[NUM_SLOTS];
+static bool ausente[NUM_SLOTS], cubierto[NUM_SLOTS];
+static uint32_t cubiertos = 0, caidas = 0, regresos = 0;
+static constexpr uint8_t FALLAS_AUSENTE = 3;
+
+static bool esperarSlot(uint8_t want, uint32_t plazoUs, bool reinicia, bool dormir = true)
 {
     uint32_t t0 = micros();
     while (!gotIn[want])
@@ -159,7 +167,7 @@ static bool esperarSlot(uint8_t want, uint32_t plazoUs, bool reinicia)
             if (!rxLen)
             {
                 if (vencio) break;
-                jwmisr::waitData(parser.faltan());
+                if (dormir) jwmisr::waitData(parser.faltan());
                 continue;
             }
         }
@@ -169,7 +177,7 @@ static bool esperarSlot(uint8_t want, uint32_t plazoUs, bool reinicia)
             rxPos++;
             if (!lista || parser.type != JWB_IN || parser.addr < 1 || parser.addr > NUM_SLOTS) continue;
             const uint8_t s = parser.addr - 1;
-            if (gotIn[s]) continue;
+            if (gotIn[s] || cubierto[s]) continue; // repetida o eco de la que mandó el maestro
             const SlotDef d = slotDef(s);
             bool ok = true;
             if (parser.len != d.inLen) ok = false;
@@ -181,6 +189,13 @@ static bool esperarSlot(uint8_t want, uint32_t plazoUs, bool reinicia)
         }
     }
     return gotIn[want];
+}
+static void cubrir(uint8_t s)
+{
+    uint8_t c[1 + SLOT_MEM] = {(uint8_t)(s + 1)}, f[4 + SLOT_MEM];
+    cubierto[s] = true;
+    cubiertos++;
+    jwmisr::write(f, jwb1Build(f, JWB1_IN, c, 1 + slotDef(s).inLen));
 }
 static bool cicloJwb()
 {
@@ -198,14 +213,34 @@ static bool cicloJwb()
     enviarTrama(JWB_OUT, 0, p, len);
     memset(gotIn, 0, sizeof(gotIn));
     memset(okIn, 0, sizeof(okIn));
+    memset(cubierto, 0, sizeof(cubierto));
     bool todo = true;
     for (uint8_t s = 0; s < NUM_SLOTS; s++)
     {
-        if (!esperarSlot(s, PLAZO_US, true))
+        if (ausente[s])
+        {
+            // ¿Volvió? Un módulo presente empieza a contestar en ~10 us; el hueco cubre una IN corta a cualquier velocidad.
+            if (!esperarSlot(s, 40 + 10 * BYTE_US, true, false) && !(parser.n && esperarSlot(s, PLAZO_US, true)))
+            {
+                cubrir(s);
+                continue; // ausente conocido: no cuenta como ciclo malo
+            }
+            ausente[s] = false;
+            fallasSeg[s] = 0;
+            regresos++;
+        }
+        else if (esperarSlot(s, PLAZO_US, true)) fallasSeg[s] = 0;
+        else
         {
             rescates++;
             enviarTrama(JWB_POLL, s + 1, nullptr, 0);
-            if (!esperarSlot(s, PLAZO_US, false)) sinRespuesta++;
+            if (esperarSlot(s, PLAZO_US, false)) fallasSeg[s] = 0;
+            else
+            {
+                sinRespuesta++;
+                if (++fallasSeg[s] >= FALLAS_AUSENTE) { ausente[s] = true; caidas++; }
+                cubrir(s);
+            }
         }
         todo &= gotIn[s] && okIn[s];
     }
@@ -272,17 +307,18 @@ static void tabla()
 {
     Serial.println();
     Serial.println("==== RESULTADOS: 16 modulos (4 DI + 4 DO + 4 AI + 4 AO), 60 s por caso ====");
-    Serial.println("caso protocolo   kbps esclavos modo            ciclos  malos act_por_seg | prom_ms p99_ms max_ms | sin_resp rescates dato_malo crc saltados");
+    Serial.println("caso protocolo   kbps esclavos modo            ciclos  malos act_por_seg | prom_ms p99_ms max_ms | sin_resp rescates dato_malo crc saltados ausentes regresos cubiertos");
     for (uint8_t i = 0; i < red10::NUM_CASOS; i++)
     {
         const Resultado &r = rtc.r[i];
         const red10::Caso &c = red10::CASOS[i];
         if (!r.hecho) { Serial.printf("%4u %s %5lu  (sin medir)\n", i + 1, nombre(c.proto), (unsigned long)c.baud / 1000); continue; }
-        Serial.printf("%4u %s %5lu %8u %-14s %7lu %6lu %11lu | %7.3f %6.2f %6.2f | %8lu %8lu %9lu %3lu %8lu\n", i + 1, nombre(c.proto),
+        Serial.printf("%4u %s %5lu %8u %-14s %7lu %6lu %11lu | %7.3f %6.2f %6.2f | %8lu %8lu %9lu %3lu %8lu %8lu %8lu %9lu%s\n", i + 1, nombre(c.proto),
                       (unsigned long)c.baud / 1000, red10::contar(r.participan), modo(c), (unsigned long)r.ciclos,
                       (unsigned long)(r.ciclos - r.ok), (unsigned long)((uint64_t)r.ciclos * NUM_SLOTS / DURACION_S), r.prom / 1000.0, r.p99 / 1000.0, r.max / 1000.0,
                       (unsigned long)r.sinRespuesta, (unsigned long)r.rescates, (unsigned long)r.malos,
-                      (unsigned long)r.crc, (unsigned long)r.saltados);
+                      (unsigned long)r.crc, (unsigned long)r.saltados, (unsigned long)r.caidas,
+                      (unsigned long)r.regresos, (unsigned long)r.cubiertos, c.fantasma ? "  <- falta 1 placa a proposito" : "");
     }
     for (uint8_t i = 0; i < red10::NUM_CASOS; i++)
     {
@@ -312,7 +348,7 @@ static void abrirCaso()
 {
     const red10::Caso &c = red10::CASOS[rtc.caso];
     participan = red10::elegir(rtc.presentes, c.equipos);
-    numEquipos = red10::contar(participan);
+    numEquipos = red10::contar(participan) + (c.fantasma ? 1 : 0);
     fijarBaud(c.baud);
     jwbRapido = c.rapido;
     seguido = c.seguido;
@@ -378,12 +414,16 @@ static void terminarCaso()
     r.rescates = rescates;
     r.crc = parser.crcErrors;
     r.saltados = saltados;
+    r.cubiertos = cubiertos;
+    r.caidas = caidas;
+    r.regresos = regresos;
     Serial.printf("FINAL | caso=%u | %s | baud=%lu | dev=%u | cycles=%lu ok=%lu | avg=%luus p95=%luus p99=%luus min=%luus max=%luus |"
-                  " timeouts=%lu verify=%lu recov=%lu crc=%lu saltados=%lu txTimeout=%lu ovf=%lu\n",
+                  " timeouts=%lu verify=%lu recov=%lu crc=%lu saltados=%lu txTimeout=%lu ovf=%lu ausentes=%lu regresos=%lu cubiertos=%lu\n",
                   rtc.caso + 1, nombre(c.proto), (unsigned long)c.baud, numEquipos, (unsigned long)r.ciclos, (unsigned long)r.ok,
                   (unsigned long)r.prom, (unsigned long)r.p95, (unsigned long)r.p99, (unsigned long)r.min, (unsigned long)r.max,
                   (unsigned long)r.sinRespuesta, (unsigned long)r.malos, (unsigned long)r.rescates, (unsigned long)r.crc,
-                  (unsigned long)r.saltados, (unsigned long)jwmisr::txTimeouts, (unsigned long)jwmisr::rxOverflows);
+                  (unsigned long)r.saltados, (unsigned long)jwmisr::txTimeouts, (unsigned long)jwmisr::rxOverflows,
+                  (unsigned long)caidas, (unsigned long)regresos, (unsigned long)cubiertos);
     rtc.caso++;
     guardar();
     Serial.println("Reinicio provocado para pasar al siguiente caso");
@@ -518,7 +558,7 @@ void loop()
         o.id = rtc.id;
         o.proto = c.proto;
         o.baud = c.baud;
-        o.participan = red10::elegir(rtc.presentes, c.equipos);
+        o.participan = red10::elegir(rtc.presentes, c.equipos) | (c.fantasma ? red10::FANTASMA : 0);
         o.seg = DURACION_S;
         o.faltanMs = 0;
         ordenes.ordenar(o, ahora);

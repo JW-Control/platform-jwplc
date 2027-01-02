@@ -29,17 +29,20 @@ struct Caso
     uint8_t proto;
     uint32_t baud;
     uint8_t equipos; // máximo de esclavos que participan, desde el último hacia el maestro
-    bool rapido;     // maestro con CRC por tabla y aviso de la UART cada 8 bytes (JWB_CRC_TABLA y JWB_RX_UMBRAL de 28/12)
-    bool seguido;    // sin el ritmo de 5 ms: un ciclo tras otro (el RTU siempre va así)
+    bool rapido = false;  // maestro con CRC por tabla y aviso de la UART cada 8 bytes (JWB_CRC_TABLA y JWB_RX_UMBRAL de 28/12)
+    bool seguido = false; // sin el ritmo de 5 ms: un ciclo tras otro (el RTU siempre va así)
+    bool fantasma = false; // suma un equipo que no existe: el módulo 10 falta todo el caso
 };
 static constexpr Caso CASOS[] = {
 #if RED10_CORRIDA == 1 // cable de 5 m entre maestro y primer esclavo (02/01, 11:22)
-    {RTU, 500000, 9, false, true}, {JWB, 500000, 9, false, false}, {JWB, 4000000, 9, false, false}, {JWB, 5000000, 9, false, false},
-    {JWB, 2000000, 9, false, false}, {JWB, 4000000, 4, false, false}, {JWB, 4000000, 1, false, false}, {RTU, 500000, 1, false, true}};
-#else // cables cortos: velocidad máxima, maestro rápido y techo sin pausa
-    {RTU, 500000, 9, false, true}, {JWB, 500000, 9, false, false}, {JWB, 4000000, 9, false, false}, {JWB, 5000000, 9, false, false},
-    {JWB, 4000000, 9, true, false}, {JWB, 5000000, 9, true, false}, {JWB, 5000000, 9, true, true}, {JWB, 500000, 9, true, true}};
+    {RTU, 500000, 9}, {JWB, 500000, 9}, {JWB, 4000000, 9}, {JWB, 5000000, 9},
+    {JWB, 2000000, 9}, {JWB, 4000000, 4}, {JWB, 4000000, 1}, {RTU, 500000, 1}};
+#else // velocidad máxima, maestro rápido, techo sin pausa y una placa ausente
+    {RTU, 500000, 9}, {JWB, 500000, 9}, {JWB, 4000000, 9}, {JWB, 5000000, 9},
+    {JWB, 4000000, 9, true}, {JWB, 5000000, 9, true}, {JWB, 5000000, 9, true, true}, {JWB, 500000, 9, true, true},
+    {JWB, 500000, 9, false, false, true}, {JWB, 5000000, 9, true, false, true}};
 #endif
+static constexpr uint16_t TODOS = (1u << ESCLAVOS) - 1, FANTASMA = 1u << ESCLAVOS;
 static constexpr uint8_t NUM_CASOS = sizeof(CASOS) / sizeof(CASOS[0]);
 
 static inline int posicion(uint16_t serie)
@@ -254,7 +257,7 @@ template <class Puerto> struct MaestroOrdenes
         {
             if ((int32_t)(ms - tInicio) >= 0) return true;
             // La orden se repite hasta que todos la confirman; después, silencio.
-            const bool todos = (orden.participan & ~conOrden) == 0;
+            const bool todos = (orden.participan & TODOS & ~conOrden) == 0;
             if (!todos && (uint32_t)(ms - tOrden) >= REPETIR_MS && (int32_t)(tInicio - ms) > 300)
             {
                 tOrden = ms;
