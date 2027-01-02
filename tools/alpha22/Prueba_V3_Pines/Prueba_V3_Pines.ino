@@ -14,7 +14,7 @@
     INICIO | motivo del último arranque (1 = encendido, 3 = programa, 4 = caída, 11 = USB)
     PINES  | una por periférico: OK, FALLA o SIN (no está montado, sin tarjeta o sin cable)
     BOTON  | cada tecla pulsada
-    FIN    | cantidad de fallas
+    FIN    | cantidad de fallas, memoria interna libre y pila que le quedó a loop() en el peor momento
   Con un sketch normal no debe salir ningún «[JWPLC] ... ignorado» antes de pedir P.
 */
 #include <JWPLC_ModbusRTU.h>
@@ -123,8 +123,8 @@ static void revisar()
     revisarRS485();
     linea("LUZ", ledcRead(45) > 0, "duty=" + String(ledcRead(45)) + " (mirar la pantalla)");
     linea("BOTONERA", JWPLC_Buttons.taskRunning(), "pulsar las 6 teclas");
-    Serial.printf("FIN    | fallas=%u | memoria interna libre=%u\n", g_fallas,
-                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    Serial.printf("FIN    | fallas=%u | memoria interna libre=%u | pila de loop() libre en el peor momento=%u B\n", g_fallas,
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 }
 
 static void usarPines()
