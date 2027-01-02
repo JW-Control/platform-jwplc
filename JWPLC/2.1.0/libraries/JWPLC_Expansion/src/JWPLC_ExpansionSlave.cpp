@@ -20,6 +20,8 @@ extern "C"
 
 JWPLC_ExpansionSlaveClass JWPLC_ExpansionSlave;
 
+extern "C" bool jwplcPlcHold(void) __attribute__((weak)); // el core de la v2 va precompilado: la recibe al cierre
+
 namespace
 {
 
@@ -352,7 +354,22 @@ void slaveTask(void *)
             g_hr[JWX_HR_RESULT] = res;
             startBus();
         }
-        serviceSafeState();
+        // PLC detenido en CONFIG: salidas en 0, pida lo que pida el maestro. Al arrancar se vuelven a escribir las pedidas.
+        static bool held = false;
+        const bool hold = jwplcPlcHold != nullptr && jwplcPlcHold();
+        if (hold)
+        {
+            applyOutputs(0);
+        }
+        else
+        {
+            if (held)
+            {
+                JWPLC_writeOutputs(g_applied);
+            }
+            serviceSafeState();
+        }
+        held = hold;
         vTaskDelay(pdMS_TO_TICKS(2));
     }
 }

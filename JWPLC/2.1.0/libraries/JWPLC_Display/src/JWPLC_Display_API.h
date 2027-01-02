@@ -15,6 +15,24 @@
 // sin incluir headers pesados del display.
 // =====================================================
 
+// A22 (R3.4.1): textos de una confirmación de la pantalla de sistema, los llena quien la provee al pedirse.
+// question: pregunta (GLCD ×3, una o dos líneas); line1/line2: resumen; verb: «REINICIAR», «GUARDAR»…;
+// stops: muestra «SE DETIENE EL PROGRAMA» (si no, note); note: nota bajo el resumen («SIN REINICIAR EL PLC»).
+struct JWPLC_SysConfirmText
+{
+    const char *question = nullptr;
+    const char *line1 = nullptr;
+    const char *line2 = nullptr;
+    const char *line3 = nullptr; // con line3, la pregunta va en letra mediana y hay sitio para cuatro líneas; «!» al principio = en ámbar
+    const char *line4 = nullptr;
+    const char *verb = nullptr;
+    const char *note = nullptr;
+    bool stops = false;
+    const char *rejectTitle = nullptr; // ahora no se puede: en vez de preguntar sale este aviso y no cambia nada
+    const char *rejectText = nullptr;  // líneas separadas con «\n»
+    bool choose = false; // CANCELAR / verb con ▲ ▼, empezando en CANCELAR: para lo que no tiene vuelta atrás
+};
+
 class JWPLC_DisplayClass
 {
 public:
@@ -127,11 +145,35 @@ public:
     bool setSystemPages(const JWPLC_UIMenu *pages, const char *const *names, uint8_t count);
     void setSystemConfirmTexts(const char *const *titles, const char *const *texts, uint8_t count);
     void setSystemPinCheck(bool (*check)(const char *pin));
+    // A22: páginas en estilo BAR. pages[0] es la raíz (una ACTION por categoría, cabecera sin ruta) y pages[1..] las
+    // categorías: OK en la opción i de la raíz abre pages[i + 1]; ESC en una categoría vuelve a la raíz con el cursor
+    // donde estaba. fill(id, &t) da los textos de cada confirmación.
+    void setSystemConfirmProvider(void (*fill)(uint8_t id, JWPLC_SysConfirmText *out));
+    // A22: luz de la TFT (sólo v3): brillo 10..100 %, atenuación al 50 % y apagado en s desde la última tecla
+    // (0 = nunca), con transición de 2 s. La primera tecla con la luz baja sólo despierta.
+    void setBacklightConfig(uint8_t percent, uint16_t dimSec, uint16_t offSec);
+    // A22: retorno de USER a IDLE fijado en la placa (s; 0 = el del proyecto).
+    void setSystemIdleReturn(uint16_t seconds);
     void enterSystem();
     bool systemActive() const;
     bool systemLocked() const;
+    void systemLock();                  // cierra la sesión de administrador
+    void systemBack(uint8_t levels);    // sube niveles en la vista abierta, sin preguntar
+    void systemSelect(uint8_t node);    // lleva el cursor a una fila de la vista abierta
     bool systemChanged(uint8_t *page, uint8_t *node);
     void systemNotice(const char *title, const char *text, uint16_t ms = 1500);
+    // A22: pregunta que no nace del menú (p. ej. la web pide detener el PLC). Se muestra desde cualquier vista, con los
+    // textos de fill(id, &t); al rechazarla o vencer vuelve a la vista de origen. Tras OK sigue en la pantalla de sistema.
+    enum SystemAnswer : uint8_t
+    {
+        SYSTEM_ASK_NONE = 0,
+        SYSTEM_ASK_WAITING,
+        SYSTEM_ASK_OK,
+        SYSTEM_ASK_REJECTED,
+        SYSTEM_ASK_TIMEOUT
+    };
+    void systemAsk(uint8_t confirmId, uint16_t seconds);
+    SystemAnswer systemAskResult() const;
 
     // PixelMaps estáticos agrupados por página.
     //
@@ -219,6 +261,9 @@ public:
     bool setEventLog(const struct JWPLC_UIEventLog &config);
     void logEvent(uint16_t code, uint8_t transition = 1, uint8_t category = 3, uint8_t severity = 0, const char *desc = nullptr);
     size_t eventCount() const;
+    // A22: registro i (0 = el más reciente) y texto de un código, para la vista EVENTOS de CONFIG.
+    bool eventRecord(size_t index, struct JWPLC_UIEventRecord &out) const;
+    const char *eventLabel(uint16_t code) const;
     void clearEvents();
 
     // Ventanas emergentes modales (I5-I6)

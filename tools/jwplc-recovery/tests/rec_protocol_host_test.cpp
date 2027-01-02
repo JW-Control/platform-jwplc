@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../JWPLC_Recovery/rec_http.h"
 #include "../JWPLC_Recovery/rec_protocol.h"
 #include "../JWPLC_Recovery/rec_sha256.h"
 
@@ -28,11 +29,11 @@ struct Fake : Platform
     uint32_t now = 1000;
     uint32_t capacity = 0x380000; // app0 de jwplc_app_recovery_4mb
     uint8_t app0 = APP0_EMPTY;
-    bool permit = false;
     bool histOk = true;
     bool histWriteOk = true;
     bool flashOk = true;
     bool imageOk = true;
+    bool chipOk = true;
     std::vector<uint8_t> flash, histFw, histProj;
     std::string committedMeta;
     int fwBegins = 0, fwAborts = 0, fwEnds = 0, boots = 0, restarts = 0, asks = 0, endAsks = 0;
@@ -49,6 +50,7 @@ struct Fake : Platform
         flash.clear();
         return flashOk;
     }
+    bool fwAccepts(const uint8_t *, size_t) override { return chipOk; }
     bool fwWrite(const uint8_t *d, size_t n) override
     {
         flash.insert(flash.end(), d, d + n);
@@ -66,7 +68,6 @@ struct Fake : Platform
         return true;
     }
     void restartIn(uint32_t) override { restarts++; }
-    bool takePermit(uint32_t, uint32_t, const uint8_t *) override { return permit; }
     void askConfirm(uint32_t, bool restore, uint16_t, uint32_t) override
     {
         asks++;
@@ -268,14 +269,29 @@ static void testHappyPath()
     CHECK(io.send(beginReq(0, fw, proj, 0)) == ST_BUSY); // reiniciando
 }
 
+static std::vector<uint8_t> auth(const char *pin)
+{
+    std::vector<uint8_t> r{FC_AUTH, (uint8_t)strlen(pin)};
+    for (const char *c = pin; *c; c++)
+        r.push_back((uint8_t)*c);
+    return r;
+}
+
 static void testPermitAndOffsets()
 {
     printf("Permiso del programa, offsets, reanudar y tamaños\n");
     Fake f;
-    f.permit = true;
+    f.pin = "4321";
     Protocol p(f);
     Io io{p};
     const auto fw = bytes(1000, 3);
+    // Editor (502). PIN propio sin darlo: OK en la placa. Dado desde esa IP: entra directo; desde otra, no.
+    CHECK(io.send(beginReq(0, fw, {}, 0)) == ST_NEED_OK && f.asks == 1);
+    CHECK(io.send({FC_CANCEL}) == ST_OK);
+    CHECK(io.send(auth("4321")) == ST_OK);
+    CHECK(io.send(beginReq(0, fw, {}, 0), OTHER) == ST_NEED_OK && f.asks == 2);
+    CHECK(io.send({FC_CANCEL}, OTHER) == ST_OK);
+    f.asks = 0;
     CHECK(io.send(beginReq(0, fw, {}, 0)) == ST_OK);
     CHECK(f.asks == 0 && p.phase() == PH_PREPARING);
     p.tick();
@@ -321,6 +337,18 @@ static void testFailures()
         CHECK(p.phase() == PH_ERROR && p.reason() == ST_SHA && f.fwAborts == 1 && f.boots == 0);
         CHECK(io.send({FC_STATUS}) == ST_OK && io.resp[2] == PH_ERROR && io.resp[3] == ST_SHA);
         CHECK(io.send({FC_CANCEL}) == ST_OK && p.phase() == PH_IDLE);
+    }
+    {
+        Fake f;
+        f.chipOk = false; // programa de otra placa: se rechaza en el primer bloque, sin escribir nada
+        Protocol p(f);
+        Io io{p};
+        const auto fw = bytes(600, 5);
+        io.send(beginReq(0, fw, {}, 0));
+        p.confirm(true);
+        p.tick();
+        CHECK(io.block(STREAM_FW, 0, fw.data(), 240) == ST_IMAGE);
+        CHECK(f.flash.empty() && f.boots == 0 && p.phase() == PH_ERROR && p.reason() == ST_IMAGE);
     }
     {
         Fake f;
@@ -438,13 +466,6 @@ static void testHistoryAndBoot()
     CHECK(h.restores == 1 && h.boots == 1 && r.phase() == PH_DONE);
 }
 
-static std::vector<uint8_t> auth(const char *pin)
-{
-    std::vector<uint8_t> r{FC_AUTH, (uint8_t)strlen(pin)};
-    for (const char *c = pin; *c; c++)
-        r.push_back((uint8_t)*c);
-    return r;
-}
 
 static void testAuth()
 {
@@ -485,7 +506,110 @@ static void testAuth()
     CHECK(jo.send(auth("4321")) == ST_LOCKED);
     f.now += AUTH_LOCK_MS;
     CHECK(jo.send(auth("4321")) == ST_OK);
-    CHECK(jo.send({FC_HIST_RESTORE, 0, 7}) == ST_NEED_OK && f.asks == 1);
+    CHECK(jo.send({FC_HIST_RESTORE, 0, 7}) == ST_OK && f.asks == 0); // PIN ya dado: sin OK en la placa
+}
+
+// --- página web (A22-7)
+static std::string httpPost(const std::vector<std::vector<uint8_t>> &pdus, const char *headers)
+{
+    std::string body;
+    for (const auto &p : pdus)
+    {
+        body += (char)(p.size() >> 8);
+        body += (char)(p.size() & 0xFF);
+        body.append((const char *)p.data(), p.size());
+    }
+    return std::string("POST /api HTTP/1.1\r\n") + headers + "Content-Length: " + std::to_string(body.size()) +
+           "\r\n\r\n" + body;
+}
+
+static WebRequest web(Protocol &p, const std::string &text, size_t chunk = 7)
+{
+    WebRequest r;
+    r.begin(ED);
+    bool done = false;
+    for (size_t o = 0; o < text.size() && !done; o += chunk)
+        done = r.feed(p, (const uint8_t *)text.data() + o, text.size() - o < chunk ? text.size() - o : chunk);
+    if (!done)
+        CHECK(r.status() == 0);
+    return r;
+}
+
+static void testWeb()
+{
+    printf("Página web: rutas, cabeceras, varias PDU por pedido y reglas de PIN\n");
+    const char *H = "Host: 192.168.1.250\r\nX-JWPLC: 1\r\n";
+    Fake f;
+    Protocol p(f);
+    const std::string host = "Host: 192.168.1.250:80\r\n\r\n";
+    CHECK(web(p, "GET / HTTP/1.1\r\n" + host).route() == WebRequest::ROUTE_PAGE);
+    CHECK(web(p, "GET /info?x=1 HTTP/1.1\r\n" + host, 1).route() == WebRequest::ROUTE_INFO);
+    CHECK(web(p, "GET /otra HTTP/1.1\r\n" + host).status() == 404);
+    CHECK(web(p, "PUT / HTTP/1.1\r\n" + host).status() == 405);
+    CHECK(web(p, "GET / HTTP/1.1\r\nHost: malo.example\r\n\r\n").status() == 403); // DNS rebinding
+    CHECK(web(p, "GET / HTTP/1.1\r\n\r\n").status() == 403);
+    CHECK(web(p, "GET / HTTP/1.1\r\nCookie: " + std::string(9000, 'a')).status() == 431);
+    CHECK(web(p, "GET / HTTP/1.1\r\nCookie: " + std::string(3000, 'a') + "\r\n" + host).status() == 200);
+    CHECK(web(p, httpPost({{FC_STATUS}}, "Host: 192.168.1.250\r\n")).status() == 403); // otra página del navegador
+    CHECK(web(p, std::string("POST /api HTTP/1.1\r\n") + H + "Content-Length: 99999999999\r\n\r\n").status() == 413);
+    CHECK(web(p, std::string("POST /api HTTP/1.1\r\n") + H + "Content-Length: 4\r\n\r\n" + std::string("\0\5ab", 4)).status() == 400);
+    CHECK(web(p, std::string("POST /api HTTP/1.1\r\n") + H + "Content-Length: 2\r\n\r\n" + std::string("\0\0", 2)).status() == 400);
+    {
+        const WebRequest r = web(p, httpPost({{FC_STATUS}}, "host: 10.0.0.5\r\nx-jwplc: 1\r\n"), 1);
+        CHECK(r.status() == 200 && r.replyLen() == 15 && r.reply()[0] == FC_STATUS);
+    }
+
+    const auto fw = bytes(5000, 9);
+    const auto blocks = [&](uint32_t from) {
+        std::vector<std::vector<uint8_t>> v;
+        for (uint32_t o = from; o < fw.size(); o += 240)
+        {
+            const size_t n = fw.size() - o < 240 ? fw.size() - o : 240;
+            std::vector<uint8_t> b(6 + n);
+            b[0] = FC_BLOCK;
+            b[1] = STREAM_FW;
+            put32(&b[2], o);
+            memcpy(&b[6], &fw[o], n);
+            v.push_back(b);
+        }
+        return v;
+    };
+    // PIN de fábrica: la web, igual que el editor, pide OK en la placa.
+    CHECK(web(p, httpPost({beginReq(0, fw, {}, 0)}, H)).reply()[1] == ST_NEED_OK && f.asks == 1);
+    p.confirm(true);
+    p.tick();
+    CHECK(web(p, httpPost(blocks(240), H)).reply()[1] == ST_OFFSET); // se detiene en la primera
+    CHECK(p.fwDone() == 0);
+    {
+        const WebRequest r = web(p, httpPost(blocks(0), H), 512);
+        CHECK(r.reply()[1] == ST_OK && be32(r.reply() + 2) == fw.size());
+    }
+    CHECK(web(p, httpPost({{FC_END}}, H)).reply()[1] == ST_OK && f.flash == fw);
+
+    // PIN propio: todo pide el PIN y nada pide OK en la placa.
+    Fake g;
+    g.pin = "4321";
+    Protocol q(g);
+    CHECK(web(q, httpPost({beginReq(0, fw, {}, 0)}, H)).reply()[1] == ST_AUTH && q.phase() == PH_IDLE);
+    CHECK(web(q, httpPost({{FC_BOOT_APP}}, H)).reply()[1] == ST_AUTH && g.boots == 0);
+    CHECK(web(q, httpPost({{FC_HIST_RESTORE, 0, 7}}, H)).reply()[1] == ST_AUTH);
+    CHECK(web(q, httpPost({auth("4321")}, H)).reply()[1] == ST_OK);
+    CHECK(web(q, httpPost({{FC_HIST_RESTORE, 0, 7}}, H)).reply()[1] == ST_OK && g.asks == 0);
+    CHECK(q.phase() == PH_RESTORING);
+    q.tick();
+    CHECK(q.phase() == PH_DONE && g.boots == 1);
+    Protocol e(g);
+    CHECK(web(e, httpPost({auth("4321")}, H)).reply()[1] == ST_OK);
+    CHECK(web(e, httpPost({beginReq(0, fw, {}, 0)}, H)).reply()[1] == ST_OK && e.phase() == PH_PREPARING && g.asks == 0);
+    Protocol m(g);
+    Io io{m};
+    CHECK(io.send(beginReq(0, fw, {}, 0)) == ST_NEED_OK && g.asks == 1); // editor sin dar el PIN: OK en la placa
+    CHECK(io.n == 2);
+
+    char head[256];
+    const size_t n = webHead(head, sizeof(head), 200, "text/html; charset=utf-8", 12345, true);
+    CHECK(n > 0 && strstr(head, "Content-Length: 12345\r\n") && strcmp(head + n - 4, "\r\n\r\n") == 0);
+    CHECK(webHead(head, 40, 200, "a", 1, false) == 0);
 }
 
 int main()
@@ -496,6 +620,7 @@ int main()
     testFailures();
     testHistoryAndBoot();
     testAuth();
+    testWeb();
     printf("\n%d/%d comprobaciones OK\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }

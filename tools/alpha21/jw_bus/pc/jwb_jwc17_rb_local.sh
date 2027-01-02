@@ -93,7 +93,7 @@ corrida() {
   rm -f "$OUT/$tag.master.log"
   bash "$HERE/jwb_run.sh" "$tag" "$BASE -DTEST_DURATION_S=$dur $flags -DJWB_FULL=1 -DJWB_FULL_ESPERA_TCP=1" &
   local run=$! log="$OUT/$tag.master.log" ip=""
-  for _ in $(seq 1 240); do
+  for _ in $(seq 1 600); do
     [ -f "$log" ] && ip=$(sed -n 's/.*JWB_FULL listo IP=\([0-9.]*\).*/\1/p' "$log" | head -1)
     [ -n "$ip" ] && break
     kill -0 "$run" 2>/dev/null || break

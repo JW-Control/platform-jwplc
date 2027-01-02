@@ -32,6 +32,13 @@ public:
     // Escribe Q0_0..Q0_7 de una vez (bit 0 = Q0_0). Equivale a
     // JWPLC_writeOutputs(bits), con la forma objeto.funcion() del package.
     void setOutputs(uint8_t bits) const;
+
+    // JWPLC Basic v3: tiempo en ms que un cambio de entrada debe mantenerse
+    // para aceptarse (evita contar rebotes de contactos). De fabrica 5 ms;
+    // 0 = sin filtro, para pulsos rapidos. En la v2 no hace nada: sus entradas
+    // se leen cada 20 ms.
+    void setInputFilter(uint8_t ms) const;
+    uint8_t inputFilter() const;
 };
 
 class JWPLC_TimeView
@@ -53,7 +60,20 @@ public:
     uint32_t lastUpdateMs() const;
 };
 
+class JWPLC_CycleView
+{
+public:
+    // Ciclo mínimo de loop(), en ms: si la vuelta termina antes, espera lo que falta sin detener las tareas internas.
+    // Si dura más, la siguiente empieza de inmediato. 0 = sin espera (de fábrica).
+    void setMinimum(uint16_t ms);
+    uint16_t minimum() const;
+
+private:
+    uint16_t _minimumMs = 0;
+};
+
 extern JWPLC_IOView JWPLC_IO;
+extern JWPLC_CycleView JWPLC_Cycle;
 extern JWPLC_TimeView JWPLC_Time;
 
 #endif // JWPLC_RUNTIME_VIEW_H

@@ -29,7 +29,18 @@
 #endif
 
 // Safe for all chips
-#define SPI_ETHERNET_SETTINGS SPISettings(26000000, MSBFIRST, SPI_MODE0)
+// Reloj SPI del W5500. El ESP32 solo da pasos de 80 MHz / n (26,7 / 40 / 80 MHz).
+// - v2: 26 MHz, el valor validado (no subirlo ahí).
+// - v3: 40 MHz, medido en el banco el 28/12 (10 min a 200 µs, 465 208 pedidos sin error; +11 % frente a 26 MHz).
+// JWPLC_W5500_SPI_HZ permite medir otro valor en el banco (librería en modo fuente).
+#ifndef JWPLC_W5500_SPI_HZ
+#if defined(JWPLC_BASIC_V3)
+#define JWPLC_W5500_SPI_HZ 40000000
+#else
+#define JWPLC_W5500_SPI_HZ 26000000
+#endif
+#endif
+#define SPI_ETHERNET_SETTINGS SPISettings(JWPLC_W5500_SPI_HZ, MSBFIRST, SPI_MODE0)
 
 // Safe for W5200 and W5500, but too fast for W5100
 // Uncomment this if you know you'll never need W5100 support.

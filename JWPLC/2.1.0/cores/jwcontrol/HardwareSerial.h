@@ -462,11 +462,17 @@ extern HardwareSerial Serial5;
 // TX1=27) son el buzzer y EN_IO, y la placa no tiene otro par libre. Usarlo es un
 // error de compilación; HardwareSerial.cpp define JWPLC_CORE_ALLOW_SERIAL1 para
 // poder crear el objeto (que además rechaza esos pines en tiempo de ejecución).
+// En la v3 el único par libre (GPIO43/44) está reservado al futuro JW-Bus.
+#if defined(JWPLC_BASIC_V3)
+#define JWPLC_SERIAL1_MOTIVO "sus pines estan reservados al JW-Bus"
+#else
+#define JWPLC_SERIAL1_MOTIVO "sus pines son el buzzer y EN_IO"
+#endif
 #if defined(JWPLC_BASIC) && defined(__cplusplus) && !defined(JWPLC_CORE_ALLOW_SERIAL1)
 #define Serial1                                                                                \
   (*__extension__({                                                                            \
     static_assert(sizeof(HardwareSerial) == 0,                                                 \
-                  "JWPLC Basic: Serial1 no esta disponible (sus pines son el buzzer y EN_IO). " \
+                  "JWPLC Basic: Serial1 no esta disponible (" JWPLC_SERIAL1_MOTIVO "). "         \
                   "Use Serial, o Serial2 a traves de JWPLC_RS485 / JWPLC_ModbusRTU");     \
     (HardwareSerial *)0;                                                                       \
   }))

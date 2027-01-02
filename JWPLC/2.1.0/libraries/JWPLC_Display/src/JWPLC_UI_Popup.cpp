@@ -1,4 +1,5 @@
 #include "JWPLC_UI_Popup.h"
+#include "JWPLC_Display_Geometry.h"
 #include "JWPLC_Display_API.h"
 #include "JWPLC_UI.h"
 #include "JWPLC_UI_EventLog.h"
@@ -17,8 +18,8 @@
 
 namespace
 {
-    static constexpr int16_t SCREEN_W = 320;
-    static constexpr int16_t SCREEN_H = 170;
+    static constexpr int16_t SCREEN_W = JWPLC_DISPLAY_W;
+    static constexpr int16_t SCREEN_H = JWPLC_DISPLAY_H;
     static constexpr uint8_t HEADER_H = 22;
     static constexpr uint8_t CHAR_W = 6;
     static constexpr uint8_t CHAR_H = 8;

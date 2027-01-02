@@ -7,6 +7,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 extern "C"
 {
@@ -41,7 +42,12 @@ JW_RTC JWPLC_RTC;
 // Esta instancia queda accesible desde el sketch a través del header.
 // La inicialización se realiza automáticamente si JWPLC_HAS_FRAM=1.
 #if !defined(JWPLC_RECOVERY_BUILD)
+#if defined(JWPLC_BASIC_V3)
+// v3: la FRAM comparte con la TFT el bus SPI3 (JWPLC_SPI_PANEL); el SPI global es del W5500.
+JW_FRAM JWPLC_FRAM(JWPLC_FRAM_CS, &JWPLC_SPI_PANEL, JWPLC_SPI_FRAM_HZ);
+#else
 JW_FRAM JWPLC_FRAM(JWPLC_FRAM_CS, &SPI, JWPLC_SPI_FRAM_HZ);
+#endif
 #endif
 
 static bool g_framReady = false;
@@ -313,19 +319,33 @@ static bool jwplcFRAMLockBus(uint32_t timeoutMs, void *userData)
 {
     (void)userData;
 
+#if defined(JWPLC_BASIC_V3)
+    // v3: la FRAM va con la TFT en el SPI3, con candado propio.
+    if (!jwplcPanelSPI_acquire(timeoutMs))
+    {
+        return false;
+    }
+
+    jwplcPanelSPI_deselectAll();
+#else
     if (!jwplcSPI_acquire(timeoutMs))
     {
         return false;
     }
 
     jwplcSPI_deselectAll();
+#endif
     return true;
 }
 
 static void jwplcFRAMUnlockBus(void *userData)
 {
     (void)userData;
+#if defined(JWPLC_BASIC_V3)
+    jwplcPanelSPI_release();
+#else
     jwplcSPI_release();
+#endif
 }
 #endif
 
@@ -342,7 +362,11 @@ static bool initFRAM()
     // SPI.begin() se llama aquí porque este módulo sí tiene acceso a la
     // librería Arduino SPI. Esto permite inicializar FRAM antes de que
     // el sketch del usuario la consulte.
+#if defined(JWPLC_BASIC_V3)
+    JWPLC_SPI_PANEL.begin(JWPLC_PANEL_SPI_SCK, JWPLC_PANEL_SPI_MISO, JWPLC_PANEL_SPI_MOSI);
+#else
     SPI.begin(JWPLC_SPI_SCK, JWPLC_SPI_MISO, JWPLC_SPI_MOSI);
+#endif
 
     if (!jwplcSPI_begin())
     {
@@ -375,6 +399,43 @@ extern "C" bool jwplcFRAMBeginCallback(void)
 // SD provider interno
 // =====================================================
 
+#if JWPLC_SD_USES_SDMMC
+// v3: la microSD va por SDMMC, no por el SPI compartido. Sus operaciones se serializan con un candado propio;
+// tomar el del SPI dejaba a la TFT, la FRAM y el W5500 esperando mientras la FAT escribía (huecos de hasta
+// 280 ms en el banco del JW-Bus con la v3 de maestro, 28/12).
+static SemaphoreHandle_t g_sdMutex = nullptr;
+
+// Un guardado puede retener la tarjeta más de 100 ms y ahora loop() sigue corriendo mientras tanto: una lectura del
+// sketch espera su turno en vez de fallar.
+static constexpr uint32_t JWPLC_SD_LOCK_MS = 500;
+
+static bool jwplcSDLockBus(uint32_t timeoutMs, void *userData)
+{
+    (void)userData;
+
+    if (g_sdMutex == nullptr)
+    {
+        g_sdMutex = xSemaphoreCreateRecursiveMutex();
+        if (g_sdMutex == nullptr)
+        {
+            return false;
+        }
+    }
+
+    return xSemaphoreTakeRecursive(g_sdMutex, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
+}
+
+static void jwplcSDUnlockBus(void *userData)
+{
+    (void)userData;
+    if (g_sdMutex != nullptr)
+    {
+        xSemaphoreGiveRecursive(g_sdMutex);
+    }
+}
+#else
+static constexpr uint32_t JWPLC_SD_LOCK_MS = 100;
+
 static bool jwplcSDLockBus(uint32_t timeoutMs, void *userData)
 {
     (void)userData;
@@ -393,6 +454,7 @@ static void jwplcSDUnlockBus(void *userData)
     (void)userData;
     jwplcSPI_release();
 }
+#endif
 
 static bool initSD()
 {
@@ -407,8 +469,10 @@ static bool initSD()
 
     JWPLC_SD.setEnabled(true);
 
+#if !JWPLC_SD_USES_SDMMC
     // SPI compartido del ecosistema JWPLC.
     SPI.begin(JWPLC_SPI_SCK, JWPLC_SPI_MISO, JWPLC_SPI_MOSI);
+#endif
 
     if (!jwplcSPI_begin())
     {
@@ -426,9 +490,9 @@ static bool initSD()
         jwplcSDLockBus,
         jwplcSDUnlockBus,
         nullptr,
-        100);
+        JWPLC_SD_LOCK_MS);
 
-    JWPLC_SD.setOperationTimeout(100);
+    JWPLC_SD.setOperationTimeout(JWPLC_SD_LOCK_MS);
 
     g_sdReady = JWPLC_SD.begin();
 
@@ -487,18 +551,70 @@ namespace JWPLCSD
     }
 }
 
+#if JWPLC_HAS_SD && JWPLC_SD_USES_SDMMC
+static bool startSdTask();
+#endif
+
 extern "C" bool jwplcSDBeginCallback(void)
 {
-    return initSD();
+    const bool ready = initSD();
+#if JWPLC_HAS_SD && JWPLC_SD_USES_SDMMC && !defined(JWPLC_RECOVERY_BUILD) // la recuperación graba directo
+    startSdTask(); // antes de setup(): asi ya la primera escritura del sketch se graba por detras
+#endif
+    return ready;
 }
 
 #if JWPLC_HAS_SD
-// Servicio cooperativo de los DataLogs registrados.
+// Servicio de los DataLogs registrados y del montaje de la tarjeta.
 // El core llama este hook automaticamente desde jwplcSystemTask().
+#if JWPLC_SD_USES_SDMMC
+// v3: el driver SDMMC consulta la tarjeta sin dormir hasta 100 ms mientras esta termina de grabar. Dentro de la tarea
+// del sistema eso detenia loop() y la lectura de E/S, asi que va en una tarea propia: nucleo 0 y la prioridad mas baja.
+static void sdServiceTask(void *)
+{
+    for (;;)
+    {
+        // Con trabajo pendiente graba varias partes seguidas y cede 1 ms: así un corte de energía encuentra menos sin grabar.
+        // El WiFi tiene más prioridad y pasa antes sin esperar esa pausa.
+        const uint32_t start = millis();
+        bool more;
+        do
+        {
+            JWPLC_SD.serviceDataLogs();
+            more = JWPLC_SD.fileJobsPending() || JWPLC_SD.writesPending();
+        } while (more && millis() - start < 10);
+        vTaskDelay(more ? 1 : pdMS_TO_TICKS(10));
+    }
+}
+
+static bool startSdTask()
+{
+    static bool started = false;
+    static bool failed = false;
+
+    if (!started && !failed)
+    {
+        started = xTaskCreatePinnedToCore(sdServiceTask, "jwplcSD", 6144, nullptr, 1, nullptr, 0) == pdPASS;
+        failed = !started;
+    }
+    return started;
+}
+
 extern "C" void jwplcDataLogTickCallback(void)
 {
+    JWPLC_SD.sampleDataLogs();
+    if (!startSdTask())
+    {
+        JWPLC_SD.serviceDataLogs(); // sin RAM para la tarea: se atiende aqui, como en la v2
+    }
+}
+#else
+extern "C" void jwplcDataLogTickCallback(void)
+{
+    JWPLC_SD.sampleDataLogs();
     JWPLC_SD.serviceDataLogs();
 }
+#endif
 #endif
 
 // =====================================================
@@ -528,14 +644,23 @@ extern "C" bool jwplcRTCReadCallback(JWPLC_RTCState *rtc)
     }
 
     JWRTCDateTime dt = {};
-    uint8_t status = 0xFF;
-
     if (!JWPLC_RTC.read(dt))
     {
         return false;
     }
 
-    bool statusOk = JWPLC_RTC.readStatus(status);
+    // read() ya consulta el estado para saber si la hora es valida. El registro completo se vuelve a leer solo si no lo es,
+    // o una vez por minuto: asi el I2C queda libre para las entradas.
+    static uint8_t status = 0xFF;
+    static bool statusOk = false;
+    static uint8_t readsLeft = 0;
+    const bool lostPower = (status & 0x80u) != 0u; // al poner la hora se borra: hay que volver a leerlo
+    if (!dt.valid || !statusOk || lostPower || readsLeft == 0)
+    {
+        statusOk = JWPLC_RTC.readStatus(status);
+        readsLeft = 60;
+    }
+    readsLeft--;
 
     rtc->present = true;
     rtc->valid = dt.valid;
@@ -618,6 +743,43 @@ uint32_t JWPLC_IOView::lastScanMs() const
 void JWPLC_IOView::setOutputs(uint8_t bits) const
 {
     JWPLC_writeOutputs(bits);
+}
+
+// Débil: el core precompilado de la v2 no la tiene hasta que se regenere al cierre de la alpha.
+extern "C" void jwplcSetMinimumCycle(uint16_t ms) __attribute__((weak));
+
+JWPLC_CycleView JWPLC_Cycle;
+
+void JWPLC_CycleView::setMinimum(uint16_t ms)
+{
+    if (jwplcSetMinimumCycle != nullptr)
+    {
+        jwplcSetMinimumCycle(ms);
+        _minimumMs = ms;
+    }
+}
+
+uint16_t JWPLC_CycleView::minimum() const
+{
+    return _minimumMs;
+}
+
+void JWPLC_IOView::setInputFilter(uint8_t ms) const
+{
+#if defined(JWPLC_BASIC_V3)
+    jwplcSystemSetInputFilter_ms(ms);
+#else
+    (void)ms;
+#endif
+}
+
+uint8_t JWPLC_IOView::inputFilter() const
+{
+#if defined(JWPLC_BASIC_V3)
+    return jwplcSystemInputFilter_ms();
+#else
+    return 0;
+#endif
 }
 
 bool JWPLC_TimeView::present() const

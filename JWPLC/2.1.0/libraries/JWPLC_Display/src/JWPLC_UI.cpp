@@ -29,6 +29,7 @@ namespace
 {
     static constexpr uint8_t VALUE_BUFFER_SIZE = 40;
     static constexpr int16_t FIELD_PADDING = 3;
+    static constexpr uint8_t SHOWN_CHARS = 15; // valores más largos se repintan enteros
     static constexpr int16_t FIELD_GAP = 4;
     static constexpr int16_t DEFAULT_BAR_WIDTH = 80;
     static constexpr int16_t DEFAULT_BAR_HEIGHT = 12;
@@ -105,6 +106,12 @@ namespace
         // completo (fondo, marco, etiqueta y unidad), no sólo el valor.
         bool staticDirty;
 
+        // Texto que ya está en la pantalla, para repintar solo los caracteres que cambian. shown[0] = 0: no se sabe.
+        char shown[SHOWN_CHARS + 1];
+        int16_t shownX;
+        uint16_t shownColor;
+        uint16_t shownBackground;
+
         FieldRuntime()
             : def(nullptr),
               u(),
@@ -119,7 +126,11 @@ namespace
               dirty(true),
               hasValue(false),
               boolState(false),
-              staticDirty(false)
+              staticDirty(false),
+              shown{},
+              shownX(0),
+              shownColor(0),
+              shownBackground(0)
         {
         }
     };
@@ -180,6 +191,7 @@ namespace
     void resetFieldRedrawState(FieldRuntime &field)
     {
         field.dirty = true;
+        field.shown[0] = '\0';
         if (field.def == nullptr)
         {
             return;
@@ -2499,6 +2511,7 @@ namespace
 
         const JWPLC_UIField &def = *field.def;
         field.staticDirty = false;
+        field.shown[0] = '\0';
 
         // TREND dibuja su propio fondo, marco, ejes y encabezado en drawTrendField().
         if (def.meta.type == JWPLC_UI_FIELD_TREND)
@@ -2689,6 +2702,86 @@ namespace
         field.dirty = true;
     }
 
+    // ¿Se puede escribir el valor por celdas de 6x8? Fuente clásica, texto ASCII y dentro de la pantalla.
+    bool valueByCells(JWPLC_TFTClass &tft, const FieldRuntime &field, int16_t x, int16_t cell, size_t &length)
+    {
+        const JWPLC_TFTFont *font = field.def->style.valueFont;
+        if (font != nullptr && font->kind != 0)
+        {
+            return false;
+        }
+        length = 0;
+        for (const char *c = field.u.value; *c != '\0'; ++c, ++length)
+        {
+            if (*c < 0x20 || *c > 0x7E)
+            {
+                return false;
+            }
+        }
+        return length > 0 && x >= 0 && field.valueY >= 0 &&
+               x + (int32_t)length * cell <= tft.width();
+    }
+
+    // Escribe el valor sin limpiar antes su región: el texto ya lleva fondo. Con lo anterior en pantalla, solo toca los
+    // caracteres que cambiaron.
+    void drawValueCells(
+        JWPLC_TFTClass &tft,
+        FieldRuntime &field,
+        int16_t x,
+        int16_t cell,
+        size_t length,
+        int16_t clearH,
+        uint16_t color,
+        uint16_t background)
+    {
+        const size_t oldLength = strlen(field.shown);
+        const int16_t shift = (int16_t)(x - field.shownX);
+        const bool known = oldLength > 0 && field.shownColor == color && field.shownBackground == background &&
+                           shift % cell == 0;
+        const int16_t offset = known ? (int16_t)(shift / cell) : 0; // carácter i de ahora = i + offset de antes
+        const int16_t end = (int16_t)(x + (int16_t)length * cell);
+
+        // Lo que el texto nuevo no tapa: el resto del anterior o, si no se sabe qué hay, los costados de la región.
+        const int16_t from = known ? field.shownX : field.valueX;
+        const int16_t to = known ? (int16_t)(field.shownX + (int16_t)oldLength * cell)
+                                 : (int16_t)(field.valueX + field.valueW);
+        if (from < x)
+        {
+            tft.fillRect(from, field.valueY, (to < x ? to : x) - from, clearH, background);
+        }
+        if (to > end)
+        {
+            const int16_t start = from > end ? from : end;
+            tft.fillRect(start, field.valueY, to - start, clearH, background);
+        }
+
+        size_t i = 0;
+        while (i < length)
+        {
+            const int32_t before = (int32_t)i + offset;
+            if (known && before >= 0 && before < (int32_t)oldLength && field.shown[before] == field.u.value[i])
+            {
+                ++i;
+                continue;
+            }
+            tft.setCursor((int16_t)(x + (int16_t)i * cell), field.valueY);
+            tft.print(field.u.value[i]);
+            ++i;
+        }
+
+        if (length <= SHOWN_CHARS)
+        {
+            memcpy(field.shown, field.u.value, length + 1);
+            field.shownX = x;
+            field.shownColor = color;
+            field.shownBackground = background;
+        }
+        else
+        {
+            field.shown[0] = '\0';
+        }
+    }
+
     void drawFieldValue(JWPLC_TFTClass &tft, FieldRuntime &field)
     {
         const JWPLC_UIField &def = *field.def;
@@ -2860,6 +2953,16 @@ namespace
                              : def.options.boolText.falseColor;
         }
 
+        // Los textos en la fuente clásica no se limpian antes: se escriben con su fondo (drawValueCells).
+        const int16_t cell = (int16_t)(6 * (def.style.valueTextSize == 0 ? 1 : def.style.valueTextSize));
+        const bool textual = field.hasValue && def.meta.type != JWPLC_UI_FIELD_BAR &&
+                             !(def.meta.type == JWPLC_UI_FIELD_BOOL &&
+                               def.options.boolText.representation == JWPLC_UI_BOOL_AS_PILOT);
+        size_t length = 0;
+        const int16_t cellsX = textual ? alignedValueX(tft, field) : 0;
+        const bool byCells = textual && valueColor != valueBackground &&
+                             valueByCells(tft, field, cellsX, cell, length);
+
         const uint32_t clearStartUs = profile ? micros() : 0U;
 
         if (def.meta.type == JWPLC_UI_FIELD_BAR)
@@ -2911,7 +3014,7 @@ namespace
                 }
             }
         }
-        else
+        else if (!byCells)
         {
             tft.fillRect(
                 field.valueX,
@@ -2919,6 +3022,7 @@ namespace
                 field.valueW,
                 clearH,
                 valueBackground);
+            field.shown[0] = '\0';
         }
 
         if (profile)
@@ -3052,8 +3156,7 @@ namespace
         const uint32_t alignStartUs =
             profile ? micros() : 0U;
 
-        const int16_t valueX =
-            alignedValueX(tft, field);
+        const int16_t valueX = cellsX;
 
         if (profile)
         {
@@ -3061,12 +3164,18 @@ namespace
                 (uint32_t)(micros() - alignStartUs);
         }
 
-        tft.setCursor(valueX, field.valueY);
-
         const uint32_t printStartUs =
             profile ? micros() : 0U;
 
-        tft.print(field.u.value);
+        if (byCells)
+        {
+            drawValueCells(tft, field, valueX, cell, length, clearH, valueColor, valueBackground);
+        }
+        else
+        {
+            tft.setCursor(valueX, field.valueY);
+            tft.print(field.u.value);
+        }
         tft.setFont(JWPLC_FONT_GLCD);
 
         if (profile)
@@ -3079,8 +3188,7 @@ namespace
 
         if (profile)
         {
-            const size_t length =
-                strlen(field.u.value);
+            length = strlen(field.u.value);
 
             jwplcH3E1RecordFieldDraw(
                 def.meta.id,

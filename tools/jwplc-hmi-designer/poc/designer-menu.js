@@ -1090,7 +1090,7 @@
           </div>
           <div class="bar-card">
             <div class="bar-card-section-title">Teclas en la placa</div>
-            <div class="insp-note">UP/DOWN mueve · OK o RIGHT entra al submenú · OK edita y confirma · LEFT/RIGHT ±10 pasos al editar · ESC cancela o sube · ESC en la raíz vuelve al selector de páginas.</div>
+            <div class="insp-note">UP/DOWN mueve · OK entra al submenú · OK edita y confirma · LEFT/RIGHT ±10 pasos al editar · ESC cancela o sube · ESC en la raíz vuelve al selector de páginas.</div>
           </div>
         </div>
 

@@ -376,21 +376,17 @@ static void sonar(uint16_t frecuencia)
     if (!SONIDO_ACTIVO) return;
     if (!g_buzzerListo)
     {
-        pinMode(JWPLC_BUZZER_PIN, OUTPUT);
-        digitalWrite(JWPLC_BUZZER_PIN, LOW);
-        ledcAttach(JWPLC_BUZZER_PIN, 2000, 8);
-        ledcWrite(JWPLC_BUZZER_PIN, 0);
+        JWPLC_Buzzer.setVolume(VOLUMEN_BUZZER);
         g_buzzerListo = true;
     }
     if (frecuencia == g_tonoActual) return;
     g_tonoActual = frecuencia;
     if (frecuencia == 0)
     {
-        ledcWrite(JWPLC_BUZZER_PIN, 0);
+        JWPLC_Buzzer.stop();
         return;
     }
-    ledcWriteTone(JWPLC_BUZZER_PIN, frecuencia);
-    ledcWrite(JWPLC_BUZZER_PIN, VOLUMEN_BUZZER);
+    JWPLC_Buzzer.tone(frecuencia, 0); // suena hasta stop()
 }
 
 // Nombre de la fase para el monitor serie

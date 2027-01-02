@@ -250,7 +250,7 @@ bool JWPLC_MDNSClass::begin(const char name[])
         *c = (char)tolower((unsigned char)*c);
     s->answers = 0;
     s->running = true;
-    return xTaskCreatePinnedToCore(mdnsTask, "jwplc_mdns", 3072, s, 1, &s->task, tskNO_AFFINITY) == pdPASS;
+    return xTaskCreatePinnedToCore(mdnsTask, "jwplc_mdns", 3072, s, 1, &s->task, JWPLC_NETWORK_CORE) == pdPASS;
 }
 
 bool JWPLC_MDNSClass::begin(const String &name)

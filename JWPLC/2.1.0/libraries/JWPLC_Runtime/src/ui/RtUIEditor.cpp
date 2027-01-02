@@ -40,7 +40,7 @@ const int16_t QH = 13;
 const int16_t Q_PITCH = 16;
 const int16_t MAP_H = BODY_H; // alto del sprite
 
-const uint8_t ITEM_Q = 100;  // selección de la salida o: ITEM_Q + o (Q1..Q8 y 1.Q1..7.Q8)
+const uint16_t ITEM_Q = 1000;  // selección de la salida o: ITEM_Q + o (Q1..Q8 y 1.Q1..7.Q8)
 
 // Salidas visibles en la columna Q: las locales y las de cada módulo
 // vinculado (o con algo conectado, para no perderlo de vista).
@@ -81,22 +81,47 @@ void computeOuts(const Program &p)
 // ---------------------------------------------------------------- estado del editor
 bool g_monitor = false;
 bool g_dirty = false;
-Program g_undo[4];
+const uint8_t UNDO_MAX = 4;
+const uint8_t MAX_COLS = 250; // una cadena más larga se sigue viendo, con etiquetas en vez de cables
 uint8_t g_undoCount = 0;
+
+// Tablas del editor: se reservan al abrirlo por primera vez (PSRAM si hay).
+struct Layout
+{
+    uint8_t col[MAX_BLOCKS];
+    int32_t y[MAX_BLOCKS];      // arriba de la etiqueta, en coordenadas del contenido
+    uint8_t slots[MAX_BLOCKS][MAX_PINS]; // pines visibles (índice de entrada)
+    uint8_t nslots[MAX_BLOCKS];
+    uint16_t rowInCol[MAX_BLOCKS];
+    uint8_t numCols;
+    int32_t height;
+};
+struct EditorMemory
+{
+    Program undo[UNDO_MAX];
+    Layout layout;
+    uint16_t order[MAX_BLOCKS];
+    uint16_t sorted[MAX_BLOCKS];
+    int32_t key[MAX_BLOCKS];
+    uint8_t state[MAX_BLOCKS];
+    uint16_t pick[3 + NUM_I + NUM_X * X_IO + NUM_M + NUM_Q + MAX_BLOCKS + 1];
+};
+EditorMemory *g_mem = nullptr;
+#define L (g_mem->layout)
 
 const Program &prog()
 {
-    return g_monitor ? core.engine.program() : core.draft;
+    return g_monitor ? core.engine.program() : core.draft();
 }
 
 void pushUndo()
 {
-    if (g_undoCount == 4)
+    if (g_undoCount == UNDO_MAX)
     {
-        memmove(&g_undo[0], &g_undo[1], sizeof(Program) * 3);
-        g_undoCount = 3;
+        memmove(&g_mem->undo[0], &g_mem->undo[1], sizeof(Program) * (UNDO_MAX - 1));
+        g_undoCount = UNDO_MAX - 1;
     }
-    g_undo[g_undoCount++] = core.draft;
+    g_mem->undo[g_undoCount++] = core.draft();
     g_dirty = true;
 }
 
@@ -106,83 +131,61 @@ bool undo()
     {
         return false;
     }
-    core.draft = g_undo[--g_undoCount];
+    core.draft() = g_mem->undo[--g_undoCount];
     g_dirty = true;
     return true;
 }
 
 // ---------------------------------------------------------------- disposición
-struct Layout
-{
-    uint8_t col[MAX_BLOCKS];
-    int16_t y[MAX_BLOCKS];      // arriba de la etiqueta, en coordenadas del contenido
-    uint8_t slots[MAX_BLOCKS][MAX_PINS]; // pines visibles (índice de entrada)
-    uint8_t nslots[MAX_BLOCKS];
-    uint8_t rowInCol[MAX_BLOCKS];
-    uint8_t numCols = 0;
-    int16_t height = 0;
-} L;
-
 bool hasParamLine(const Block &b)
 {
     const TypeInfo *ti = typeInfo(b.type);
     return ti && (ti->p1Kind != PK_NONE || b.type == BT_ALARM);
 }
 
-int16_t bodyH(uint8_t b)
+int16_t bodyH(uint16_t b)
 {
     const uint8_t n = L.nslots[b] < 2 ? 2 : L.nslots[b];
     return (int16_t)(n * PIN_DY + 6 + (hasParamLine(prog().blocks[b]) ? 10 : 0));
 }
 
 int16_t colX(uint8_t c) { return (int16_t)(CH + c * PITCH); }
-int16_t bodyY(uint8_t b) { return (int16_t)(L.y[b] + LABEL_H); }
-int16_t pinY(uint8_t b, uint8_t slot) { return (int16_t)(bodyY(b) + 9 + slot * PIN_DY); }
-int16_t outY(uint8_t b)
+int32_t bodyY(uint16_t b) { return L.y[b] + LABEL_H; }
+int32_t pinY(uint16_t b, uint8_t slot) { return bodyY(b) + 9 + slot * PIN_DY; }
+int32_t outY(uint16_t b)
 {
     const uint8_t n = L.nslots[b] < 2 ? 2 : L.nslots[b];
-    return (int16_t)(bodyY(b) + 9 + ((n - 1) * PIN_DY) / 2);
+    return bodyY(b) + 9 + ((n - 1) * PIN_DY) / 2;
 }
 int16_t qX() { return colX(L.numCols); }
-int16_t qY(uint8_t i) { return (int16_t)(4 + i * Q_PITCH); }
+int32_t qY(uint8_t i) { return 4 + i * Q_PITCH; }
 
 void computeLayout()
 {
     const Program &p = prog();
     memset(&L, 0, sizeof(L));
     computeOuts(p);
-    // Columna = 1 + columna de la fuente más a la derecha (lazos: se corta).
-    for (uint8_t pass = 0; pass < p.count + 1; pass++)
+    // Columna = 1 + columna de la fuente más a la derecha. Se recorre en el orden del motor: la entrada que cierra un
+    // lazo viene de un bloque que todavía no tiene columna y no cuenta.
+    evalOrder(p, g_mem->order, g_mem->state);
+    memset(g_mem->state, 0, p.count);
+    for (uint16_t i = 0; i < p.count; i++)
     {
-        bool changed = false;
-        for (uint8_t b = 0; b < p.count; b++)
+        const uint16_t b = g_mem->order[i];
+        uint8_t c = 0;
+        for (uint8_t k = 0; k < MAX_PINS; k++)
         {
-            uint8_t c = 0;
-            for (uint8_t k = 0; k < MAX_PINS; k++)
+            const uint16_t s = p.blocks[b].in[k];
+            if (srcIsBlock(s) && srcBlock(s) < p.count && g_mem->state[srcBlock(s)] && L.col[srcBlock(s)] >= c)
             {
-                const uint8_t s = p.blocks[b].in[k];
-                if (srcIsBlock(s) && srcBlock(s) < p.count && srcBlock(s) != b)
-                {
-                    const uint8_t sc = (uint8_t)(L.col[srcBlock(s)] + 1);
-                    if (sc > c && sc < 12)
-                    {
-                        c = sc;
-                    }
-                }
-            }
-            if (c != L.col[b])
-            {
-                L.col[b] = c;
-                changed = true;
+                c = L.col[srcBlock(s)] + 1 < MAX_COLS ? (uint8_t)(L.col[srcBlock(s)] + 1) : (uint8_t)(MAX_COLS - 1);
             }
         }
-        if (!changed)
-        {
-            break;
-        }
+        L.col[b] = c;
+        g_mem->state[b] = 1;
     }
     // Pines visibles.
-    for (uint8_t b = 0; b < p.count; b++)
+    for (uint16_t b = 0; b < p.count; b++)
     {
         const TypeInfo *ti = typeInfo(p.blocks[b].type);
         const uint8_t pins = ti ? ti->pins : 0;
@@ -235,35 +238,30 @@ void computeLayout()
         }
     }
     // Apilado por columna, en el orden de la primera fuente (menos cruces).
-    int16_t colBottom[12];
-    for (uint8_t c = 0; c < 12; c++)
-    {
-        colBottom[c] = 4;
-    }
-    uint8_t rows[12] = {0};
+    int32_t bottom = qY((uint8_t)(g_outN - 1)) + QH + 4;
     for (uint8_t c = 0; c < L.numCols; c++)
     {
         // Selección por clave: y de la primera fuente bloque, o índice.
-        uint8_t order[MAX_BLOCKS];
-        int16_t keyv[MAX_BLOCKS];
-        uint8_t n = 0;
-        for (uint8_t b = 0; b < p.count; b++)
+        uint16_t *order = g_mem->sorted;
+        int32_t *keyv = g_mem->key;
+        uint16_t n = 0;
+        for (uint16_t b = 0; b < p.count; b++)
         {
             if (L.col[b] != c)
             {
                 continue;
             }
-            int16_t kv = (int16_t)(b * 2);
+            int32_t kv = b * 2;
             for (uint8_t k = 0; k < MAX_PINS; k++)
             {
-                const uint8_t s = p.blocks[b].in[k];
+                const uint16_t s = p.blocks[b].in[k];
                 if (srcIsBlock(s) && srcBlock(s) < p.count && L.col[srcBlock(s)] + 1 == c)
                 {
-                    kv = (int16_t)(L.y[srcBlock(s)] + 1);
+                    kv = L.y[srcBlock(s)] + 1;
                     break;
                 }
             }
-            uint8_t j = n++;
+            uint16_t j = n++;
             while (j > 0 && keyv[j - 1] > kv)
             {
                 keyv[j] = keyv[j - 1];
@@ -273,30 +271,28 @@ void computeLayout()
             keyv[j] = kv;
             order[j] = b;
         }
-        for (uint8_t i = 0; i < n; i++)
+        int32_t y = 4;
+        for (uint16_t i = 0; i < n; i++)
         {
-            const uint8_t b = order[i];
-            L.y[b] = colBottom[c];
-            L.rowInCol[b] = rows[c]++;
-            colBottom[c] = (int16_t)(bodyY(b) + bodyH(b) + 8);
+            const uint16_t b = order[i];
+            L.y[b] = y;
+            L.rowInCol[b] = i;
+            y = bodyY(b) + bodyH(b) + 8;
+        }
+        if (y > bottom)
+        {
+            bottom = y;
         }
     }
-    int16_t h = qY((uint8_t)(g_outN - 1)) + QH + 4;
-    for (uint8_t c = 0; c < L.numCols; c++)
-    {
-        if (colBottom[c] > h)
-        {
-            h = colBottom[c];
-        }
-    }
-    L.height = h;
+    L.height = bottom;
 }
 
 // ---------------------------------------------------------------- dibujo en el sprite
 JWPLC_TFTSprite g_spr;
 bool g_sprOk = false;
-int16_t g_sx = 0, g_sy = 0; // desplazamiento de la vista
-uint8_t g_sel = ITEM_Q;
+int16_t g_sx = 0;
+int32_t g_sy = 0; // desplazamiento de la vista
+uint16_t g_sel = ITEM_Q;
 bool g_live = false; // valores en vivo (monitor en RUN)
 
 void sprText(const char t[], int16_t x, int16_t y, uint8_t fg, uint8_t size = 1, uint8_t bg = 0xFF)
@@ -315,13 +311,20 @@ void sprText(const char t[], int16_t x, int16_t y, uint8_t fg, uint8_t size = 1,
     g_spr.drawString(t, x, y);
 }
 
-bool srcValue(uint8_t src)
+// Posición vertical en el sprite. Un bloque lejano queda fuera, sin desbordar los 16 bits de la pantalla.
+int16_t viewY(int32_t y)
+{
+    y -= g_sy;
+    return (int16_t)(y < -1000 ? -1000 : (y > 1000 ? 1000 : y));
+}
+
+bool srcValue(uint16_t src)
 {
     return g_live && core.engine.sourceValue(src);
 }
 
 // Etiqueta de una fuente que no llega por cable (I1, hi, B03...).
-void drawTag(uint8_t src, int16_t rightX, int16_t cy, bool neg)
+void drawTag(uint16_t src, int16_t rightX, int16_t cy, bool neg)
 {
     char name[8];
     sourceName(src, name, sizeof(name));
@@ -346,7 +349,7 @@ void drawNeg(int16_t x, int16_t cy)
     g_spr.drawCircle((int16_t)(x - 3), cy, 2, P_TEXT);
 }
 
-void blockParamText(uint8_t b, char out[], size_t size, bool &yellow)
+void blockParamText(uint16_t b, char out[], size_t size, bool &yellow)
 {
     const Program &p = prog();
     const Block &blk = p.blocks[b];
@@ -409,13 +412,13 @@ void blockParamText(uint8_t b, char out[], size_t size, bool &yellow)
     }
 }
 
-void drawBlock(uint8_t b)
+void drawBlock(uint16_t b)
 {
     const Program &p = prog();
     const Block &blk = p.blocks[b];
     const TypeInfo *ti = typeInfo(blk.type);
     const int16_t x = (int16_t)(colX(L.col[b]) - g_sx);
-    const int16_t ty = (int16_t)(L.y[b] - g_sy);
+    const int16_t ty = viewY(L.y[b]);
     const int16_t by = (int16_t)(ty + LABEL_H);
     const int16_t h = bodyH(b);
     if (x > SCREEN_W || x + BW + CH < -CH || by > MAP_H || by + h < -LABEL_H)
@@ -430,7 +433,7 @@ void drawBlock(uint8_t b)
     sprText(num, x, ty, P_MUTED);
     if (blk.flags & BF_PARAM)
     {
-        sprText("+", (int16_t)(x + 22), ty, P_ACCENT);
+        sprText("+", (int16_t)(x + strlen(num) * 6 + 4), ty, P_ACCENT);
     }
     if (blk.flags & BF_RETAIN)
     {
@@ -457,28 +460,28 @@ void drawBlock(uint8_t b)
     if (blk.type == BT_NAND || blk.type == BT_NOR || blk.type == BT_NOT)
     {
         // Salida negada
-        g_spr.drawCircle((int16_t)(x + BW + 2), outY(b) - g_sy, 2, P_TEXT);
+        g_spr.drawCircle((int16_t)(x + BW + 2), viewY(outY(b)), 2, P_TEXT);
     }
 
     // Pines: nombre, negación, cable o etiqueta.
     for (uint8_t i = 0; i < L.nslots[b]; i++)
     {
         const uint8_t k = L.slots[b][i];
-        const int16_t py = (int16_t)(pinY(b, i) - g_sy);
+        const int16_t py = viewY(pinY(b, i));
         if (named && ti->pinNames[k])
         {
             sprText(ti->pinNames[k], (int16_t)(x + 3), (int16_t)(py - 3), P_MUTED);
         }
-        const uint8_t s = blk.in[k];
+        const uint16_t s = blk.in[k];
         const bool neg = (blk.neg >> k) & 1;
         if (srcIsBlock(s) && srcBlock(s) < p.count && L.col[srcBlock(s)] + 1 == L.col[b])
         {
             // Cable desde la columna anterior, por un carril del canal.
-            const uint8_t src = srcBlock(s);
+            const uint16_t src = srcBlock(s);
             const bool on = srcValue(s);
             const uint8_t c = on ? P_ON : P_BORDER;
             const int16_t ox = (int16_t)(colX(L.col[src]) + BW + (blk.type == BT_NAND || blk.type == BT_NOR ? 0 : 0) - g_sx);
-            const int16_t oy = (int16_t)(outY(src) - g_sy);
+            const int16_t oy = viewY(outY(src));
             const int16_t lane = (int16_t)(ox + 6 + (L.rowInCol[src] % 4) * 5);
             const int16_t endX = (int16_t)(x - (neg ? 5 : 0));
             g_spr.drawFastHLine(ox, oy, (int16_t)(lane - ox + 1), c);
@@ -505,7 +508,7 @@ void drawBlock(uint8_t b)
     }
 
     // Salida: trazo corto.
-    const int16_t oy = (int16_t)(outY(b) - g_sy);
+    const int16_t oy = viewY(outY(b));
     g_spr.drawFastHLine((int16_t)(x + BW), oy, 5, out ? P_ON : P_BORDER);
 
     // Línea de parámetro.
@@ -527,12 +530,12 @@ void drawOutputs()
     for (uint8_t row = 0; row < g_outN; row++)
     {
         const uint8_t i = g_outs[row];
-        const int16_t y = (int16_t)(qY(row) - g_sy);
+        const int16_t y = viewY(qY(row));
         if (y > MAP_H || y + QH < 0 || x > SCREEN_W)
         {
             continue;
         }
-        const uint8_t s = outSource(p, i);
+        const uint16_t s = outSource(p, i);
         const bool neg = outNeg(p, i);
         const bool connected = s != SRC_OPEN;
         const bool on = g_live && core.engine.outputValue(i);
@@ -541,11 +544,11 @@ void drawOutputs()
         {
             if (srcIsBlock(s) && srcBlock(s) < p.count && L.col[srcBlock(s)] + 1 == L.numCols)
             {
-                const uint8_t src = srcBlock(s);
+                const uint16_t src = srcBlock(s);
                 const bool sv = srcValue(s);
                 const uint8_t c = sv ? P_ON : P_BORDER;
                 const int16_t ox = (int16_t)(colX(L.col[src]) + BW - g_sx);
-                const int16_t oy = (int16_t)(outY(src) - g_sy);
+                const int16_t oy = viewY(outY(src));
                 const int16_t lane = (int16_t)(ox + 6 + (L.rowInCol[src] % 4) * 5);
                 g_spr.drawFastHLine(ox, oy, (int16_t)(lane - ox + 1), c);
                 g_spr.drawFastVLine(lane, oy < cy ? oy : cy, (int16_t)((oy < cy ? cy - oy : oy - cy) + 1), c);
@@ -583,7 +586,7 @@ void render()
     }
     g_spr.fill(P_BG);
     // Puntos de rejilla, como en un editor FBD.
-    for (int16_t yy = (int16_t)(8 - (g_sy % 16)); yy < MAP_H; yy += 16)
+    for (int16_t yy = (int16_t)(8 - (int16_t)(g_sy % 16)); yy < MAP_H; yy += 16)
     {
         for (int16_t xx = (int16_t)(8 - (g_sx % 16)); xx < SCREEN_W; xx += 16)
         {
@@ -591,7 +594,7 @@ void render()
         }
     }
     const Program &p = prog();
-    for (uint8_t b = 0; b < p.count; b++)
+    for (uint16_t b = 0; b < p.count; b++)
     {
         drawBlock(b);
     }
@@ -609,7 +612,7 @@ void render()
 }
 
 // ---------------------------------------------------------------- navegación
-void itemRect(uint8_t item, int16_t &x, int16_t &y, int16_t &w, int16_t &h)
+void itemRect(uint16_t item, int16_t &x, int32_t &y, int16_t &w, int16_t &h)
 {
     if (item >= ITEM_Q)
     {
@@ -628,23 +631,26 @@ void itemRect(uint8_t item, int16_t &x, int16_t &y, int16_t &w, int16_t &h)
     }
 }
 
-int16_t itemCenterY(uint8_t item)
+int32_t itemCenterY(uint16_t item)
 {
-    int16_t x, y, w, h;
+    int16_t x, w, h;
+    int32_t y;
     itemRect(item, x, y, w, h);
-    return (int16_t)(y + h / 2);
+    return y + h / 2;
 }
 
-uint8_t itemCol(uint8_t item)
+uint8_t itemCol(uint16_t item)
 {
     return item >= ITEM_Q ? L.numCols : L.col[item];
 }
 
 bool ensureVisible()
 {
-    int16_t x, y, w, h;
+    int16_t x, w, h;
+    int32_t y;
     itemRect(g_sel, x, y, w, h);
-    int16_t sx = g_sx, sy = g_sy;
+    int16_t sx = g_sx;
+    int32_t sy = g_sy;
     if (x - CH < sx)
     {
         sx = (int16_t)(x - CH);
@@ -655,11 +661,11 @@ bool ensureVisible()
     }
     if (y - 2 < sy)
     {
-        sy = (int16_t)(y - 2);
+        sy = y - 2;
     }
     if (y + h + 2 > sy + MAP_H)
     {
-        sy = (int16_t)(y + h + 2 - MAP_H);
+        sy = y + h + 2 - MAP_H;
     }
     if (sx < 0)
     {
@@ -676,51 +682,51 @@ bool ensureVisible()
 }
 
 // Siguiente elemento en la misma columna (dir = +1 abajo, -1 arriba).
-uint8_t moveVertical(int8_t dir)
+uint16_t moveVertical(int8_t dir)
 {
     const uint8_t col = itemCol(g_sel);
-    const int16_t cy = itemCenterY(g_sel);
-    uint8_t best = g_sel;
-    int16_t bestD = 32767;
+    const int32_t cy = itemCenterY(g_sel);
+    uint16_t best = g_sel;
+    int32_t bestD = INT32_MAX;
     const Program &p = prog();
-    auto consider = [&](uint8_t it) {
+    auto consider = [&](uint16_t it) {
         if (it == g_sel || itemCol(it) != col)
         {
             return;
         }
-        const int16_t d = (int16_t)((itemCenterY(it) - cy) * dir);
+        const int32_t d = (itemCenterY(it) - cy) * dir;
         if (d > 0 && d < bestD)
         {
             bestD = d;
             best = it;
         }
     };
-    for (uint8_t b = 0; b < p.count; b++)
+    for (uint16_t b = 0; b < p.count; b++)
     {
         consider(b);
     }
     for (uint8_t r = 0; r < g_outN; r++)
     {
-        consider((uint8_t)(ITEM_Q + g_outs[r]));
+        consider((uint16_t)(ITEM_Q + g_outs[r]));
     }
     return best;
 }
 
 // Elemento más cercano en altura de la columna vecina con elementos.
-uint8_t moveHorizontal(int8_t dir)
+uint16_t moveHorizontal(int8_t dir)
 {
-    const int16_t cy = itemCenterY(g_sel);
+    const int32_t cy = itemCenterY(g_sel);
     int16_t col = (int16_t)itemCol(g_sel);
     const Program &p = prog();
     for (col += dir; col >= 0 && col <= L.numCols; col += dir)
     {
-        uint8_t best = 0xFF;
-        int16_t bestD = 32767;
-        for (uint8_t b = 0; b < p.count; b++)
+        uint16_t best = NO_BLOCK;
+        int32_t bestD = INT32_MAX;
+        for (uint16_t b = 0; b < p.count; b++)
         {
             if (L.col[b] == col)
             {
-                const int16_t d = (int16_t)abs(itemCenterY(b) - cy);
+                const int32_t d = abs(itemCenterY(b) - cy);
                 if (d < bestD)
                 {
                     bestD = d;
@@ -732,8 +738,8 @@ uint8_t moveHorizontal(int8_t dir)
         {
             for (uint8_t r = 0; r < g_outN; r++)
             {
-                const uint8_t it = (uint8_t)(ITEM_Q + g_outs[r]);
-                const int16_t d = (int16_t)abs(itemCenterY(it) - cy);
+                const uint16_t it = (uint16_t)(ITEM_Q + g_outs[r]);
+                const int32_t d = abs(itemCenterY(it) - cy);
                 if (d < bestD)
                 {
                     bestD = d;
@@ -741,7 +747,7 @@ uint8_t moveHorizontal(int8_t dir)
                 }
             }
         }
-        if (best != 0xFF)
+        if (best != NO_BLOCK)
         {
             return best;
         }
@@ -750,8 +756,8 @@ uint8_t moveHorizontal(int8_t dir)
 }
 
 // ---------------------------------------------------------------- pantallas
-void openBlock(uint8_t b);
-void openSourcePicker(uint8_t block, uint8_t pin); // block = ITEM_Q + i para una salida
+void openBlock(uint16_t b);
+void openSourcePicker(uint16_t block, uint8_t pin); // block = ITEM_Q + i para una salida
 void openPalette(void (*onPick)(uint8_t type));
 
 class MapScreen : public Screen
@@ -801,7 +807,7 @@ public:
         computeLayout();
         if (g_sel < ITEM_Q && g_sel >= prog().count)
         {
-            g_sel = prog().count ? (uint8_t)(prog().count - 1) : ITEM_Q;
+            g_sel = prog().count ? (uint16_t)(prog().count - 1) : ITEM_Q;
         }
         if (g_sel >= ITEM_Q && (g_sel - ITEM_Q >= NUM_OUT || g_outRow[g_sel - ITEM_Q] == 0xFF))
         {
@@ -824,7 +830,7 @@ public:
 
     void update() override
     {
-        uint8_t ns = g_sel;
+        uint16_t ns = g_sel;
         if (key(BTN_UP))
         {
             ns = moveVertical(-1);
@@ -885,7 +891,7 @@ public:
                 s = s * 31 + core.engine.remoteInputs(x) * 257u + core.engine.remoteOutputs(x);
             }
             const Program &p = prog();
-            for (uint8_t b = 0; b < p.count; b++)
+            for (uint16_t b = 0; b < p.count; b++)
             {
                 s = s * 31 + core.engine.blockOut(b);
                 const TypeInfo *ti = typeInfo(p.blocks[b].type);
@@ -959,7 +965,7 @@ void exitOk(uint16_t i)
         }
         break;
     default:
-        core.draft = core.engine.program();
+        core.draft() = core.engine.program();
         g_dirty = false;
         popTo(&g_map);
         pop();
@@ -996,7 +1002,7 @@ enum RowKind : uint8_t
     R_HELP,
     R_DELETE,
 };
-uint8_t g_blk = 0;
+uint16_t g_blk = 0;
 uint8_t g_rowKind[24];
 uint8_t g_rowArg[24];
 uint8_t g_rowCount = 0;
@@ -1169,7 +1175,7 @@ void blockRow(uint16_t i, JWPLC_UIRow r)
     r.right(t);
 }
 
-Block &draftBlock() { return core.draft.blocks[g_blk]; }
+Block &draftBlock() { return core.draft().blocks[g_blk]; }
 
 void paramDone(int32_t v);
 uint8_t g_editWhich = 1;
@@ -1215,19 +1221,26 @@ void blockSide(uint16_t i, int8_t dir)
     refreshList();
 }
 
-uint8_t g_newAfterFrom = 0;
+uint16_t g_newAfterFrom = 0;
+
+void programFull()
+{
+    char t[32];
+    snprintf(t, sizeof(t), "Programa lleno (%u bloques)", (unsigned)MAX_BLOCKS);
+    footerMessage(t, T.error, 2500);
+}
 
 void newAfterPicked(uint8_t type)
 {
     pushUndo();
-    const uint8_t nb = addBlock(core.draft, type);
-    if (nb == 0xFF)
+    const uint16_t nb = addBlock(core.draft(), type);
+    if (nb == NO_BLOCK)
     {
         undo();
-        footerMessage("Programa lleno (64 bloques)", T.error, 2500);
+        programFull();
         return;
     }
-    core.draft.blocks[nb].in[0] = (uint8_t)(SRC_B + g_newAfterFrom);
+    core.draft().blocks[nb].in[0] = (uint16_t)(SRC_B + g_newAfterFrom);
     popTo(&g_map);
     g_sel = nb;
     computeLayout();
@@ -1241,9 +1254,9 @@ void textDone(const char t[])
     // Cada AVISO usa su propio texto: busca uno libre si todavía no tiene.
     uint8_t idx = b.aux & 7;
     bool shared = false;
-    for (uint8_t o = 0; o < core.draft.count; o++)
+    for (uint16_t o = 0; o < core.draft().count; o++)
     {
-        if (o != g_blk && core.draft.blocks[o].type == BT_ALARM && (core.draft.blocks[o].aux & 7) == idx)
+        if (o != g_blk && core.draft().blocks[o].type == BT_ALARM && (core.draft().blocks[o].aux & 7) == idx)
         {
             shared = true;
         }
@@ -1253,9 +1266,9 @@ void textDone(const char t[])
         for (uint8_t cand = 0; cand < NUM_TEXTS; cand++)
         {
             bool used = false;
-            for (uint8_t o = 0; o < core.draft.count; o++)
+            for (uint16_t o = 0; o < core.draft().count; o++)
             {
-                used = used || (core.draft.blocks[o].type == BT_ALARM && (core.draft.blocks[o].aux & 7) == cand);
+                used = used || (core.draft().blocks[o].type == BT_ALARM && (core.draft().blocks[o].aux & 7) == cand);
             }
             if (!used)
             {
@@ -1265,8 +1278,8 @@ void textDone(const char t[])
         }
         b.aux = (uint8_t)((b.aux & 0xF8) | idx);
     }
-    strncpy(core.draft.texts[idx], t, TEXT_LEN - 1);
-    core.draft.texts[idx][TEXT_LEN - 1] = 0;
+    strncpy(core.draft().texts[idx], t, TEXT_LEN - 1);
+    core.draft().texts[idx][TEXT_LEN - 1] = 0;
     refreshList();
 }
 
@@ -1318,7 +1331,7 @@ void blockOk(uint16_t i)
         refreshList();
         break;
     case R_TEXT:
-        editText("Texto del aviso", core.draft.texts[b.aux & 7], TEXT_LEN - 1, textDone);
+        editText("Texto del aviso", core.draft().texts[b.aux & 7], TEXT_LEN - 1, textDone);
         break;
     case R_PARAMFLAG:
         pushUndo();
@@ -1343,9 +1356,9 @@ void blockOk(uint16_t i)
         snprintf(msg, sizeof(msg), "B%02u se borra; sus enlaces quedan en x.", g_blk + 1);
         confirm("Borrar bloque", msg, []() {
             pushUndo();
-            deleteBlock(core.draft, g_blk);
+            deleteBlock(core.draft(), g_blk);
             popTo(&g_map);
-            g_sel = core.draft.count ? (uint8_t)(g_blk ? g_blk - 1 : 0) : ITEM_Q;
+            g_sel = core.draft().count ? (uint16_t)(g_blk ? g_blk - 1 : 0) : ITEM_Q;
             footerMessage("Bloque borrado (ESC > Deshacer)", T.ok, 2000);
         });
         break;
@@ -1382,7 +1395,7 @@ void paramDone(int32_t v)
     refreshList();
 }
 
-void openBlock(uint8_t b)
+void openBlock(uint16_t b)
 {
     g_blk = b;
     buildBlockRows();
@@ -1395,20 +1408,19 @@ void openBlock(uint8_t b)
 }
 
 // ---------------------------------------------------------------- elegir fuente
-uint8_t g_pickTarget = 0; // bloque o ITEM_Q + i
+uint16_t g_pickTarget = 0; // bloque o ITEM_Q + i
 uint8_t g_pickPin = 0;
-uint8_t g_pickSrc[3 + NUM_I + NUM_X * X_IO + NUM_M + NUM_Q + MAX_BLOCKS + 1];
-uint8_t g_pickCount = 0;
-const uint8_t PICK_NEW = 0xFE;
+uint16_t g_pickCount = 0;
+const uint16_t PICK_NEW = 0xFFFE;
 
 void buildPick()
 {
     g_pickCount = 0;
-    g_pickSrc[g_pickCount++] = PICK_NEW;
-    g_pickSrc[g_pickCount++] = SRC_OPEN;
+    g_mem->pick[g_pickCount++] = PICK_NEW;
+    g_mem->pick[g_pickCount++] = SRC_OPEN;
     for (uint8_t i = 0; i < NUM_I; i++)
     {
-        g_pickSrc[g_pickCount++] = (uint8_t)(SRC_I + i);
+        g_mem->pick[g_pickCount++] = (uint16_t)(SRC_I + i);
     }
     // Entradas de los módulos vinculados: 1.I1..
     for (uint8_t x = 0; x < NUM_X; x++)
@@ -1417,34 +1429,34 @@ void buildPick()
         {
             for (uint8_t i = 0; i < X_IO; i++)
             {
-                g_pickSrc[g_pickCount++] = (uint8_t)(SRC_XI + x * X_IO + i);
+                g_mem->pick[g_pickCount++] = (uint16_t)(SRC_XI + x * X_IO + i);
             }
         }
     }
-    for (uint8_t b = 0; b < core.draft.count; b++)
+    for (uint16_t b = 0; b < core.draft().count; b++)
     {
         if (g_pickTarget >= ITEM_Q || b != g_pickTarget)
         {
-            g_pickSrc[g_pickCount++] = (uint8_t)(SRC_B + b);
+            g_mem->pick[g_pickCount++] = (uint16_t)(SRC_B + b);
         }
     }
     for (uint8_t i = 0; i < NUM_M; i++)
     {
-        g_pickSrc[g_pickCount++] = (uint8_t)(SRC_M + i);
+        g_mem->pick[g_pickCount++] = (uint16_t)(SRC_M + i);
     }
     for (uint8_t i = 0; i < NUM_Q; i++)
     {
-        g_pickSrc[g_pickCount++] = (uint8_t)(SRC_Q + i);
+        g_mem->pick[g_pickCount++] = (uint16_t)(SRC_Q + i);
     }
-    g_pickSrc[g_pickCount++] = SRC_HI;
-    g_pickSrc[g_pickCount++] = SRC_LO;
+    g_mem->pick[g_pickCount++] = SRC_HI;
+    g_mem->pick[g_pickCount++] = SRC_LO;
 }
 
 uint16_t pickCount() { return g_pickCount; }
 
 void pickRow(uint16_t i, JWPLC_UIRow r)
 {
-    const uint8_t s = g_pickSrc[i];
+    const uint16_t s = g_mem->pick[i];
     if (s == PICK_NEW)
     {
         r.left("+ Nuevo bloque...");
@@ -1487,7 +1499,7 @@ void pickRow(uint16_t i, JWPLC_UIRow r)
     }
     else if (srcIsBlock(s))
     {
-        const TypeInfo *ti = typeInfo(core.draft.blocks[srcBlock(s)].type);
+        const TypeInfo *ti = typeInfo(core.draft().blocks[srcBlock(s)].type);
         desc = ti ? ti->desc : "";
     }
     snprintf(l, sizeof(l), "%s", n);
@@ -1495,36 +1507,36 @@ void pickRow(uint16_t i, JWPLC_UIRow r)
     r.right(desc);
 }
 
-void assignSource(uint8_t s)
+void assignSource(uint16_t s)
 {
     pushUndo();
     if (g_pickTarget >= ITEM_Q)
     {
-        setOutSource(core.draft, (uint8_t)(g_pickTarget - ITEM_Q), s);
+        setOutSource(core.draft(), (uint8_t)(g_pickTarget - ITEM_Q), s);
     }
     else
     {
-        core.draft.blocks[g_pickTarget].in[g_pickPin] = s;
+        core.draft().blocks[g_pickTarget].in[g_pickPin] = s;
     }
 }
 
 void newForPin(uint8_t type)
 {
     pushUndo();
-    const uint8_t nb = addBlock(core.draft, type);
-    if (nb == 0xFF)
+    const uint16_t nb = addBlock(core.draft(), type);
+    if (nb == NO_BLOCK)
     {
         undo();
-        footerMessage("Programa lleno (64 bloques)", T.error, 2500);
+        programFull();
         return;
     }
     if (g_pickTarget >= ITEM_Q)
     {
-        setOutSource(core.draft, (uint8_t)(g_pickTarget - ITEM_Q), (uint8_t)(SRC_B + nb));
+        setOutSource(core.draft(), (uint8_t)(g_pickTarget - ITEM_Q), (uint16_t)(SRC_B + nb));
     }
     else
     {
-        core.draft.blocks[g_pickTarget].in[g_pickPin] = (uint8_t)(SRC_B + nb);
+        core.draft().blocks[g_pickTarget].in[g_pickPin] = (uint16_t)(SRC_B + nb);
     }
     // Construcción de la salida hacia la entrada, como en el LOGO!: se abre
     // el bloque nuevo para conectar sus entradas.
@@ -1536,7 +1548,7 @@ void newForPin(uint8_t type)
 
 void pickOk(uint16_t i)
 {
-    const uint8_t s = g_pickSrc[i];
+    const uint16_t s = g_mem->pick[i];
     if (s == PICK_NEW)
     {
         openPalette(newForPin);
@@ -1547,24 +1559,24 @@ void pickOk(uint16_t i)
     refreshList();
 }
 
-void openSourcePicker(uint8_t target, uint8_t pin)
+void openSourcePicker(uint16_t target, uint8_t pin)
 {
     g_pickTarget = target;
     g_pickPin = pin;
     buildPick();
-    uint8_t cur = SRC_OPEN;
+    uint16_t cur = SRC_OPEN;
     if (target >= ITEM_Q)
     {
-        cur = outSource(core.draft, (uint8_t)(target - ITEM_Q));
+        cur = outSource(core.draft(), (uint8_t)(target - ITEM_Q));
     }
     else
     {
-        cur = core.draft.blocks[target].in[pin];
+        cur = core.draft().blocks[target].in[pin];
     }
     uint16_t sel = 0;
-    for (uint8_t i = 0; i < g_pickCount; i++)
+    for (uint16_t i = 0; i < g_pickCount; i++)
     {
-        if (g_pickSrc[i] == cur && cur != SRC_OPEN)
+        if (g_mem->pick[i] == cur && cur != SRC_OPEN)
         {
             sel = i;
         }
@@ -1578,7 +1590,7 @@ void openSourcePicker(uint8_t target, uint8_t pin)
     }
     else
     {
-        const TypeInfo *ti = typeInfo(core.draft.blocks[target].type);
+        const TypeInfo *ti = typeInfo(core.draft().blocks[target].type);
         if (ti && ti->pinNames[pin])
         {
             snprintf(title, sizeof(title), "B%02u %s <-", target + 1, ti->pinNames[pin]);
@@ -1834,10 +1846,19 @@ void showHelp()
 
 void openEditor(bool monitor)
 {
+    if (g_mem == nullptr)
+    {
+        g_mem = (EditorMemory *)bigAlloc(sizeof(EditorMemory));
+    }
+    if (g_mem == nullptr)
+    {
+        footerMessage("Sin memoria para el editor", T.error, 2500);
+        return;
+    }
     g_monitor = monitor;
     if (!monitor)
     {
-        core.draft = core.engine.program();
+        core.draft() = core.engine.program();
         g_undoCount = 0;
         g_dirty = false;
         editing = true;

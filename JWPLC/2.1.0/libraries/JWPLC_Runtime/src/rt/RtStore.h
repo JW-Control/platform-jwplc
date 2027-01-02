@@ -4,16 +4,18 @@
 // Todas las funciones usan el bus SPI: se llaman solo desde la tarea del
 // Runtime, nunca desde los callbacks de pantalla.
 //
-// Mapa de FRAM en modo Runtime (8 KiB; el último KiB queda para el sistema):
+// Mapa de FRAM en modo Runtime:
 //
-//   0x0000  configuración, copia 1 (64 B)
-//   0x0040  configuración, copia 2 (64 B)
-//   0x0100  programa, ranura A (1536 B)
-//   0x0700  programa, ranura B (1536 B)
-//   0x0D00  retentivos (64 x 4 B + CRC)
-//   0x0E80  libre (antes eventos; ahora van al historial de JWPLC_Display, 0x1E00)
-//   0x1100  módulos de expansión vinculados (7 x 16 B + CRC)
-//   0x1180  configuración de esclavo (JWPLC_Expansion), si el equipo es módulo
+//            v3 (32 KiB)                          v2 (8 KiB)
+//   0x0000   configuración, 2 copias (64 B c/u)   igual
+//   0x0100   remanentes, 2 copias (1920 B c/u)    programa A (0x0100) y B (0x0700), 1536 B c/u
+//   0x0D00                                        remanentes (384 B)
+//   0x1100   módulos vinculados (7 x 16 B + CRC)  igual
+//   0x1180   configuración de esclavo             igual
+//   0x1200   reservado: marcas M/AM y textos      libre
+//   0x1E00   historial de JWPLC_Display           igual
+//   0x2000   programa A (12 KiB)                  -
+//   0x5000   programa B (12 KiB)                  -
 #pragma once
 
 #include "RtProgram.h"
@@ -37,7 +39,8 @@ struct Config
     uint8_t idleMinutes; // vuelta a la pantalla RUN sin teclas (0 = nunca)
     uint8_t busBaud;     // bus de expansión: 0 = 115200 (fábrica), 1..5 = código 0..4
     uint8_t busFrame;    // 0 = 8N1, 1 = 8E1, 2 = 8O1
-    uint8_t reserved[19];
+    uint8_t cycleMs;     // ciclo fijo en ms (1..100); 0 = libre: cada scan empieza al terminar el anterior
+    uint8_t reserved[18];
     uint32_t crc;
 };
 
@@ -75,7 +78,7 @@ static const uint16_t RT_EVENT_BASE = 400;
 struct Event
 {
     uint8_t code;
-    uint8_t arg;      // bloque, salida o severidad
+    uint16_t arg;     // bloque, salida o severidad
     uint8_t year;     // desde 2000 (0 = sin hora)
     uint8_t month;
     uint8_t day;
@@ -84,7 +87,6 @@ struct Event
     uint8_t second;
     uint32_t uptimeS; // segundos desde el arranque (si no hay hora)
     uint16_t other;   // código del historial si code == EV_OTHER
-    uint16_t reserved;
 };
 
 const char *eventText(uint8_t code);
@@ -109,9 +111,28 @@ struct XLink
     uint32_t reserved;
 };
 
+// Remanentes: solo los bloques marcados. mask dice cuáles y value[] trae sus valores en orden; detrás va el CRC.
+#if defined(JWPLC_BASIC_V3)
+static const uint16_t RETAIN_BYTES = 1920;
+#else
+static const uint16_t RETAIN_BYTES = 384;
+#endif
+static const uint16_t RETAIN_MAX = (RETAIN_BYTES - 4 - MAX_BLOCKS / 8 - 4) / 4 < MAX_BLOCKS
+                                       ? (RETAIN_BYTES - 4 - MAX_BLOCKS / 8 - 4) / 4
+                                       : MAX_BLOCKS;
+struct Retained
+{
+    uint32_t seq;
+    uint8_t mask[MAX_BLOCKS / 8];
+    uint32_t value[RETAIN_MAX + 1];
+};
+static_assert(sizeof(Retained) <= RETAIN_BYTES, "los remanentes no entran en su zona");
+
 class Store
 {
 public:
+    // Se llama entre trozos de una escritura larga: la tarea corre ahí su scan para no atrasarse.
+    void (*between)() = nullptr;
     bool begin(); // lee configuración; false si la FRAM no responde
     bool framOk() const { return _framOk; }
 
@@ -121,14 +142,16 @@ public:
     bool loadProgram(Program &p);         // ranura activa
     bool saveProgram(const Program &p);   // escribe la otra ranura y la activa
 
-    bool loadRetained(uint32_t values[MAX_BLOCKS]);
-    bool saveRetained(const uint32_t values[MAX_BLOCKS]);
+    static size_t programCapacity(); // bytes por programa
+
+    bool loadRetained(Retained &r);
+    bool saveRetained(Retained &r); // completa seq y CRC
     void clearRetained();
 
     bool loadLinks(XLink links[NUM_X]);
     bool saveLinks(const XLink links[NUM_X]);
 
-    void addEvent(uint8_t code, uint8_t arg);
+    void addEvent(uint8_t code, uint16_t arg);
     uint8_t eventCount() const;
     // i = 0 es el más reciente.
     bool event(uint8_t i, Event &out) const;
@@ -143,10 +166,16 @@ public:
 
 private:
     bool readConfigCopy(uint32_t addr, Config &c);
+    bool readImage(uint32_t addr, Program &p);
+    bool writeLong(uint32_t addr, const uint8_t *data, size_t len);
+    bool readLong(uint32_t addr, uint8_t *data, size_t len);
+    bool buffer();
     void startEvents();
 
     Config _cfg;
     bool _framOk = false;
+    uint8_t *_buf = nullptr; // imagen con su cabecera
+    uint32_t _retainSeq = 0;
 };
 
 } // namespace jwrt

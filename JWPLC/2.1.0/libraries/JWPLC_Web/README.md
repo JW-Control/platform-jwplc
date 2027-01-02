@@ -24,7 +24,7 @@ El panel funciona **dentro de la red de la planta**. Para ver el equipo desde fu
 
 No necesitas:
 
-- escribir HTML, CSS ni JavaScript: la página (~11 KB comprimida) va dentro del firmware;
+- escribir HTML, CSS ni JavaScript: la página (~13 KB comprimida) va dentro del firmware;
 - atender conexiones en el `loop()`: una **tarea web** propia atiende al navegador;
 - esperar a la red: el panel empieza a escuchar en cuanto hay IP;
 - crear usuarios por código: el primer ingreso se hace desde el navegador con un código que muestra el
@@ -89,6 +89,7 @@ JWPLC_Web.publish("consigna", consigna)
 | Alarmas | activas, reconocidas e historial (24 eventos) | Visor para mirar; Operador para reconocer |
 | Tendencias | hasta 4 variables con `trend()`, 120 puntos cada una, descarga CSV | Visor |
 | Pantalla | la TFT en vivo y la botonera | Visor para mirar; Operador para las teclas |
+| Programas | estado de las salidas y **Detener el PLC**, para cargar o restaurar un programa. Si hay salidas activas, se confirma con OK en el equipo. Solo por cable | Técnico |
 | Equipo | IP, memoria y sesiones; usuarios (admin); auditoría (técnico o más) | Visor |
 
 ### Roles

@@ -178,9 +178,34 @@ static constexpr uint8_t JWB_POLL = 0x20; // addr = slot+1, len 0
 static constexpr uint8_t JWB_IN = 0x21;   // addr = slot+1: seq, status, entradas
 static constexpr uint8_t JWB_MAX_PAYLOAD = 96;
 
+// JWB_CRC_TABLA=1 (28/12): CRC-16/MODBUS por tabla de 256 entradas (512 B en DRAM) en vez de bit a bit.
+#ifndef JWB_CRC_TABLA
+#define JWB_CRC_TABLA 0
+#endif
+#if JWB_CRC_TABLA
+struct JwbCrcTabla
+{
+    uint16_t t[256];
+    constexpr JwbCrcTabla() : t()
+    {
+        for (int i = 0; i < 256; i++)
+        {
+            uint16_t c = (uint16_t)i;
+            for (int b = 0; b < 8; b++) c = (c & 1) ? (uint16_t)((c >> 1) ^ 0xA001) : (uint16_t)(c >> 1);
+            t[i] = c;
+        }
+    }
+};
+static DRAM_ATTR const JwbCrcTabla jwbCrcTabla;
+#endif
+
 static inline uint16_t jwbCrc16(const uint8_t *p, size_t n)
 {
     uint16_t crc = 0xFFFF;
+#if JWB_CRC_TABLA
+    while (n--) crc = (uint16_t)((crc >> 8) ^ jwbCrcTabla.t[(crc ^ *p++) & 0xFF]);
+    return crc;
+#endif
     while (n--)
     {
         crc ^= *p++;

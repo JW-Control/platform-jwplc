@@ -26,10 +26,12 @@ size_t replyNext(uint8_t *resp, uint8_t status, uint32_t next)
 }
 } // namespace
 
-size_t Protocol::handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, size_t cap)
+size_t Protocol::handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, size_t cap, bool web)
 {
     if (len < 1 || cap < STATUS_LEN)
         return 0;
+    if (web && (req[0] == FC_BEGIN || req[0] == FC_BOOT_APP) && !authorized(ip))
+        return reply(resp, req[0], ST_AUTH);
     switch (req[0])
     {
     case FC_BEGIN:
@@ -160,7 +162,9 @@ size_t Protocol::onBegin(const uint8_t *req, size_t len, uint32_t ip, uint8_t *r
     _pending = PEND_UPLOAD;
     _lastMs = _p.millis();
 
-    if (_p.takePermit(ip, up.fwSize, up.fwSha))
+    // Regla única para la web y el editor (Modbus TCP 502), del propietario el 29/12/2026: con PIN propio basta haberlo
+    // dado desde esa IP; con el de fábrica, o sin darlo, se confirma con OK en la placa.
+    if (_p.pinRequired() && authorized(ip))
     {
         accept();
         return reply(resp, FC_BEGIN, ST_OK);
@@ -201,6 +205,11 @@ size_t Protocol::onBlock(const uint8_t *req, size_t len, uint32_t ip, uint8_t *r
     }
     else if (stream == STREAM_FW)
     {
+        if (offset == 0 && !_p.fwAccepts(data, n))
+        {
+            fail(ST_IMAGE);
+            return replyNext(resp, ST_IMAGE, _next[stream]);
+        }
         if (!_p.fwWrite(data, n))
         {
             fail(ST_FLASH);
@@ -422,6 +431,11 @@ size_t Protocol::onHistRestore(const uint8_t *req, size_t len, uint32_t ip, uint
     _restoreId = id;
     _reason = ST_OK;
     _pending = PEND_RESTORE;
+    if (_p.pinRequired())
+    {
+        accept();
+        return reply(resp, FC_HIST_RESTORE, ST_OK);
+    }
     _confirmMs = _p.millis();
     setPhase(PH_WAIT_OK);
     _p.askConfirm(ip, true, id, 0);

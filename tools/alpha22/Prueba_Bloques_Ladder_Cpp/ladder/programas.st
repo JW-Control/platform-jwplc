@@ -1,0 +1,368 @@
+PROGRAM bombas
+  VAR
+    I1 : BOOL;
+    I2 : BOOL;
+    I3 : BOOL;
+    I4 : BOOL;
+    I5 : BOOL;
+    I6 : BOOL;
+    I7 : BOOL;
+    I8 : BOOL;
+    F1 : R_TRIG;
+    P1 : BOOL;
+    TURNO : BOOL;
+    Q1 : BOOL;
+    Q2 : BOOL;
+    C1 : CTU;
+    CUENTA : INT;
+    Q3 : BOOL;
+  END_VAR
+
+  F1(CLK := I1);
+  P1 := F1.Q;
+  TURNO := (NOT(TURNO) OR NOT(P1)) AND (P1 OR TURNO);
+  Q1 := NOT(I3) AND ((I2 OR I4) OR TURNO) AND I1;
+  Q2 := NOT(I4) AND ((I2 OR I3) OR NOT(TURNO)) AND I1;
+  C1(CU := I1, R := I5, PV := 10);
+  Q3 := C1.Q;
+  CUENTA := C1.CV;
+END_PROGRAM
+
+PROGRAM calculo
+  VAR
+    I1 : BOOL;
+    I2 : BOOL;
+    I3 : BOOL;
+    I4 : BOOL;
+    I5 : BOOL;
+    I6 : BOOL;
+    I7 : BOOL;
+    I8 : BOOL;
+    CTA1 : REAL;
+    V1 : REAL;
+    PV1 : REAL;
+    CTA2 : REAL;
+    V2 : REAL;
+    PV2 : REAL;
+    CTA3 : REAL;
+    V3 : REAL;
+    PV3 : REAL;
+    CTA4 : REAL;
+    V4 : REAL;
+    PV4 : REAL;
+    S1 : REAL;
+    S2 : REAL;
+    SUMA : REAL;
+    PROM : REAL;
+    _TMP_MUL9922862_ENO : BOOL;
+    _TMP_MUL9922862_OUT : REAL;
+    _TMP_ADD1364687_ENO : BOOL;
+    _TMP_ADD1364687_OUT : REAL;
+    _TMP_MUL4350852_ENO : BOOL;
+    _TMP_MUL4350852_OUT : REAL;
+    _TMP_ADD4382600_ENO : BOOL;
+    _TMP_ADD4382600_OUT : REAL;
+    _TMP_MUL8711826_ENO : BOOL;
+    _TMP_MUL8711826_OUT : REAL;
+    _TMP_ADD7900218_ENO : BOOL;
+    _TMP_ADD7900218_OUT : REAL;
+    _TMP_MUL8487741_ENO : BOOL;
+    _TMP_MUL8487741_OUT : REAL;
+    _TMP_ADD4608148_ENO : BOOL;
+    _TMP_ADD4608148_OUT : REAL;
+    _TMP_ADD4616231_ENO : BOOL;
+    _TMP_ADD4616231_OUT : REAL;
+    _TMP_ADD8895250_ENO : BOOL;
+    _TMP_ADD8895250_OUT : REAL;
+    _TMP_ADD7631369_ENO : BOOL;
+    _TMP_ADD7631369_OUT : REAL;
+    _TMP_MUL6084972_ENO : BOOL;
+    _TMP_MUL6084972_OUT : REAL;
+  END_VAR
+
+  _TMP_MUL9922862_OUT := MUL(EN := TRUE, IN1 := CTA1, IN2 := 0.0061, ENO => _TMP_MUL9922862_ENO);
+  IF _TMP_MUL9922862_ENO THEN
+      V1 := _TMP_MUL9922862_OUT;
+  END_IF;
+  _TMP_ADD1364687_OUT := ADD(EN := _TMP_MUL9922862_ENO, IN1 := V1, IN2 := -20.0, ENO => _TMP_ADD1364687_ENO);
+  IF _TMP_ADD1364687_ENO THEN
+      PV1 := _TMP_ADD1364687_OUT;
+  END_IF;
+  _TMP_MUL4350852_OUT := MUL(EN := TRUE, IN1 := CTA2, IN2 := 0.0061, ENO => _TMP_MUL4350852_ENO);
+  IF _TMP_MUL4350852_ENO THEN
+      V2 := _TMP_MUL4350852_OUT;
+  END_IF;
+  _TMP_ADD4382600_OUT := ADD(EN := _TMP_MUL4350852_ENO, IN1 := V2, IN2 := -20.0, ENO => _TMP_ADD4382600_ENO);
+  IF _TMP_ADD4382600_ENO THEN
+      PV2 := _TMP_ADD4382600_OUT;
+  END_IF;
+  _TMP_MUL8711826_OUT := MUL(EN := TRUE, IN1 := CTA3, IN2 := 0.0061, ENO => _TMP_MUL8711826_ENO);
+  IF _TMP_MUL8711826_ENO THEN
+      V3 := _TMP_MUL8711826_OUT;
+  END_IF;
+  _TMP_ADD7900218_OUT := ADD(EN := _TMP_MUL8711826_ENO, IN1 := V3, IN2 := -20.0, ENO => _TMP_ADD7900218_ENO);
+  IF _TMP_ADD7900218_ENO THEN
+      PV3 := _TMP_ADD7900218_OUT;
+  END_IF;
+  _TMP_MUL8487741_OUT := MUL(EN := TRUE, IN1 := CTA4, IN2 := 0.0061, ENO => _TMP_MUL8487741_ENO);
+  IF _TMP_MUL8487741_ENO THEN
+      V4 := _TMP_MUL8487741_OUT;
+  END_IF;
+  _TMP_ADD4608148_OUT := ADD(EN := _TMP_MUL8487741_ENO, IN1 := V4, IN2 := -20.0, ENO => _TMP_ADD4608148_ENO);
+  IF _TMP_ADD4608148_ENO THEN
+      PV4 := _TMP_ADD4608148_OUT;
+  END_IF;
+  _TMP_ADD4616231_OUT := ADD(EN := TRUE, IN1 := PV1, IN2 := PV2, ENO => _TMP_ADD4616231_ENO);
+  IF _TMP_ADD4616231_ENO THEN
+      S1 := _TMP_ADD4616231_OUT;
+  END_IF;
+  _TMP_ADD8895250_OUT := ADD(EN := _TMP_ADD4616231_ENO, IN1 := PV3, IN2 := PV4, ENO => _TMP_ADD8895250_ENO);
+  IF _TMP_ADD8895250_ENO THEN
+      S2 := _TMP_ADD8895250_OUT;
+  END_IF;
+  _TMP_ADD7631369_OUT := ADD(EN := TRUE, IN1 := S1, IN2 := S2, ENO => _TMP_ADD7631369_ENO);
+  IF _TMP_ADD7631369_ENO THEN
+      SUMA := _TMP_ADD7631369_OUT;
+  END_IF;
+  _TMP_MUL6084972_OUT := MUL(EN := _TMP_ADD7631369_ENO, IN1 := SUMA, IN2 := 0.25, ENO => _TMP_MUL6084972_ENO);
+  IF _TMP_MUL6084972_ENO THEN
+      PROM := _TMP_MUL6084972_OUT;
+  END_IF;
+END_PROGRAM
+
+PROGRAM estrella
+  VAR
+    I1 : BOOL;
+    I2 : BOOL;
+    I3 : BOOL;
+    I4 : BOOL;
+    I5 : BOOL;
+    I6 : BOOL;
+    I7 : BOOL;
+    I8 : BOOL;
+    Q1 : BOOL;
+    T1 : TON;
+    M1 : BOOL;
+    Q3 : BOOL;
+    Q2 : BOOL;
+    T2 : TON;
+    M2 : BOOL;
+  END_VAR
+
+  Q1 := NOT(I3) AND NOT(I2) AND (I1 OR Q1);
+  T1(IN := Q1, PT := T#200ms);
+  M1 := T1.Q;
+  Q2 := NOT(Q3) AND NOT(M1) AND Q1;
+  T2(IN := M1, PT := T#50ms);
+  M2 := T2.Q;
+  Q3 := NOT(Q2) AND M2 AND Q1;
+END_PROGRAM
+
+PROGRAM grande
+  VAR
+    I1 : BOOL;
+    I2 : BOOL;
+    I3 : BOOL;
+    I4 : BOOL;
+    I5 : BOOL;
+    I6 : BOOL;
+    I7 : BOOL;
+    I8 : BOOL;
+    A1 : BOOL;
+    T1 : TON;
+    B1 : BOOL;
+    S1 : BOOL;
+    X1 : BOOL;
+    A2 : BOOL;
+    T2 : TON;
+    B2 : BOOL;
+    S2 : BOOL;
+    X2 : BOOL;
+    A3 : BOOL;
+    T3 : TON;
+    B3 : BOOL;
+    S3 : BOOL;
+    X3 : BOOL;
+    A4 : BOOL;
+    T4 : TON;
+    B4 : BOOL;
+    S4 : BOOL;
+    X4 : BOOL;
+    A5 : BOOL;
+    T5 : TON;
+    B5 : BOOL;
+    S5 : BOOL;
+    X5 : BOOL;
+    A6 : BOOL;
+    T6 : TON;
+    B6 : BOOL;
+    S6 : BOOL;
+    X6 : BOOL;
+    A7 : BOOL;
+    T7 : TON;
+    B7 : BOOL;
+    S7 : BOOL;
+    X7 : BOOL;
+    A8 : BOOL;
+    T8 : TON;
+    B8 : BOOL;
+    S8 : BOOL;
+    X8 : BOOL;
+    A9 : BOOL;
+    T9 : TON;
+    B9 : BOOL;
+    S9 : BOOL;
+    X9 : BOOL;
+    A10 : BOOL;
+    T10 : TON;
+    B10 : BOOL;
+    S10 : BOOL;
+    X10 : BOOL;
+    A11 : BOOL;
+    T11 : TON;
+    B11 : BOOL;
+    S11 : BOOL;
+    X11 : BOOL;
+    A12 : BOOL;
+    T12 : TON;
+    B12 : BOOL;
+    S12 : BOOL;
+    X12 : BOOL;
+    A13 : BOOL;
+    T13 : TON;
+    B13 : BOOL;
+    S13 : BOOL;
+    X13 : BOOL;
+    A14 : BOOL;
+    T14 : TON;
+    B14 : BOOL;
+    S14 : BOOL;
+    X14 : BOOL;
+    A15 : BOOL;
+    T15 : TON;
+    B15 : BOOL;
+    S15 : BOOL;
+    X15 : BOOL;
+    A16 : BOOL;
+    T16 : TON;
+    B16 : BOOL;
+    S16 : BOOL;
+    X16 : BOOL;
+  END_VAR
+
+  A1 := I1;
+  T1(IN := A1, PT := T#50ms);
+  B1 := T1.Q;
+  S1 := NOT(I2) AND (B1 OR S1);
+  X1 := (NOT(I3) OR NOT(S1)) AND (I3 OR S1);
+  A2 := X1 AND I1;
+  T2(IN := A2, PT := T#50ms);
+  B2 := T2.Q;
+  S2 := NOT(I2) AND (B2 OR S2);
+  X2 := (NOT(I3) OR NOT(S2)) AND (I3 OR S2);
+  A3 := X2 AND I1;
+  T3(IN := A3, PT := T#50ms);
+  B3 := T3.Q;
+  S3 := NOT(I2) AND (B3 OR S3);
+  X3 := (NOT(I3) OR NOT(S3)) AND (I3 OR S3);
+  A4 := X3 AND I1;
+  T4(IN := A4, PT := T#50ms);
+  B4 := T4.Q;
+  S4 := NOT(I2) AND (B4 OR S4);
+  X4 := (NOT(I3) OR NOT(S4)) AND (I3 OR S4);
+  A5 := X4 AND I1;
+  T5(IN := A5, PT := T#50ms);
+  B5 := T5.Q;
+  S5 := NOT(I2) AND (B5 OR S5);
+  X5 := (NOT(S5) OR NOT(I3)) AND (I3 OR S5);
+  A6 := X5 AND I1;
+  T6(IN := A6, PT := T#50ms);
+  B6 := T6.Q;
+  S6 := NOT(I2) AND (B6 OR S6);
+  X6 := (NOT(I3) OR NOT(S6)) AND (I3 OR S6);
+  A7 := X6 AND I1;
+  T7(IN := A7, PT := T#50ms);
+  B7 := T7.Q;
+  S7 := NOT(I2) AND (B7 OR S7);
+  X7 := (NOT(I3) OR NOT(S7)) AND (I3 OR S7);
+  A8 := X7 AND I1;
+  T8(IN := A8, PT := T#50ms);
+  B8 := T8.Q;
+  S8 := NOT(I2) AND (B8 OR S8);
+  X8 := (NOT(I3) OR NOT(S8)) AND (I3 OR S8);
+  A9 := X8 AND I1;
+  T9(IN := A9, PT := T#50ms);
+  B9 := T9.Q;
+  S9 := NOT(I2) AND (B9 OR S9);
+  X9 := (NOT(I3) OR NOT(S9)) AND (I3 OR S9);
+  A10 := X9 AND I1;
+  T10(IN := A10, PT := T#50ms);
+  B10 := T10.Q;
+  S10 := NOT(I2) AND (B10 OR S10);
+  X10 := (NOT(S10) OR NOT(I3)) AND (I3 OR S10);
+  A11 := X10 AND I1;
+  T11(IN := A11, PT := T#50ms);
+  B11 := T11.Q;
+  S11 := NOT(I2) AND (B11 OR S11);
+  X11 := (NOT(I3) OR NOT(S11)) AND (I3 OR S11);
+  A12 := X11 AND I1;
+  T12(IN := A12, PT := T#50ms);
+  B12 := T12.Q;
+  S12 := NOT(I2) AND (B12 OR S12);
+  X12 := (NOT(I3) OR NOT(S12)) AND (I3 OR S12);
+  A13 := X12 AND I1;
+  T13(IN := A13, PT := T#50ms);
+  B13 := T13.Q;
+  S13 := NOT(I2) AND (B13 OR S13);
+  X13 := (NOT(S13) OR NOT(I3)) AND (I3 OR S13);
+  A14 := X13 AND I1;
+  T14(IN := A14, PT := T#50ms);
+  B14 := T14.Q;
+  S14 := NOT(I2) AND (B14 OR S14);
+  X14 := (NOT(I3) OR NOT(S14)) AND (I3 OR S14);
+  A15 := X14 AND I1;
+  T15(IN := A15, PT := T#50ms);
+  B15 := T15.Q;
+  S15 := NOT(I2) AND (B15 OR S15);
+  X15 := (NOT(I3) OR NOT(S15)) AND (I3 OR S15);
+  A16 := X15 AND I1;
+  T16(IN := A16, PT := T#50ms);
+  B16 := T16.Q;
+  S16 := NOT(I2) AND (B16 OR S16);
+  X16 := (NOT(S16) OR NOT(I3)) AND (I3 OR S16);
+END_PROGRAM
+
+PROGRAM motores
+  VAR
+    I1 : BOOL;
+    I2 : BOOL;
+    I3 : BOOL;
+    I4 : BOOL;
+    I5 : BOOL;
+    I6 : BOOL;
+    I7 : BOOL;
+    I8 : BOOL;
+    Q1 : BOOL;
+    Q2 : BOOL;
+    Q3 : BOOL;
+    Q4 : BOOL;
+  END_VAR
+
+  Q1 := NOT(I5) AND NOT(I4) AND (I1 OR Q1);
+  Q2 := NOT(I6) AND NOT(I4) AND (I2 OR Q2);
+  Q3 := NOT(I7) AND NOT(I4) AND (I3 OR Q3);
+  Q4 := I5 OR I6 OR I7;
+END_PROGRAM
+
+
+CONFIGURATION Config0
+
+  RESOURCE Res0 ON PLC
+    TASK task0(INTERVAL := T#20ms,PRIORITY := 1);
+    PROGRAM inst_motores WITH task0 : motores;
+    PROGRAM inst_estrella WITH task0 : estrella;
+    PROGRAM inst_bombas WITH task0 : bombas;
+    PROGRAM inst_calculo WITH task0 : calculo;
+    PROGRAM inst_grande WITH task0 : grande;
+  END_RESOURCE
+END_CONFIGURATION

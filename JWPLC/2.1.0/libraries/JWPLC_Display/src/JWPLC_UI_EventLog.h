@@ -55,7 +55,8 @@ enum JWPLCSystemEventCode : uint16_t
     JWPLC_EVT_SYS_MODBUS_OK = 104,
     JWPLC_EVT_SYS_SD_MOUNT = 105,
     JWPLC_EVT_SYS_SD_EJECT = 106,
-    JWPLC_EVT_SYS_RTC_SYNC = 107
+    JWPLC_EVT_SYS_RTC_SYNC = 107,
+    JWPLC_EVT_SYS_SD_FAULT = 108
 };
 
 #pragma pack(push, 1)
@@ -68,7 +69,8 @@ struct JWPLC_UIEventRecord
     uint8_t source;      // JWPLCEventSource
     uint8_t severity;    // JWPLCEventSeverity
     uint8_t arg;         // Dato del evento (módulo, bloque…); 0 = sin dato
-    uint8_t reserved[5]; // Relleno a 16 bytes exactos
+    uint8_t argHigh;     // Byte alto del dato (bloques del 256 en adelante)
+    uint8_t reserved[4]; // Relleno a 16 bytes exactos
 };
 #pragma pack(pop)
 
@@ -133,7 +135,7 @@ namespace JWPLCUIEventLog
     // Texto del código (descriptor del proyecto o extra); nullptr si no hay.
     const char *label(uint16_t code);
     void logEvent(uint16_t code, uint8_t transition = 1, uint8_t category = 3, uint8_t severity = 0, const char *customText = nullptr);
-    void logEventArg(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint8_t arg);
+    void logEventArg(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint16_t arg);
     size_t count();
     bool getRecord(size_t index, JWPLC_UIEventRecord &outRecord);
     void clear();

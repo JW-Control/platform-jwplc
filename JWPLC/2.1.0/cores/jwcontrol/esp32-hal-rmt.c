@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "soc/soc_caps.h"
+#include "jwplc_pin_guard.h"
 #include <inttypes.h>
 
 #if SOC_RMT_SUPPORTED
@@ -498,6 +499,7 @@ bool rmtReceiveCompleted(int pin) {
 }
 
 bool rmtInit(int pin, rmt_ch_dir_t channel_direction, rmt_reserve_memsize_t mem_size, uint32_t frequency_Hz) {
+  JWPLC_BUS_PIN_CHECK(pin, ESP32_BUS_TYPE_RMT_TX, -1, "rmtInit()", false);
   log_v(
     "GPIO %d - %s - MemSize[%u] - Freq=%" PRIu32 "Hz", pin, channel_direction == RMT_RX_MODE ? "RX MODE" : "TX MODE", mem_size * RMT_SYMBOLS_PER_CHANNEL_BLOCK,
     frequency_Hz

@@ -20,6 +20,7 @@
  */
 
 #include "SPI.h"
+#include "jwplc_pin_guard.h"
 #if SOC_GPSPI_SUPPORTED
 
 #include "io_pin_remap.h"
@@ -206,6 +207,11 @@ bool SPIClass::begin(int8_t sck, int8_t miso, int8_t mosi, int8_t ss) {
   if (_spi) {
     return true;
   }
+
+  // JWPLC v3: antes de tocar el bus, que ya usan la pantalla, la FRAM o el W5500.
+  JWPLC_BUS_PIN_CHECK(sck, ESP32_BUS_TYPE_SPI_MASTER_SCK, _spi_num, "SPI.begin()", false);
+  JWPLC_BUS_PIN_CHECK(miso, ESP32_BUS_TYPE_SPI_MASTER_MISO, _spi_num, "SPI.begin()", false);
+  JWPLC_BUS_PIN_CHECK(mosi, ESP32_BUS_TYPE_SPI_MASTER_MOSI, _spi_num, "SPI.begin()", false);
 
   if (!_div) {
     _div = spiFrequencyToClockDiv(NULL, _freq);
@@ -528,6 +534,9 @@ void SPIClass::writePattern_(const uint8_t *data, uint8_t size, uint8_t repeat) 
 SPIClass SPI(VSPI);
 #else
 SPIClass SPI(FSPI);
+#if defined(JWPLC_BASIC_V3)
+SPIClass JWPLC_SPI_PANEL(HSPI);
+#endif
 #endif
 
 #endif /* SOC_GPSPI_SUPPORTED */

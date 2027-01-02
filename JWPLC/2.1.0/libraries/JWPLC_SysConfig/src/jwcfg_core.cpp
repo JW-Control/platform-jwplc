@@ -317,6 +317,8 @@ bool setPin(Store &store, State &state, const char *pin, const uint8_t salt[SALT
 {
     if (!validPin(pin))
         return false;
+    if (strcmp(pin, DEFAULT_PIN) == 0)
+        return resetPin(store, state); // volver a 0000 es volver al PIN de fábrica
     uint8_t h[32];
     hashPin(salt, pin, h);
     bool ok = store.putU8("ver", FORMAT_VERSION);

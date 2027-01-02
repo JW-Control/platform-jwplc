@@ -1,6 +1,7 @@
 #include "JWPLC_SysConfig.h"
 
 #include <Preferences.h>
+#include <jwplc_peripherals.h>
 #include <esp_mac.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
@@ -8,6 +9,20 @@
 
 namespace
 {
+// Leer la NVS usa la flash, y todas las claves seguidas toman varios ms. En la tarea del sistema se cede el paso a loop() cada
+// 1 ms (solo v3); en cualquier otra tarea jwplcSystemPause() no hace nada.
+void restBetweenReads()
+{
+#if defined(JWPLC_BASIC_V3)
+    static uint32_t lastUs = 0;
+    if ((uint32_t)(micros() - lastUs) >= 1000)
+    {
+        jwplcSystemPause();
+        lastUs = micros();
+    }
+#endif
+}
+
 // Almacén sobre Preferences. Cada operación abre y cierra el espacio: la configuración se lee al arrancar y se
 // escribe sólo cuando el operador aplica un cambio, así que no hace falta mantenerlo abierto.
 class PrefsStore : public jwcfg::Store
@@ -23,6 +38,7 @@ public:
 
     bool getU8(const char *key, uint8_t &out) override
     {
+        restBetweenReads();
         if (!_ok || !_prefs.isKey(key))
             return false;
         out = _prefs.getUChar(key, 0);
@@ -30,6 +46,7 @@ public:
     }
     bool getU32(const char *key, uint32_t &out) override
     {
+        restBetweenReads();
         if (!_ok || !_prefs.isKey(key))
             return false;
         out = _prefs.getULong(key, 0);
@@ -37,6 +54,7 @@ public:
     }
     size_t getBlob(const char *key, uint8_t *out, size_t len) override
     {
+        restBetweenReads();
         if (!_ok || !_prefs.isKey(key) || _prefs.getBytesLength(key) != len)
             return 0;
         return _prefs.getBytes(key, out, len);
@@ -77,7 +95,11 @@ JWPLC_SysConfigClass JWPLC_SysConfig;
 bool JWPLC_SysConfigClass::begin()
 {
     if (!_loaded)
+    {
         reload();
+        if (_state.hasPin && jwcfg::checkPin(_state, jwcfg::DEFAULT_PIN))
+            resetPin(); // 0000 guardado como PIN propio por una versión anterior
+    }
     return _loaded;
 }
 
@@ -86,7 +108,48 @@ void JWPLC_SysConfigClass::reload()
     // Sólo lectura: si "jwcfg" no existe todavía, begin() falla y quedan los valores por defecto.
     PrefsStore store(true);
     _state = store.ok() ? jwcfg::load(store) : jwcfg::defaultState();
+    JWPLC_DisplayConfig display; // aparte: otra tarea puede estar leyendo la actual
+    if (store.ok())
+    {
+        uint8_t b = 0;
+        uint32_t v = 0;
+        if (store.getU8("lcd_b", b) && b >= 10 && b <= 100)
+            display.brightness = b;
+        if (store.getU32("lcd_d", v) && v <= 3600)
+            display.dimSec = (uint16_t)v;
+        if (store.getU32("lcd_o", v) && v <= 3600)
+            display.offSec = (uint16_t)v;
+        if (store.getU32("lcd_i", v) && v <= 3600)
+            display.idleSec = (uint16_t)v;
+    }
+    _display = display;
     _loaded = true;
+}
+
+const JWPLC_DisplayConfig &JWPLC_SysConfigClass::display() const
+{
+    return _display;
+}
+
+bool JWPLC_SysConfigClass::saveDisplay(const JWPLC_DisplayConfig &cfg)
+{
+    if (cfg.brightness < 10 || cfg.brightness > 100)
+    {
+        _error = "BRILLO FUERA DE RANGO";
+        return false;
+    }
+    if (cfg.dimSec > 0 && cfg.offSec > 0 && cfg.dimSec >= cfg.offSec)
+    {
+        _error = "APAGAR DEBE IR DESPUES DE ATENUAR";
+        return false;
+    }
+    PrefsStore store(false);
+    const bool ok = store.ok() && store.putU8("lcd_b", cfg.brightness) && store.putU32("lcd_d", cfg.dimSec) &&
+                    store.putU32("lcd_o", cfg.offSec) && store.putU32("lcd_i", cfg.idleSec);
+    _error = ok ? nullptr : "ERROR AL GUARDAR EN NVS";
+    if (ok)
+        _display = cfg;
+    return ok;
 }
 
 bool JWPLC_SysConfigClass::netFromBoard() const
@@ -166,6 +229,10 @@ bool JWPLC_SysConfigClass::setPin(const char *pin)
     esp_fill_random(salt, sizeof(salt));
     PrefsStore store(false);
     const bool ok = store.ok() && jwcfg::setPin(store, _state, pin, salt);
+#if defined(JWPLC_BASIC_V3)
+    if (ok)
+        jwplcUsbPinChanged(_state.hasPin);
+#endif
     _error = ok ? nullptr : "Error al guardar";
     return ok;
 }
@@ -178,7 +245,12 @@ bool JWPLC_SysConfigClass::pinIsDefault() const
 bool JWPLC_SysConfigClass::resetPin()
 {
     PrefsStore store(false);
-    return store.ok() && jwcfg::resetPin(store, _state);
+    const bool ok = store.ok() && jwcfg::resetPin(store, _state);
+#if defined(JWPLC_BASIC_V3)
+    if (ok)
+        jwplcUsbPinChanged(false);
+#endif
+    return ok;
 }
 
 void JWPLC_SysConfigClass::ethernetMac(uint8_t out[6]) const

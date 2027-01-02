@@ -147,6 +147,7 @@ En Arduino IDE: *Archivo → Ejemplos → JWPLC_GlobalPeripherals*.
 - `05.microSD_Basic`: escribir y leer un archivo en la microSD.
 - `06.IO_Estado_Escaneo`: vistas ligeras de E/S y hora sin nuevas transacciones SPI/I2C.
 - `07.Buzzer_Basic`: avisos sonoros con `JWPLC_Buzzer`.
+- `11.Buzzer_Varias_Notas`: varias notas a la vez (hasta 4 voces), en arpegio o en mezcla real.
 
 Todos corren en placa y en JWPLC Sim.
 
@@ -404,6 +405,21 @@ administrados por el JWPLC Basic y no deben reconfigurarse en un sketch normal.
 | `ready()` | `bool` | Indica si el snapshot de I/O está disponible |
 | `lastScanMs()` | `uint32_t` | Momento del último scan registrado |
 | `setOutputs(bits)` | — | Escribe Q0_0..Q0_7 de una vez, bit 0 = Q0_0 (alpha.17; equivale a `JWPLC_writeOutputs()`) |
+| `setInputFilter(ms)` | — | Solo v3: tiempo que un cambio de entrada debe mantenerse para aceptarse. De fábrica 5 ms; 0 = sin filtro, para pulsos rápidos |
+| `inputFilter()` | `uint8_t` | Filtro de entradas activo, en ms (0 en la v2) |
+
+### JWPLC_Cycle — Intermedio
+
+| Función | Retorno | Uso |
+|---|---|---|
+| `setMinimum(ms)` | — | Ciclo mínimo de `loop()`. De fábrica 0 = sin espera |
+| `minimum()` | `uint16_t` | Ciclo mínimo activo, en ms |
+
+Con `JWPLC_Cycle.setMinimum(10)`, una vuelta de 5 ms espera hasta completar 10 ms, y una de 12 ms no espera: la siguiente
+empieza de inmediato. Durante la espera siguen entradas, pantalla, botonera y comunicaciones. En la v2 la precisión es de 1 ms.
+
+En la v3 un temporizador empieza cada vuelta a su hora, sin esperar a que la pantalla o el sistema terminen lo suyo. Para que
+funcione, el trabajo de `loop()` debe durar menos de la mitad del ciclo; si dura más, la vuelta sigue bien pero se puede atrasar.
 
 ### JWPLC_Time — Básico / Intermedio
 
@@ -448,9 +464,41 @@ la temperatura interna del RTC o guardar datos en FRAM/SD.
 
 No crees una segunda instancia del mismo hardware.
 
+### Entradas analógicas (JWPLC Basic v3) — `JWPLC_AI`
+
+Los equipos con 2 o 4 entradas analógicas las leen solos, en segundo plano. `AI0_0` es la primera del borne, `AI0_1` la
+segunda, y así.
+
+```cpp
+JWPLC_AI.mode(AI0_1, AI_4_20MA);        // AI_0_10V (de fábrica), AI_0_20MA o AI_4_20MA
+JWPLC_AI.shunt(AI0_1, AI_SHUNT_500);    // AI_SHUNT_250, AI_SHUNT_500 o el valor medido
+JWPLC_AI.scale(AI0_1, 0.0, 10.0);       // unidades propias, por ejemplo bar
+
+float voltios = JWPLC_AI.volts(AI0_0);
+float presion = JWPLC_AI.value(AI0_1);
+uint8_t falla = JWPLC_AI.fault(AI0_1);  // AI_OK, AI_NO_MODULE, AI_OPEN_LOOP o AI_OVERRANGE
+```
+
+- `mode()`, `shunt()`, `filter()` y `mains()` son opcionales: lo que el programa no fija se elige en CONFIG › AJUSTES DEL PLC ›
+  ENTRADAS ANALOGICAS y queda guardado en el equipo (de fábrica, 0-10 V). Lo que el programa fija manda, y CONFIG lo muestra
+  como `(PROGRAMA)`. Para dejar fija una entrada en voltaje hay que llamar a `mode(AI0_x, AI_0_10V)`.
+- El shunt se escribe en CONFIG con 3 decimales. No se acepta uno que con 20 mA pase de 10,5 V (máximo 527 Ω). Cambiar el tipo
+  o el shunt desde CONFIG requiere el PLC en STOP. `JWPLC_AI.shunt(AI0_1)` devuelve el valor en uso.
+- Las entradas necesitan los 24 V del equipo. Solo con el cable USB dan `AI_NO_MODULE` y la pantalla muestra `---`; al
+  conectar los 24 V aparecen solas, sin reiniciar.
+- Colores en la pantalla de inicio y en CONFIG. En corriente siguen la NAMUR NE43 y cuenta también la tensión del borne: manda lo
+  que se pase primero.
+
+  | Señal | Normal | Amarillo | Rojo |
+  |---|---|---|---|
+  | 0-10 V | hasta 10,5 V | desde 10,5 V | desde 12 V (`AI_OVERRANGE`) |
+  | 4-20 mA | 3,8 a 20,5 mA | desde 20,5 mA o 10,5 V; entre 3,6 y 3,8 mA | desde 21 mA o 12 V (`AI_OVERRANGE`); 3,6 mA o menos (`AI_OPEN_LOOP`) |
+
+Ejemplo completo: `08.Entradas_Analogicas_v3`.
+
 ### Buzzer integrado — `JWPLC_Buzzer`
 
-El JWPLC Basic tiene un buzzer piezo en el GPIO26. El objeto global `JWPLC_Buzzer` ya está
+El JWPLC Basic tiene un buzzer en el GPIO26 (v2) o en el IO7 (v3). El objeto global `JWPLC_Buzzer` ya está
 disponible: no hay que declarar el pin. **Todo es no bloqueante**: el sonido avanza solo, sin
 `delay()` ni llamadas en `loop()`. El pin se configura en el primer uso.
 
@@ -480,9 +528,32 @@ void loop()
 | `tone(freq, ms)` | Nota única; `ms = 0` suena hasta `stop()`. |
 | `beep(ms = 60, freq = 2000)` | Pitido corto. |
 | `play(notas, n, loop = false, velocidad = 100)` | Melodía; cada nota suena el 90 % de su duración. |
+| `play(notas)` / `play(notas, true)` | Igual, sin contar las notas. |
+| `play(voz1, voz2[, voz3[, voz4]], loop = false, velocidad = 100)` | De 2 a 4 voces que arrancan juntas; en bucle vuelven a empezar cuando acaba la más larga. |
+| `chord(ms, f1, f2[, f3[, f4]])` | Acorde de 2 a 4 notas a la vez. |
+| `setMode(JWPLC_BUZZER_ARPEGGIO / JWPLC_BUZZER_MIX)` / `mode()` | Cómo suenan varias notas a la vez (abajo). |
+| `setArpeggioMs(10..60)` / `arpeggioMs()` | Arpegio: ms por nota (20 por defecto). |
 | `stop()` / `isPlaying()` / `isBusy()` | Detener y consultar. |
 
-Un `beep()` durante una melodía la interrumpe y al terminar la melodía sigue. Las notas deben
+**Varias notas a la vez.** Un buzzer mueve una sola onda. Con `JWPLC_BUZZER_ARPEGGIO`
+la salida rota entre las notas cada 20 ms y suena "a consola de 8 bits". Con
+`JWPLC_BUZZER_MIX` (de fábrica) las ondas se suman 16 000 veces por segundo y salen como PWM de 78 kHz que la
+bobina del buzzer filtra: las notas suenan juntas de verdad. La mezcla usa un temporizador y una
+interrupción corta en el núcleo 0 solo mientras suena una melodía (un `tone()` suelto sale como
+siempre). En una melodía con acompañamiento, la voz 1 (la melodía) suena más fuerte que cada nota
+del fondo para que no se pierda. Ejemplo: `11.Buzzer_Varias_Notas`.
+
+```cpp
+static const JWPLC_BuzzerNote MELODIA[] = {{784, 990}, {659, 990}, {523, 990}};
+static const JWPLC_BuzzerNote BAJO[]    = {{131, 330}, {0, 660}, {131, 330}, {0, 660}, {131, 330}, {0, 660}};
+
+JWPLC_Buzzer.setMode(JWPLC_BUZZER_MIX);   // o JWPLC_BUZZER_ARPEGGIO
+JWPLC_Buzzer.play(MELODIA, BAJO);         // dos voces juntas
+JWPLC_Buzzer.chord(500, 262, 330, 392);   // Do mayor, 500 ms
+```
+
+Un `beep()`, `tone()` o `chord()` durante una melodía la tapa mientras dura; la melodía sigue su
+curso por debajo, sin perder el compás. Las notas deben
 ser `static`/globales (se leen mientras suenan). Ejemplo: `07.Buzzer_Basic`. Los ejemplos
 `16.Display_Tetris` y `15.Display_FlappyBird` manejan el buzzer por su cuenta: no mezclar ambos en un
 mismo sketch.

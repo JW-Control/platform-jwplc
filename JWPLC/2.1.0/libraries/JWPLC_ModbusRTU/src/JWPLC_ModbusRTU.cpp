@@ -1,5 +1,34 @@
 #include "JWPLC_ModbusRTU.h"
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include "jwplc_peripherals.h"
+
+// El core llama a este servicio en cada vuelta de loop() y cada 1 ms durante sus delay(): el bus sigue atendido. Solo si esa
+// misma tarea es la que usa el RTU; si lo atiende otra (JWPLC_Expansion, Runtime o una del sketch), no se toca desde aqui.
+static TaskHandle_t g_rtuTask = nullptr;
+
+static void loopService()
+{
+    if (g_rtuTask == xTaskGetCurrentTaskHandle())
+    {
+        JWPLC_ModbusRTU.task();
+    }
+}
+
+// Débil: el core precompilado de la v2 no la tiene hasta que se regenere al cierre de la alpha.
+extern "C" void jwplcSetLoopService(void (*service)(void)) __attribute__((weak));
+
+static bool started(bool ok)
+{
+    g_rtuTask = xTaskGetCurrentTaskHandle();
+    if (jwplcSetLoopService != nullptr)
+    {
+        jwplcSetLoopService(loopService);
+    }
+    return ok;
+}
+
 JWPLC_ModbusRTUClass JWPLC_ModbusRTU;
 
 JWPLC_ModbusRTUClass::JWPLC_ModbusRTUClass()
@@ -14,17 +43,17 @@ JW_ModbusRTU &JWPLC_ModbusRTUClass::engine()
 
 bool JWPLC_ModbusRTUClass::begin()
 {
-    return _impl.begin(JWPLC_MODBUS_RTU_DEFAULT_SLAVE_ID, JWPLC_MODBUS_RTU_DEFAULT_BAUD, JWPLC_MODBUS_RTU_DEFAULT_CONFIG);
+    return started(_impl.begin(JWPLC_MODBUS_RTU_DEFAULT_SLAVE_ID, JWPLC_MODBUS_RTU_DEFAULT_BAUD, JWPLC_MODBUS_RTU_DEFAULT_CONFIG));
 }
 
 bool JWPLC_ModbusRTUClass::begin(uint8_t slaveId)
 {
-    return _impl.begin(slaveId, JWPLC_MODBUS_RTU_DEFAULT_BAUD, JWPLC_MODBUS_RTU_DEFAULT_CONFIG);
+    return started(_impl.begin(slaveId, JWPLC_MODBUS_RTU_DEFAULT_BAUD, JWPLC_MODBUS_RTU_DEFAULT_CONFIG));
 }
 
 bool JWPLC_ModbusRTUClass::begin(uint8_t slaveId, uint32_t baud, uint32_t config)
 {
-    return _impl.begin(slaveId, baud, config);
+    return started(_impl.begin(slaveId, baud, config));
 }
 
 void JWPLC_ModbusRTUClass::end()
@@ -219,11 +248,13 @@ uint32_t JWPLC_ModbusRTUClass::lastCoilWriteMs() const
 
 void JWPLC_ModbusRTUClass::task()
 {
+    g_rtuTask = xTaskGetCurrentTaskHandle();
     _impl.task();
 }
 
 void JWPLC_ModbusRTUClass::poll()
 {
+    g_rtuTask = xTaskGetCurrentTaskHandle();
     _impl.poll();
 }
 

@@ -140,6 +140,8 @@ public:
     // Es idempotente.
     bool begin(uint32_t timeoutMs = 100);
     bool isReady() const;
+    // Uso interno: apaga la imagen del panel (queda en negro) mientras se dibuja en él. No borra lo dibujado.
+    void setPanelOn(bool on);
 
     JWPLC_TFTPanel panel() const;
     JWPLC_TFTPanelInfo panelInfo() const;

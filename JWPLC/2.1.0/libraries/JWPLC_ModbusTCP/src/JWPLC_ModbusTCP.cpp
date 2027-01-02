@@ -46,6 +46,10 @@ static constexpr uint32_t JWPLC_MODBUS_TCP_INT_FALLBACK_MS = 10U;
 
 JWPLC_ModbusTCPClass JWPLC_ModbusTCP;
 
+// Las del core: en la v3 attachInterrupt()/detachInterrupt() están cerradas al sketch (A22-15).
+extern "C" void __attachInterrupt(uint8_t pin, void (*handler)(void), int mode);
+extern "C" void __detachInterrupt(uint8_t pin);
+
 extern "C" void jwplcModbusTCPLoopServiceCallback(void)
 {
     JWPLC_ModbusTCP.task();
@@ -806,7 +810,7 @@ bool JWPLC_ModbusTCPClass::configureRxIntLocked(uint8_t socket)
     // posterior de RSR/pin recupera igualmente el estado sin depender de un
     // nuevo flanco.
     g_jwplcModbusTcpIntPending = false;
-    attachInterrupt(
+    __attachInterrupt(
         digitalPinToInterrupt(JWPLC_ETH_INT_PIN),
         jwplcModbusTcpEthernetIntISR,
         FALLING);
@@ -889,7 +893,7 @@ void JWPLC_ModbusTCPClass::disableRxIntLocked()
         SPI.endTransaction();
     }
 
-    detachInterrupt(
+    __detachInterrupt(
         digitalPinToInterrupt(JWPLC_ETH_INT_PIN));
 
     _rxIntConfigured = false;
@@ -908,7 +912,7 @@ void JWPLC_ModbusTCPClass::resetRxIntSoftware()
 #if JWPLC_MODBUS_TCP_INT_GUIDED_RX
     if (_rxIntConfigured)
     {
-        detachInterrupt(
+        __detachInterrupt(
             digitalPinToInterrupt(JWPLC_ETH_INT_PIN));
     }
 

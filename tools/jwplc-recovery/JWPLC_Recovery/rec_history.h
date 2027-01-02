@@ -15,6 +15,8 @@
 
 #include <esp_partition.h>
 
+#include <JWPLC_OtaRecord.h>
+
 #include "rec_protocol.h"
 
 // Mensajes por Serial: solo en el build de banco (-DJWREC_SERIAL_LOG). El build publicado no enlaza la UART.
@@ -45,11 +47,19 @@ struct CivilTime
 void civilFromUnix(uint32_t unix, CivilTime &out);
 
 constexpr uint8_t HIST_MAX = 20;
+
+// La cabecera de la imagen dice para qué chip es (bytes 12 y 13). Se mira antes de borrar app0: así un programa de la
+// v2 enviado a una v3, o una microSD pasada de una a otra, no deja la placa sin programa.
+inline bool imageIsForThisChip(const uint8_t *data, size_t len)
+{
+    return len >= 14 && (uint16_t)(data[12] | data[13] << 8) == CONFIG_IDF_FIRMWARE_CHIP_ID;
+}
 constexpr uint8_t HIST_NAME = 32;
 
 constexpr uint8_t HFLAG_PROJECT = 0x01; // trae proyecto de OpenPLC
 constexpr uint8_t HFLAG_USB = 0x02;     // respaldo de un programa subido por USB
 constexpr uint8_t HFLAG_CURRENT = 0x04; // es el que está en app0 (solo en HIST_LISTA)
+constexpr uint8_t HFLAG_OTA = 0x08;     // llegó por OTA: el nombre ya trae su versión ("Bombeo 1.2.0")
 
 struct HistEntry
 {
@@ -82,6 +92,8 @@ public:
     uint8_t check(uint16_t id);
     uint8_t restore(uint16_t id, const esp_partition_t *app0);
     uint8_t remove(uint16_t id, const esp_partition_t *app0);
+    // OTA (A22_8): comprueba /JWPLC/OTA/firmware.bin, respalda app0 y pasa el archivo al historial. No toca app0.
+    uint8_t importOta(const jwota::Record &r, const esp_partition_t *app0, uint16_t &newId, uint16_t &prevId);
 
     // Para el menú de la placa (F1c): entradas de la más nueva a la más vieja.
     uint8_t count() const { return _count; }
@@ -90,10 +102,11 @@ public:
 
 private:
     bool load(uint16_t id, HistEntry &e);
-    bool backupApp0(const esp_partition_t *app0);
+    bool backupApp0(const esp_partition_t *app0, const char *name = nullptr);
     void prune();
     void sortIndex();
     int find(uint16_t id) const;
+    int findSha(const uint8_t sha[32]) const;
     uint16_t nextVersion(const char *project) const;
     bool writeEntryFiles(const char *dir, const HistEntry &e, const Upload *up, uint32_t ip);
     uint32_t nowUnix() const;

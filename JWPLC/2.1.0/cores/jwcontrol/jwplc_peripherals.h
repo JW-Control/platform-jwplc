@@ -62,6 +62,36 @@ const JWPLC_RTCState* jwplcGetRTCState(void);
 void jwplcSystemInitState(void);
 void jwplcSystemSetIOReady(bool ready);
 void jwplcSystemScanIO(void);
+// Ciclo minimo de loop() en ms (0 = sin espera). El sketch usa JWPLC_Cycle.setMinimum().
+void jwplcSetMinimumCycle(uint16_t ms);
+// Servicio que se atiende en cada vuelta de loop() y cada 1 ms dentro de sus delay(). Lo usa JWPLC_ModbusRTU.
+void jwplcSetLoopService(void (*service)(void));
+bool jwplcLoopDelay(uint32_t ms);
+// STOP / RUN del PLC (main.cpp). jwplcPlcStop() pide terminar la vuelta de loop() y apagar las salidas; jwplcPlcRun() sigue
+// sin pasar por setup(). Devuelven false si el estado no lo permite. jwplcPlcHold(): una tarea que ejecute lógica de
+// proceso fuera de loop() no debe hacerlo mientras sea true.
+#define JWPLC_PLC_RUN 0
+#define JWPLC_PLC_STOPPING 1
+#define JWPLC_PLC_STOP 2
+#define JWPLC_PLC_STARTING 3
+bool jwplcPlcStop(void);
+bool jwplcPlcRun(void);
+uint8_t jwplcPlcState(void);
+bool jwplcPlcHold(void);
+// Muestra la primera pantalla IDLE, completa, al terminar setup().
+void jwplcSystemShowFirstFrame(void);
+#if defined(JWPLC_BASIC_V3)
+// v3: el TCA6424A avisa por TCA-INT y una tarea lee las entradas en el momento. La lectura periodica queda de respaldo.
+void jwplcSystemStartInputInterrupt(void);
+// Registra la interrupcion antes de arrancar I2C, TFT y demas (ver el comentario en jwplc_peripherals.cpp).
+void jwplcSystemPrepareInputInterrupt(void);
+// Tiempo que un cambio debe mantenerse para aceptarse (rebote de contactos). 0 = sin filtro. Por defecto 5 ms.
+void jwplcSystemSetInputFilter_ms(uint8_t ms);
+uint8_t jwplcSystemInputFilter_ms(void);
+#endif
+// Pausa dentro de un trabajo largo de la tarea del sistema (dibujar una página entera): deja correr al loop() y sigue leyendo
+// las entradas en su período. Fuera de esa tarea no hace nada y devuelve false.
+bool jwplcSystemPause(void);
 void jwplcSystemTickRTC(void);
 void jwplcSystemDisplayHook(void);
 
@@ -77,6 +107,8 @@ bool jwplcSystemConsumeDisplayDirty(void);
 // Hooks de display para implementar desde el sketch si se desea
 bool jwplcDisplayBeginCallback(void);
 void jwplcDisplayRefreshCallback(const JWPLC_IOState* io, const JWPLC_RTCState* rtc);
+// Dibuja la IDLE completa de una sola vez. No hace nada si el sketch ya entro a USER en setup().
+void jwplcDisplayFirstFrameCallback(const JWPLC_IOState* io, const JWPLC_RTCState* rtc);
 
 // Hooks de RTC para implementar desde el sketch si se desea
 bool jwplcRTCBeginCallback(void);

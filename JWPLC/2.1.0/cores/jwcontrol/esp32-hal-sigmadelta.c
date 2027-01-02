@@ -5,6 +5,7 @@
  */
 
 #include "esp32-hal-sigmadelta.h"
+#include "jwplc_pin_guard.h"
 
 #if SOC_SDM_SUPPORTED
 #include "esp32-hal.h"
@@ -26,6 +27,7 @@ static bool sigmaDeltaDetachBus(void *bus) {
 
 bool sigmaDeltaAttach(uint8_t pin, uint32_t freq)  //freq 1220-312500
 {
+  JWPLC_BUS_PIN_CHECK(pin, ESP32_BUS_TYPE_SIGMADELTA, -1, "sigmaDeltaAttach()", false);
   perimanSetBusDeinit(ESP32_BUS_TYPE_SIGMADELTA, sigmaDeltaDetachBus);
   sdm_channel_handle_t bus = NULL;
   // pin may be previously attached to other peripheral -> detach it.

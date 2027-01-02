@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "esp32-hal-i2c.h"
+#include "jwplc_pin_guard.h"
 
 #if SOC_I2C_SUPPORTED
 #include "esp_idf_version.h"
@@ -71,6 +72,8 @@ bool i2cIsInit(uint8_t i2c_num) {
 }
 
 esp_err_t i2cInit(uint8_t i2c_num, int8_t sda, int8_t scl, uint32_t frequency) {
+  JWPLC_BUS_PIN_CHECK(sda, ESP32_BUS_TYPE_I2C_MASTER_SDA, i2c_num, "Wire.begin()", ESP_ERR_INVALID_ARG);
+  JWPLC_BUS_PIN_CHECK(scl, ESP32_BUS_TYPE_I2C_MASTER_SCL, i2c_num, "Wire.begin()", ESP_ERR_INVALID_ARG);
   esp_err_t ret = ESP_OK;
   if (i2c_num >= SOC_I2C_NUM) {
     return ESP_ERR_INVALID_ARG;

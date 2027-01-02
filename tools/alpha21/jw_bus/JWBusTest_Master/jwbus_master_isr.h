@@ -23,6 +23,14 @@
 #ifndef JWB_RX_LOTE
 #define JWB_RX_LOTE 1
 #endif
+// JWB_RX_UMBRAL=N (28/12): la UART avisa al juntar N bytes o tras JWB_RX_SILENCIO_BITS de silencio (TOUT), no
+// por cada byte. Los bytes de un mismo aviso comparten marca de tiempo (la de la ISR). 0 = un aviso por byte.
+#ifndef JWB_RX_UMBRAL
+#define JWB_RX_UMBRAL 0
+#endif
+#ifndef JWB_RX_SILENCIO_BITS
+#define JWB_RX_SILENCIO_BITS 10
+#endif
 #ifndef JWB_TX_DORMIR
 #define JWB_TX_DORMIR 1
 #endif
@@ -53,6 +61,7 @@ static uint32_t gapResetCycles = 0;
 static TaskHandle_t waiter = nullptr; // tarea del bus a despertar (JWB_TAREA); nullptr = nadie
 static DRAM_ATTR volatile bool txDone = false; // TX_DONE visto por la interrupcion (JWB_TX_DORMIR)
 static DRAM_ATTR uint32_t txDoneIrqs = 0;
+static DRAM_ATTR volatile uint32_t txDoneCc = 0; // JWB_BUS_FASES: ciclo de CPU en que la interrupcion vio TX_DONE
 static DRAM_ATTR volatile uint32_t wakeAt = 1; // JWB_RX_LOTE: bytes en el buffer para despertar a la tarea
 static DRAM_ATTR volatile bool txSleeping = false; // durmiendo en write(): solo TX_DONE despierta (no el eco propio)
 
@@ -84,6 +93,7 @@ static void IRAM_ATTR isr(void *)
         {
             uart_ll_disable_intr_mask(HW, UART_INTR_TX_DONE); // una sola por trama: write() la vuelve a armar
             txDone = true;
+            txDoneCc = esp_cpu_get_cycle_count();
             txDoneIrqs++;
         }
         if (st & UART_INTR_RXFIFO_OVF)
@@ -216,9 +226,16 @@ static bool begin(uint32_t baud)
     uart_ll_clr_intsts_mask(HW, UART_LL_INTR_MASK);
     uart_ll_rxfifo_rst(HW);
     uart_ll_txfifo_rst(HW);
+#if JWB_RX_UMBRAL
+    uart_ll_set_rxfifo_full_thr(HW, JWB_RX_UMBRAL);
+    uart_ll_set_rx_tout(HW, JWB_RX_SILENCIO_BITS);
+    const uint32_t rxMask = UART_INTR_RXFIFO_FULL | UART_INTR_RXFIFO_TOUT | UART_INTR_RXFIFO_OVF;
+#else
     uart_ll_set_rxfifo_full_thr(HW, 1); // una interrupcion por byte
+    const uint32_t rxMask = UART_INTR_RXFIFO_FULL | UART_INTR_RXFIFO_OVF;
+#endif
     if (esp_intr_alloc(ETS_UART2_INTR_SOURCE, ESP_INTR_FLAG_LEVEL3, isr, nullptr, &intrHandle) != ESP_OK) return false;
-    uart_ll_ena_intr_mask(HW, UART_INTR_RXFIFO_FULL | UART_INTR_RXFIFO_OVF);
+    uart_ll_ena_intr_mask(HW, rxMask);
     return true;
 }
 
@@ -226,9 +243,9 @@ static void printCounters()
 {
     const uint32_t calls = *(volatile uint32_t *)&isrCalls;
     const uint32_t mhz = getCpuFrequencyMhz();
-    Serial.printf("MASTER-ISR isr prom=%.1fus max=%luus llamadas=%lu ovf=%lu ringDrops=%lu txEsperaMax=%luus txTimeout=%lu txDormir=%d txDone=%lu\n",
+    Serial.printf("MASTER-ISR isr prom=%.1fus max=%luus llamadas=%lu ovf=%lu ringDrops=%lu txEsperaMax=%luus txTimeout=%lu txDormir=%d txDone=%lu rxUmbral=%d crcTabla=%d\n",
                   calls ? (double)isrSumCycles / calls / mhz : 0.0, (unsigned long)(isrMaxCycles / mhz),
                   (unsigned long)calls, (unsigned long)rxOverflows, (unsigned long)ringDrops,
-                  (unsigned long)txWaitMaxUs, (unsigned long)txTimeouts, JWB_TX_DORMIR, (unsigned long)txDoneIrqs);
+                  (unsigned long)txWaitMaxUs, (unsigned long)txTimeouts, JWB_TX_DORMIR, (unsigned long)txDoneIrqs, JWB_RX_UMBRAL, JWB_CRC_TABLA);
 }
 } // namespace jwmisr

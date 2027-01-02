@@ -1,5 +1,14 @@
 #include "JW_MatrixButtons.h"
 
+// Leer un botón desde loop()/loop1() cuenta como «esperando» para el vigilante de la v3 (core, main.cpp).
+// Referencia débil: el core precompilado de la v2 (core.a) todavía no la trae.
+extern "C" void jwplcLoopYieldHook(void) __attribute__((weak));
+static inline void esperandoBoton()
+{
+  if (jwplcLoopYieldHook)
+    jwplcLoopYieldHook();
+}
+
 JW_MatrixButtons::JW_MatrixButtons()
     : _scanMode(SCAN_MODE_MATRIX),
       _rowPins(nullptr), _colPins(nullptr), _nRows(0), _nCols(0),
@@ -335,6 +344,7 @@ bool JW_MatrixButtons::getEvent(uint8_t index, BtnEvent &out) const
 
 bool JW_MatrixButtons::isDown(uint8_t id) const
 {
+  esperandoBoton();
   if (id >= _btnCount)
     return false;
 
@@ -347,6 +357,7 @@ bool JW_MatrixButtons::isDown(uint8_t id) const
 
 bool JW_MatrixButtons::pressed(uint8_t id) const
 {
+  esperandoBoton();
   if (id >= _btnCount)
     return false;
 
@@ -364,6 +375,7 @@ bool JW_MatrixButtons::pressed(uint8_t id) const
 
 bool JW_MatrixButtons::released(uint8_t id) const
 {
+  esperandoBoton();
   if (id >= _btnCount)
     return false;
 
@@ -864,6 +876,7 @@ bool JW_MatrixButtons::applyAxis(uint32_t *val, uint32_t minv, uint32_t maxv,
                                  bool circularWrapOnPress,
                                  bool snapToStepOnRepeat) const
 {
+  esperandoBoton();
   if (!val)
     return false;
   if (minv > maxv)

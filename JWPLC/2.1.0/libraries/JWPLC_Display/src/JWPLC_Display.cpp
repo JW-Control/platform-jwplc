@@ -1,16 +1,19 @@
 #include "JWPLC_Display.h"
 #include "JWPLC_UI_EventLog.h"
 #include "JWPLC_IdleScreen.h"
+#include "JWPLC_Display_Geometry.h"
 #include "JWPLC_UI_RuntimeHooks.h"
 #include "JWPLC_Display_H3E1_Profile.h"
 #include "JWPLC_UI_SystemHooks.h"
 
 #include <cstring>
+#include <JWPLC_TFT_Frame.h>
 
 
 extern "C"
 {
 #include "jwplc_peripherals.h"
+#include <JW_SD_Format.h>
 }
 
 enum DisplayMode : uint8_t
@@ -32,6 +35,7 @@ static JWPLCDisplay::IdleReturnMode g_idleReturnMode = JWPLCDisplay::IDLE_RETURN
 static uint8_t g_idleReturnButton = BTN_ESC;
 
 static uint32_t g_idleTimeoutMs = 15000;
+static uint16_t g_boardIdleSec = 0; // A22: retorno a IDLE fijado en CONFIG (0 = el del proyecto)
 static uint32_t g_idleRefreshPeriodMs = 10;
 static uint32_t g_userRefreshPeriodMs = 40;
 
@@ -156,6 +160,73 @@ static bool acquireTFTBus(uint32_t timeoutMs = 50)
 static void releaseTFTBus()
 {
     JWPLC_TFT.endBatch();
+}
+
+// A22: entre tramos de un redibujo largo de la IDLE. La tarea del sistema tiene más prioridad que el loop() y comparte su
+// núcleo: vTaskDelay(1) le deja correr al programa; soltar el bus deja pasar a los demás equipos SPI.
+static bool pauseIdleDraw()
+{
+    releaseTFTBus();
+    vTaskDelay(1);
+    while (!acquireTFTBus(50))
+    {
+    }
+    return g_displayMode == DISPLAY_MODE_IDLE;
+}
+
+// Página USER completa, con el bus de dibujo tomado.
+static void drawUserEntry()
+{
+    JWPLC_TFT.fillScreen(JWPLC_TFT_BLACK);
+
+    jwplcUserDisplayEnterCallback();
+    jwplcUIEnter();
+    jwplcUIPageEnter(jwplcUIRuntimeCurrentPage());
+
+    jwplcUIRuntimeDrawStatic(&JWPLC_TFT);
+    jwplcUIRuntimeDrawDirty(&JWPLC_TFT);
+    jwplcUIOverlayDraw(&JWPLC_TFT, true);
+    jwplcUIRuntimeConsumePageRedrawPending();
+    jwplcUIRuntimeConsumeRefreshRequest();
+
+    g_userRefreshForced = false;
+}
+
+#if defined(JWPLC_TFT_HAS_FRAME)
+extern TaskHandle_t loopTaskHandle;
+static volatile bool g_systemRefreshRunning = false;
+static volatile bool g_userEntryPending = false;
+
+// La dibuja quien llegue primero: la tarea del sistema o loop(), si dibuja en la TFT justo después de enterUserUI().
+static void drawPendingUserEntry()
+{
+    if (!acquireTFTBus(200))
+    {
+        return; // sigue pendiente: se intenta en el próximo ciclo de pantalla
+    }
+    if (g_userEntryPending)
+    {
+        g_userEntryPending = false;
+        drawUserEntry();
+        jwplcFrameSetPending(nullptr);
+    }
+    releaseTFTBus();
+}
+#endif
+
+// Sale de USER. Si la página pedida no llegó a dibujarse, tampoco hubo entrada que cerrar.
+static void leaveUserUI()
+{
+#if defined(JWPLC_TFT_HAS_FRAME)
+    if (g_userEntryPending)
+    {
+        g_userEntryPending = false;
+        jwplcFrameSetPending(nullptr);
+        return;
+    }
+#endif
+    jwplcUserDisplayExitCallback();
+    jwplcUIExit();
 }
 
 static void resetDisplayState()
@@ -390,14 +461,16 @@ static void serviceUserIdleReturn(bool inputConsumed)
 
     // La vuelta por inactividad sigue funcionando en submenús, pero un aviso
     // crítico activo la bloquea (I4 / B.2).
-    if ((g_idleReturnMode == JWPLCDisplay::IDLE_RETURN_TIMEOUT) &&
-        (g_idleTimeoutMs > 0) &&
+    // A22: el retorno a IDLE ajustado en CONFIG (AJUSTES DEL PLC > PANTALLA) manda sobre el del proyecto.
+    const uint32_t idleTimeoutMs = (g_boardIdleSec > 0) ? (uint32_t)g_boardIdleSec * 1000u : g_idleTimeoutMs;
+    if ((g_boardIdleSec > 0 || g_idleReturnMode == JWPLCDisplay::IDLE_RETURN_TIMEOUT) &&
+        (idleTimeoutMs > 0) &&
         !jwplcUIOverlayBlocksIdle() &&
         jwplcCanReturnToIdle())
     {
         const uint32_t now = millis();
 
-        if ((uint32_t)(now - g_lastActivityMs) >= g_idleTimeoutMs)
+        if ((uint32_t)(now - g_lastActivityMs) >= idleTimeoutMs)
         {
             JWPLCDisplay::goIdle();
         }
@@ -409,6 +482,9 @@ static void serviceUserIdleReturn(bool inputConsumed)
 // ---------------------------------------------------------------------------
 // Versiones débiles: sin páginas de sistema registradas no hay combo ni modo sistema.
 bool __attribute__((weak)) jwplcSysScreenAvailable() { return false; }
+// A22: CONFIG estándar. JWPLC_SysScreen aporta la versión fuerte: la arranca y la atiende sin código en el sketch.
+void __attribute__((weak)) jwplcSysScreenAutoService() {}
+bool __attribute__((weak)) jwplcSysScreenAsking() { return false; }
 void __attribute__((weak)) jwplcSysScreenEnter() {}
 void __attribute__((weak)) jwplcSysScreenExit() {}
 bool __attribute__((weak)) jwplcSysScreenInput() { return true; }
@@ -482,11 +558,18 @@ static void serviceSystemCombo()
     }
 }
 
+static bool g_systemFromUser = false; // A22: CONFIG se abrió desde USER (al salir vuelve a esa página)
+
 static void serviceSystemMode(const JWPLC_RTCState *rtc)
 {
     if (jwplcSysScreenInput())
     {
+        // Sale a la vista de origen: USER en la misma página (contador y pestañas intactos) o IDLE.
+        const bool backToUser = g_systemFromUser;
+        g_systemFromUser = false;
         JWPLCDisplay::goIdle();
+        if (backToUser)
+            JWPLCDisplay::enterUserUI();
         return;
     }
     if (!g_systemForceDraw && !jwplcSysScreenNeedsDraw(rtc))
@@ -700,8 +783,64 @@ extern "C" void jwplcRs485ActivityCallback(void)
     }
 }
 
+#if JWPLC_DISPLAY_H >= 240
+static char g_ethIpText[16] = "SIN RED"; // IDLE v3: va bajo los indicadores
+#endif
+// PLC detenido en CONFIG (main.cpp). Débil: el core de la v2 va precompilado y la recibe al cierre de la versión.
+extern "C" uint8_t jwplcPlcState(void) __attribute__((weak));
+static bool plcStopped()
+{
+    return jwplcPlcState != nullptr && jwplcPlcState() == JWPLC_PLC_STOP;
+}
+
+static char g_idleSdNote[16] = ""; // vacío = se ve la IP (v3) o la fecha (v2)
+static JW_SDFault g_loggedSdFault = JW_SD_FAULT_NONE;
+
+// Falla de la microSD: se turna cada 3 s con la IP (v3) o la fecha (v2) y deja un solo evento. Con la tarjeta bien, o sin
+// tarjeta, no sale nada. Solo lee lo que JW_SD ya sabe: no toca la tarjeta.
+static void updateIdleSdNote()
+{
+    const JW_SDFault fault = JWPLC_SD.fault();
+    if (fault != g_loggedSdFault)
+    {
+        g_loggedSdFault = fault;
+        if (fault != JW_SD_FAULT_NONE)
+            JWPLCUIEventLog::logEvent(JWPLC_EVT_SYS_SD_FAULT, JWPLC_EVENT_TRANS_ACTIVE, JWPLC_EVENT_CAT_SYSTEM, JWPLC_EVENT_SEV_WARN, "Falla de la microSD");
+    }
+
+    char note[sizeof(g_idleSdNote)] = "";
+    if ((millis() / 3000U) % 2U != 0)
+    {
+        const char *text = plcStopped() ? "PLC DETENIDO" : JW_SDFormat::running(JWPLC_SD) ? "FORMATEANDO" : JWPLC_SD.faultText();
+        size_t n = 0;
+        for (; *text != '\0' && n < sizeof(note) - 1; ++text)
+        {
+            if ((uint8_t)*text == 0xC3 && (uint8_t)text[1] == 0x91) // Ñ en la fuente GLCD
+            {
+                note[n++] = (char)0xA5;
+                ++text;
+            }
+            else
+                note[n++] = *text;
+        }
+        note[n] = '\0';
+    }
+    if (strcmp(note, g_idleSdNote) == 0)
+        return;
+    strcpy(g_idleSdNote, note);
+    if (g_displayMode == DISPLAY_MODE_IDLE)
+        jwplcSystemForceDisplayRefresh();
+}
+
 static void updateAutomaticEthLed()
 {
+    static uint32_t lastSdNoteMs = 0;
+    if (millis() - lastSdNoteMs >= ETH_LED_AUTO_PERIOD_MS)
+    {
+        lastSdNoteMs = millis();
+        updateIdleSdNote();
+    }
+
     if (!g_ethLedAuto)
     {
         return;
@@ -723,6 +862,19 @@ static void updateAutomaticEthLed()
     {
         const JWPLCIdleScreen::StatusLedState oldEthState = g_ethLedState;
         g_ethLedState = newState;
+
+#if JWPLC_DISPLAY_H >= 240
+        // La IP se lee aquí, fuera del lock de la TFT, solo cuando cambia el estado del enlace.
+        if (newState == JWPLCIdleScreen::STATUS_LED_GREEN)
+        {
+            const IPAddress ip = JWPLC_Ethernet.localIP();
+            snprintf(g_ethIpText, sizeof(g_ethIpText), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+        }
+        else
+        {
+            snprintf(g_ethIpText, sizeof(g_ethIpText), "SIN RED");
+        }
+#endif
 
         if (oldEthState == JWPLCIdleScreen::STATUS_LED_GREEN && newState != JWPLCIdleScreen::STATUS_LED_GREEN)
         {
@@ -801,21 +953,21 @@ namespace JWPLCDisplay
 
         jwplcUIRuntimePrepareEnter();
 
+#if defined(JWPLC_TFT_HAS_FRAME)
+        // v3: pedida desde loop(), la dibuja la tarea del sistema por partes y loop() sigue. Durante setup() esa tarea aún
+        // no corre: se dibuja aquí.
+        if (g_systemRefreshRunning && jwplcFrameOn && xTaskGetCurrentTaskHandle() == loopTaskHandle)
+        {
+            g_userEntryPending = true;
+            jwplcFrameSetPending(drawPendingUserEntry);
+            jwplcSystemForceDisplayRefresh();
+            return;
+        }
+#endif
+
         if (acquireTFTBus(100))
         {
-            JWPLC_TFT.fillScreen(JWPLC_TFT_BLACK);
-
-            jwplcUserDisplayEnterCallback();
-            jwplcUIEnter();
-            jwplcUIPageEnter(jwplcUIRuntimeCurrentPage());
-
-            jwplcUIRuntimeDrawStatic(&JWPLC_TFT);
-            jwplcUIRuntimeDrawDirty(&JWPLC_TFT);
-            jwplcUIOverlayDraw(&JWPLC_TFT, true);
-            jwplcUIRuntimeConsumePageRedrawPending();
-            jwplcUIRuntimeConsumeRefreshRequest();
-
-            g_userRefreshForced = false;
+            drawUserEntry();
             releaseTFTBus();
         }
 
@@ -826,10 +978,10 @@ namespace JWPLCDisplay
     {
         if (!jwplcSysScreenAvailable() || g_displayMode == DISPLAY_MODE_SYSTEM)
             return;
+        g_systemFromUser = (g_displayMode == DISPLAY_MODE_USER);
         if (g_displayMode == DISPLAY_MODE_USER)
         {
-            jwplcUserDisplayExitCallback();
-            jwplcUIExit();
+            leaveUserUI();
         }
         g_displayMode = DISPLAY_MODE_SYSTEM;
         g_userRefreshForced = false;
@@ -848,8 +1000,7 @@ namespace JWPLCDisplay
     {
         if (g_displayMode == DISPLAY_MODE_USER)
         {
-            jwplcUserDisplayExitCallback();
-            jwplcUIExit();
+            leaveUserUI();
         }
         else if (g_displayMode == DISPLAY_MODE_SYSTEM)
         {
@@ -1107,7 +1258,12 @@ extern "C" bool jwplcDisplayBeginCallback(void)
     }
 
     JWPLCIdleScreen::begin(&JWPLC_TFT);
+    JWPLCIdleScreen::setPause(pauseIdleDraw);
+    #if JWPLC_DISPLAY_H >= 240
+    JWPLCIdleScreen::setTitle("JWPLC Basic v3");
+#else
     JWPLCIdleScreen::setTitle("JWPLC Basic");
+#endif
 
     g_tftReady = true;
     g_displayMode = DISPLAY_MODE_IDLE;
@@ -1147,9 +1303,167 @@ extern "C" void jwplcDisplaySetInputForceOverlay(uint8_t forcedMask, uint8_t for
     }
 }
 
+// ---------------------------------------------------------------------------
+// A22 (R3.4.1): luz de la TFT. Atenuación al 50 % del brillo elegido y apagado opcional, contados desde la última
+// tecla, con una transición gradual de 2 s. La primera tecla con la luz atenuada o apagada sólo despierta: se consume
+// hasta soltarla. Sólo la v3 tiene la luz por PWM (IO45); en la v2 la luz queda fija.
+// ---------------------------------------------------------------------------
+namespace
+{
+    constexpr uint32_t BL_FADE_MS = 2000;
+    constexpr uint32_t BL_PWM_HZ = 5000;
+    constexpr uint8_t BL_PWM_BITS = 10;
+
+    uint8_t g_blPercent = 100;
+    uint16_t g_blDimSec = 0;
+    uint16_t g_blOffSec = 0;
+    bool g_blAttached = false;
+    uint32_t g_blDuty = 0;
+    uint32_t g_blLastKeyMs = 0;
+    uint8_t g_blPrevMask = 0;
+
+    enum BacklightLevel : uint8_t
+    {
+        BL_FULL = 0,
+        BL_DIM,
+        BL_OFF
+    };
+    BacklightLevel g_blLevel = BL_FULL;
+
+    uint32_t blDutyFor(BacklightLevel level)
+    {
+        const uint32_t full = ((uint32_t)g_blPercent * ((1u << BL_PWM_BITS) - 1u) + 50u) / 100u;
+        if (level == BL_OFF)
+            return 0;
+        return level == BL_DIM ? full / 2u : full;
+    }
+
+    void blApply(BacklightLevel level, bool fade)
+    {
+#if defined(JWPLC_BASIC_V3) && defined(JWPLC_TFT_BL)
+        if (!g_blAttached)
+        {
+            g_blAttached = ledcAttach(JWPLC_TFT_BL, BL_PWM_HZ, BL_PWM_BITS);
+            g_blDuty = (1u << BL_PWM_BITS) - 1u; // JWPLC_TFT la dejó encendida al 100 %
+            if (g_blAttached)
+                ledcWrite(JWPLC_TFT_BL, g_blDuty);
+        }
+        if (!g_blAttached)
+            return;
+        const uint32_t target = blDutyFor(level);
+        if (target != g_blDuty)
+        {
+            if (fade)
+                ledcFade(JWPLC_TFT_BL, g_blDuty, target, (int)BL_FADE_MS);
+            else
+                ledcWrite(JWPLC_TFT_BL, target);
+            g_blDuty = target;
+        }
+#else
+        (void)fade;
+#endif
+        g_blLevel = level;
+    }
+
+    // true = la tecla sólo despertó la pantalla (no debe llegar a la IDLE, al HMI ni a CONFIG).
+    bool serviceBacklight(uint8_t downMask)
+    {
+        const uint32_t now = millis();
+        const uint8_t edges = (uint8_t)(downMask & (uint8_t)~g_blPrevMask);
+        g_blPrevMask = downMask;
+        if (downMask != 0)
+        {
+            g_blLastKeyMs = now;
+            if (edges != 0 && g_blLevel != BL_FULL)
+            {
+                blApply(BL_FULL, false);
+                JWPLC_Buttons.clearPendingInputUntilRelease();
+                return true;
+            }
+            return false;
+        }
+        const uint32_t idle = now - g_blLastKeyMs;
+        if (g_blOffSec > 0 && idle >= (uint32_t)g_blOffSec * 1000u)
+        {
+            if (g_blLevel != BL_OFF)
+                blApply(BL_OFF, true);
+        }
+        else if (g_blDimSec > 0 && idle >= (uint32_t)g_blDimSec * 1000u)
+        {
+            if (g_blLevel == BL_FULL)
+                blApply(BL_DIM, true);
+        }
+        return false;
+    }
+}
+
+void JWPLC_DisplayClass::setBacklightConfig(uint8_t percent, uint16_t dimSec, uint16_t offSec)
+{
+    g_blPercent = percent < 10 ? 10 : (percent > 100 ? 100 : percent);
+    g_blDimSec = dimSec;
+    g_blOffSec = offSec;
+    g_blLastKeyMs = millis();
+    blApply(BL_FULL, false);
+}
+
+void JWPLC_DisplayClass::setSystemIdleReturn(uint16_t seconds)
+{
+    g_boardIdleSec = seconds;
+}
+
+extern "C" void jwplcDisplayFirstFrameCallback(const JWPLC_IOState *io, const JWPLC_RTCState *rtc)
+{
+    if (!g_tftReady || g_displayMode != DISPLAY_MODE_IDLE)
+    {
+        return; // el sketch ya muestra lo suyo
+    }
+
+    jwplcSysScreenAutoService(); // puede escribir la NVS: antes de tomar el bus
+
+    // La IDLE se dibuja en 4 partes, una por llamada. En la v3 el búfer se envía recién al soltar el bus; en la v2, que
+    // dibuja directo, el panel queda apagado mientras tanto. Así aparece completa de una vez.
+    if (!acquireTFTBus(200))
+    {
+        return;
+    }
+    JWPLC_TFT.setPanelOn(false);
+    for (uint8_t part = 0; part < 4; ++part)
+    {
+        jwplcDisplayRefreshCallback(io, rtc);
+    }
+    JWPLC_TFT.setPanelOn(true);
+    releaseTFTBus();
+}
+
 extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC_RTCState *rtc)
 {
     if (!g_tftReady)
+    {
+        return;
+    }
+
+    // Antes de tomar el bus de la TFT: puede escribir la NVS o reiniciar (cambios guardados en CONFIG).
+    jwplcSysScreenAutoService();
+
+#if defined(JWPLC_TFT_HAS_FRAME)
+    g_systemRefreshRunning = true;
+    if (g_userEntryPending)
+    {
+        drawPendingUserEntry();
+        return;
+    }
+#endif
+
+    // Una pregunta pedida desde fuera (systemAsk) enciende la luz y se abre desde cualquier vista.
+    if (jwplcSysScreenAsking() && jwplcSysScreenAvailable())
+    {
+        g_blLastKeyMs = millis();
+        if (g_blLevel != BL_FULL)
+            blApply(BL_FULL, false);
+        JWPLCDisplay::enterSystem();
+    }
+
+    if (serviceBacklight(readButtonDownMask()))
     {
         return;
     }
@@ -1299,7 +1613,7 @@ extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC
         {
             JWPLCIdleScreen::StatusPanel panel;
             panel.pwr = true;
-            panel.run = g_runLed;
+            panel.run = g_runLed && !plcStopped();
             panel.err = g_errLed;
             memcpy(panel.errCode, g_errCode, sizeof(panel.errCode));
 
@@ -1307,6 +1621,10 @@ extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC
             panel.eth = g_ethLedState;
             memcpy(panel.busCode, g_busDiagnosticCode, sizeof(panel.busCode));
             memcpy(panel.ethCode, g_ethDiagnosticCode, sizeof(panel.ethCode));
+            strcpy(panel.sdNote, g_idleSdNote);
+#if JWPLC_DISPLAY_H >= 240
+            strcpy(panel.ip, g_ethIpText);
+#endif
 
             JWPLCIdleScreen::setStatusPanel(panel);
             JWPLCIdleScreen::draw(io, rtc);
@@ -1529,6 +1847,16 @@ size_t JWPLC_DisplayClass::eventCount() const
 void JWPLC_DisplayClass::clearEvents()
 {
     JWPLCUIEventLog::clear();
+}
+
+bool JWPLC_DisplayClass::eventRecord(size_t index, JWPLC_UIEventRecord &out) const
+{
+    return JWPLCUIEventLog::getRecord(index, out);
+}
+
+const char *JWPLC_DisplayClass::eventLabel(uint16_t code) const
+{
+    return JWPLCUIEventLog::label(code);
 }
 
 namespace JWPLCDisplay

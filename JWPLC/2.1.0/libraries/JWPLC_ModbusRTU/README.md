@@ -659,7 +659,8 @@ Son útiles para implementar watchdogs o fail-safe.
 
 ### Olvidar `task()`
 
-En RTU, `task()` debe ejecutarse frecuentemente.
+En RTU, `task()` debe ejecutarse frecuentemente. El package ya la llama por ti una vez por milisegundo, también
+mientras `setup()` o `loop()` esperan en un `delay()`. Llámala tú si una parte larga del programa no usa `delay()`.
 
 ### Lanzar otra operación cuando el Master está ocupado
 
@@ -696,8 +697,7 @@ Los parámetros deben coincidir.
 
 ### Usar `delay()` para “esperar la respuesta”
 
-En modo ASYNC no hagas eso. Deja que `task()` avance la comunicación y
-consulta `master.done()`.
+El bus avanza durante el `delay()`, pero no sabes si la respuesta ya llegó. Consulta `master.done()`.
 
 ## API avanzada
 

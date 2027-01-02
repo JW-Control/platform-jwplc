@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "jwplc_hardware_config.h"
 #include "esp_err.h"
 #include "esp32-hal-i2c.h"
 #include "freertos/FreeRTOS.h"
@@ -12,7 +13,11 @@
 static constexpr uint8_t  JWPLC_I2C_PORT        = 0;
 static constexpr uint8_t  JWPLC_I2C_DEFAULT_SDA = SDA;
 static constexpr uint8_t  JWPLC_I2C_DEFAULT_SCL = SCL;
+#if defined(JWPLC_I2C_HZ)
+static constexpr uint32_t JWPLC_I2C_DEFAULT_HZ  = JWPLC_I2C_HZ; // v3 (jwplc_hardware_config.h)
+#else
 static constexpr uint32_t JWPLC_I2C_DEFAULT_HZ  = 100000;
+#endif
 static constexpr uint16_t JWPLC_I2C_TIMEOUT_MS  = 50;
 
 static SemaphoreHandle_t g_jwplcI2CMutex = NULL;

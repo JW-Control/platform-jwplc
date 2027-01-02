@@ -13,6 +13,7 @@ extern "C"
 }
 
 #include "JWPLC_TFT_Mirror.h"
+#include "JWPLC_TFT_Frame.h"
 
 // JWPLC_Web la redefine para que el espejo de la pantalla arranque con la
 // TFT y capture desde el primer dibujo. Sin esa librería no se reserva memoria.
@@ -26,7 +27,11 @@ extern "C" bool __attribute__((weak)) jwplcTFTMirrorWanted() { return false; }
 #error "JWPLC_TFT: ST7789_DRIVER requerido"
 #endif
 
-#if TFT_WIDTH != 170 || TFT_HEIGHT != 320
+#if defined(JWPLC_BASIC_V3)
+#if TFT_WIDTH != 240 || TFT_HEIGHT != 320
+#error "JWPLC_TFT: Basic v3 requiere panel fisico 240x320"
+#endif
+#elif TFT_WIDTH != 170 || TFT_HEIGHT != 320
 #error "JWPLC_TFT: H3E.2A requiere panel fisico Basic v2 170x320"
 #endif
 
@@ -63,11 +68,19 @@ namespace
     TFT_eSPI g_backend = TFT_eSPI();
 
     static constexpr uint8_t ACTIVE_ROTATION = 1;
+    static constexpr uint8_t ST7789_CMD_DISPOFF = 0x28;
     static constexpr uint8_t ST7789_CMD_DISPON = 0x29;
+#if defined(JWPLC_BASIC_V3)
+    static constexpr uint16_t NATIVE_WIDTH = 240;
+    static constexpr uint16_t NATIVE_HEIGHT = 320;
+    static constexpr uint16_t LOGICAL_WIDTH = 320;
+    static constexpr uint16_t LOGICAL_HEIGHT = 240;
+#else
     static constexpr uint16_t NATIVE_WIDTH = 170;
     static constexpr uint16_t NATIVE_HEIGHT = 320;
     static constexpr uint16_t LOGICAL_WIDTH = 320;
     static constexpr uint16_t LOGICAL_HEIGHT = 170;
+#endif
 }
 
 // Estado de texto extendido (0.3.0). Se guarda fuera de la clase para no
@@ -98,8 +111,63 @@ const JWPLC_TFTFont JWPLC_FONT_MONO_BOLD_18 = {1, &FreeMonoBold18pt7b};
 const JWPLC_TFTFont JWPLC_FONT_MONO_24 = {1, &FreeMono24pt7b};
 const JWPLC_TFTFont JWPLC_FONT_MONO_BOLD_24 = {1, &FreeMonoBold24pt7b};
 
+#if defined(JWPLC_TFT_HAS_FRAME)
+extern TaskHandle_t loopTaskHandle;
+static std::atomic<void (*)()> g_pendingDraw{nullptr};
+
+void jwplcFrameSetPending(void (*draw)())
+{
+    g_pendingDraw.store(draw, std::memory_order_release);
+}
+#endif
+
 namespace
 {
+    // Candado de dibujo. v2: el bus SPI compartido. v3: el búfer en PSRAM o, si no hay búfer, el bus de la TFT y la
+    // FRAM; en ningún caso el del W5500, así dibujar no detiene la red.
+    bool lockDrawing(uint32_t timeoutMs)
+    {
+#if defined(JWPLC_TFT_HAS_FRAME)
+        if (jwplcFrameOn)
+        {
+            if (g_pendingDraw.load(std::memory_order_acquire) != nullptr && xTaskGetCurrentTaskHandle() == loopTaskHandle)
+            {
+                void (*draw)() = g_pendingDraw.exchange(nullptr);
+                if (draw != nullptr)
+                {
+                    draw();
+                }
+            }
+            return jwplcFrameLock(timeoutMs);
+        }
+        if (!jwplcPanelSPI_acquire(timeoutMs))
+        {
+            return false;
+        }
+#else
+        if (!jwplcSPI_acquire(timeoutMs))
+        {
+            return false;
+        }
+#endif
+        jwplcSPI_prepareForTFT();
+        return true;
+    }
+
+    void unlockDrawing()
+    {
+#if defined(JWPLC_TFT_HAS_FRAME)
+        if (jwplcFrameOn)
+        {
+            jwplcFrameUnlock();
+            return;
+        }
+        jwplcPanelSPI_release();
+#else
+        jwplcSPI_release();
+#endif
+    }
+
     const JWPLC_TFTFont *g_font = &JWPLC_FONT_GLCD;
     // 0.4.0: recorte activo. Fuera de la clase para no tocar su layout (ABI).
     bool g_clipActive = false;
@@ -148,17 +216,23 @@ bool JWPLC_TFTClass::begin(uint32_t timeoutMs)
         return false;
     }
 
+#if defined(JWPLC_BASIC_V3)
+    // v3: la TFT va en el bus SPI3 (compartido con la FRAM), no en el del W5500.
+    JWPLC_SPI_PANEL.begin(
+        JWPLC_PANEL_SPI_SCK,
+        JWPLC_PANEL_SPI_MISO,
+        JWPLC_PANEL_SPI_MOSI);
+#else
     SPI.begin(
         JWPLC_SPI_SCK,
         JWPLC_SPI_MISO,
         JWPLC_SPI_MOSI);
+#endif
 
-    if (!jwplcSPI_acquire(timeoutMs))
+    if (!lockDrawing(timeoutMs))
     {
         return false;
     }
-
-    jwplcSPI_prepareForTFT();
 
     if (jwplcTFTMirrorWanted())
     {
@@ -170,16 +244,41 @@ bool JWPLC_TFTClass::begin(uint32_t timeoutMs)
     g_backend.writecommand(ST7789_CMD_DISPON);
     delay(120);
 
+#if defined(JWPLC_BASIC_V3)
+    // v3: la luz de la pantalla tiene control (IO45 -> AO6604). La enciende la tarea del búfer después del primer envío, así
+    // no se ve nada hasta tener una imagen. IO45 es pin de arranque: el hardware lo deja en bajo al encender.
+    pinMode(JWPLC_TFT_BL, OUTPUT);
+    digitalWrite(JWPLC_TFT_BL, LOW);
+#endif
+
     syncTextState();
     syncCursorState();
 
-    jwplcSPI_release();
+    unlockDrawing();
+
+#if defined(JWPLC_TFT_HAS_FRAME)
+    // El panel ya está iniciado y en negro, igual que el búfer recién reservado.
+    if (!jwplcFrameStart(LOGICAL_WIDTH, LOGICAL_HEIGHT))
+    {
+        digitalWrite(JWPLC_TFT_BL, HIGH); // sin búfer se dibuja directo
+    }
+#endif
 
     _ready =
         g_backend.width() == LOGICAL_WIDTH &&
         g_backend.height() == LOGICAL_HEIGHT;
 
     return _ready;
+}
+
+void JWPLC_TFTClass::setPanelOn(bool on)
+{
+    // Con búfer (v3) no hace falta: la imagen sale completa al soltar el bus.
+    if (acquireForOperation(200))
+    {
+        g_backend.writecommand(on ? ST7789_CMD_DISPON : ST7789_CMD_DISPOFF);
+        releaseAfterOperation();
+    }
 }
 
 bool JWPLC_TFTClass::isReady() const
@@ -189,13 +288,21 @@ bool JWPLC_TFTClass::isReady() const
 
 JWPLC_TFTPanel JWPLC_TFTClass::panel() const
 {
+#if defined(JWPLC_BASIC_V3)
+    return JWPLC_TFTPanel::BASIC_V3_ST7789_240X320_RESERVED;
+#else
     return JWPLC_TFTPanel::BASIC_V2_ST7789_170X320;
+#endif
 }
 
 JWPLC_TFTPanelInfo JWPLC_TFTClass::panelInfo() const
 {
     return {
+#if defined(JWPLC_BASIC_V3)
+        "JWPLC Basic v3 ST7789 240x320",
+#else
         "JWPLC Basic v2 ST7789 170x320",
+#endif
         NATIVE_WIDTH,
         NATIVE_HEIGHT,
         LOGICAL_WIDTH,
@@ -244,12 +351,11 @@ bool JWPLC_TFTClass::beginBatch(uint32_t timeoutMs)
 
     // Otra tarea tiene el batch: no se permite adoptar su transaccion.
     // Esperar el mutex SPI real respeta timeoutMs (0 = no esperar).
-    if (!jwplcSPI_acquire(timeoutMs))
+    if (!lockDrawing(timeoutMs))
     {
         return false;
     }
 
-    jwplcSPI_prepareForTFT();
     g_backend.startWrite();
 
     g_batchDepth = 1;
@@ -282,7 +388,7 @@ void JWPLC_TFTClass::endBatch()
     g_batchDepth = 0;
     g_backend.endWrite();
     _batchOwner.store(nullptr, std::memory_order_release);
-    jwplcSPI_release();
+    unlockDrawing();
 }
 
 bool JWPLC_TFTClass::batchActive() const
@@ -305,12 +411,11 @@ bool JWPLC_TFTClass::acquireForOperation(uint32_t timeoutMs)
     }
 
     // Batch de otra tarea: esperar el mutex, nunca saltarselo.
-    if (!jwplcSPI_acquire(timeoutMs))
+    if (!lockDrawing(timeoutMs))
     {
         return false;
     }
 
-    jwplcSPI_prepareForTFT();
     g_backend.startWrite();
     return true;
 }
@@ -324,7 +429,7 @@ void JWPLC_TFTClass::releaseAfterOperation()
     }
 
     g_backend.endWrite();
-    jwplcSPI_release();
+    unlockDrawing();
 }
 
 bool JWPLC_TFTClass::fillScreen(

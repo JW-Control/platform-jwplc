@@ -2,6 +2,7 @@
 #define JWPLC_IDLESCREEN_H
 
 #include <Arduino.h>
+#include "JWPLC_Display_Geometry.h"
 
 class JWPLC_TFTClass;
 
@@ -33,6 +34,12 @@ namespace JWPLCIdleScreen
         StatusLedState eth = STATUS_LED_DISABLED;
         char busCode[4] = {'-', '-', '-', '\0'};
         char ethCode[4] = {'-', '-', '-', '\0'};
+        // Las arma JWPLC_Display fuera del lock de la TFT; la pantalla solo las dibuja si cambian. El aviso de la microSD
+        // ocupa por turnos el sitio de la IP (v3) o el de la fecha (v2).
+        char sdNote[16] = {'\0'};
+#if JWPLC_DISPLAY_H >= 240
+        char ip[16] = {'\0'};
+#endif
     };
 
     void begin(JWPLC_TFTClass *display);
@@ -41,6 +48,8 @@ namespace JWPLCIdleScreen
     const StatusPanel &statusPanel();
 
     void forceFullRedraw();
+    // Pausa entre tramos de un dibujo largo: suelta y retoma el bus. Devuelve false si ya no se está en la IDLE.
+    void setPause(bool (*pause)());
     void draw(const JWPLC_IOState *io, const JWPLC_RTCState *rtc);
 
     // Overlay de entradas forzadas por el debugger (bit i = I0_i).

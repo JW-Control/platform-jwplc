@@ -16,6 +16,7 @@
 */
 //#include <limits.h>
 #include "wiring_private.h"
+#include "jwplc_pin_guard.h"
 #include "pins_arduino.h"
 #include "esp_cpu.h"
 
@@ -28,6 +29,7 @@
 
 // max timeout is 27 seconds at 160MHz clock and 54 seconds at 80MHz clock
 unsigned long pulseIn(uint8_t pin, uint8_t state, unsigned long timeout) {
+  JWPLC_PIN_REJECT(pin, "pulseIn()", 0);
   const uint32_t max_timeout_us = clockCyclesToMicroseconds(UINT_MAX);
   if (timeout > max_timeout_us) {
     timeout = max_timeout_us;

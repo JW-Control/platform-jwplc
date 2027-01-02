@@ -14,15 +14,22 @@ const out = path.join(os.tmpdir(), `jwrec-host-${process.pid}${process.platform 
 const files = [
   path.join(here, 'rec_protocol_host_test.cpp'),
   path.join(src, 'rec_protocol.cpp'),
+  path.join(src, 'rec_http.cpp'),
   path.join(src, 'rec_sha256.cpp'),
 ];
 const base = ['-std=gnu++17', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-o', out, ...files];
 // MinGW no trae los runtimes de ASan/UBSan: allí se compila sin ellos.
 const sanitize = process.platform === 'win32' ? [] : ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'];
 
+const sysConfig = path.join(here, '..', '..', '..', 'JWPLC', '2.1.0', 'libraries', 'JWPLC_SysConfig', 'src');
+const ota = ['-std=gnu++17', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-I', sysConfig, '-o', out,
+  path.join(here, 'rec_ota_host_test.cpp'), path.join(src, 'rec_ota.cpp')];
+
 try {
-  execFileSync('g++', [...sanitize, ...base], { stdio: 'inherit' });
-  execFileSync(out, [], { stdio: 'inherit' });
+  for (const args of [base, ota]) {
+    execFileSync('g++', [...sanitize, ...args], { stdio: 'inherit' });
+    execFileSync(out, [], { stdio: 'inherit' });
+  }
 } catch (err) {
   process.exitCode = 1;
 } finally {

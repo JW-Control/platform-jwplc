@@ -317,9 +317,9 @@ void editAdmin()
 
 void nameDone(const char t[])
 {
-    core.draft = core.engine.program();
-    strncpy(core.draft.name, t[0] ? t : "Sin nombre", NAME_LEN - 1);
-    core.draft.name[NAME_LEN - 1] = 0;
+    core.draft() = core.engine.program();
+    strncpy(core.draft().name, t[0] ? t : "Sin nombre", NAME_LEN - 1);
+    core.draft().name[NAME_LEN - 1] = 0;
     runCommand(CMD_APPLY_DRAFT);
 }
 
@@ -342,7 +342,7 @@ void blkRow(uint16_t i, JWPLC_UIRow r)
     }
     else if (ti && ti->p1Kind == PK_COUNT)
     {
-        snprintf(t, sizeof(t), "%ld/%ld", (long)core.engine.count((uint8_t)i), (long)b.p1);
+        snprintf(t, sizeof(t), "%ld/%ld", (long)core.engine.count(i), (long)b.p1);
     }
     else if (ti && ti->p1Kind == PK_CLOCK)
     {
@@ -357,7 +357,7 @@ void blkRow(uint16_t i, JWPLC_UIRow r)
     }
     if (core.mode == MODE_RUN)
     {
-        strncat(t, core.engine.blockOut((uint8_t)i) ? "  [1]" : "  [0]", sizeof(t) - strlen(t) - 1);
+        strncat(t, core.engine.blockOut(i) ? "  [1]" : "  [0]", sizeof(t) - strlen(t) - 1);
     }
     r.right(t);
 }
@@ -371,8 +371,8 @@ void resourcesInfo()
     {
         q += p.q[i] != SRC_OPEN;
     }
-    snprintf(msg, sizeof(msg), "%u/%u bloques, %u/8 Q. Imagen %u B.", p.count, MAX_BLOCKS, q,
-             (unsigned)sizeof(Program));
+    snprintf(msg, sizeof(msg), "%u/%u bloques, %u/8 Q. Ocupa %u de %u B.", p.count, MAX_BLOCKS, q,
+             (unsigned)encodeProgram(p, nullptr, 0), (unsigned)Store::programCapacity());
     info("Recursos", msg);
 }
 
@@ -427,16 +427,26 @@ void openProgramMenu()
 namespace
 {
 // Cada fila es (bloque, parámetro 1 o 2) de un bloque con "+".
-uint8_t g_parBlock[MAX_BLOCKS * 2];
-uint8_t g_parWhich[MAX_BLOCKS * 2];
-uint8_t g_parCount = 0;
-uint8_t g_parEdit = 0;
+uint16_t *g_par = nullptr; // bloque * 2 + (1 si es el parámetro 2)
+uint16_t g_parCount = 0;
+uint16_t g_parEdit = 0;
+
+uint16_t parBlock(uint16_t i) { return g_par[i] >> 1; }
+uint8_t parWhich(uint16_t i) { return (g_par[i] & 1) ? 2 : 1; }
 
 void buildParams()
 {
     g_parCount = 0;
+    if (g_par == nullptr)
+    {
+        g_par = (uint16_t *)bigAlloc(MAX_BLOCKS * 2 * sizeof(uint16_t));
+        if (g_par == nullptr)
+        {
+            return;
+        }
+    }
     const Program &p = core.engine.program();
-    for (uint8_t b = 0; b < p.count; b++)
+    for (uint16_t b = 0; b < p.count; b++)
     {
         const TypeInfo *ti = typeInfo(p.blocks[b].type);
         if (!ti || !(p.blocks[b].flags & BF_PARAM))
@@ -445,13 +455,11 @@ void buildParams()
         }
         if (ti->p1Kind != PK_NONE)
         {
-            g_parBlock[g_parCount] = b;
-            g_parWhich[g_parCount++] = 1;
+            g_par[g_parCount++] = (uint16_t)(b * 2);
         }
         if (ti->p2Kind != PK_NONE)
         {
-            g_parBlock[g_parCount] = b;
-            g_parWhich[g_parCount++] = 2;
+            g_par[g_parCount++] = (uint16_t)(b * 2 + 1);
         }
     }
 }
@@ -480,16 +488,16 @@ void paramValueText(const Block &b, uint8_t which, char out[], size_t size)
 void parRow(uint16_t i, JWPLC_UIRow r)
 {
     const Program &p = core.engine.program();
-    const uint8_t b = g_parBlock[i];
+    const uint16_t b = parBlock(i);
     const Block &blk = p.blocks[b];
     const TypeInfo *ti = typeInfo(blk.type);
     char l[24];
-    snprintf(l, sizeof(l), "B%02u %s %s", b + 1, ti->name, g_parWhich[i] == 1 ? ti->p1Name : ti->p2Name);
+    snprintf(l, sizeof(l), "B%02u %s %s", b + 1, ti->name, parWhich(i) == 1 ? ti->p1Name : ti->p2Name);
     r.left(l);
     char v[16];
-    paramValueText(blk, g_parWhich[i], v, sizeof(v));
+    paramValueText(blk, parWhich(i), v, sizeof(v));
     char t[32];
-    if (core.mode == MODE_RUN && g_parWhich[i] == 1 && ti->p1Kind == PK_TIME)
+    if (core.mode == MODE_RUN && parWhich(i) == 1 && ti->p1Kind == PK_TIME)
     {
         // Valor actual, como "Ta" del LOGO!.
         const uint32_t ms = core.engine.elapsedMs(b, millis());
@@ -508,11 +516,11 @@ void parRow(uint16_t i, JWPLC_UIRow r)
 
 void parDone(int32_t v)
 {
-    const uint8_t i = g_parEdit;
-    const uint8_t b = g_parBlock[i];
+    const uint16_t i = g_parEdit;
+    const uint16_t b = parBlock(i);
     const Block &blk = core.engine.program().blocks[b];
     const TypeInfo *ti = typeInfo(blk.type);
-    const uint8_t kind = g_parWhich[i] == 1 ? ti->p1Kind : ti->p2Kind;
+    const uint8_t kind = parWhich(i) == 1 ? ti->p1Kind : ti->p2Kind;
     if (kind == PK_CLOCK)
     {
         v = (v / 100) * 60 + (v % 100); // HHMM -> minutos
@@ -528,22 +536,22 @@ void parDone(int32_t v)
     CommandArgs a;
     memset(&a, 0, sizeof(a));
     a.block = b;
-    a.p1 = g_parWhich[i] == 1 ? v : blk.p1;
-    a.p2 = g_parWhich[i] == 2 ? v : blk.p2;
+    a.p1 = parWhich(i) == 1 ? v : blk.p1;
+    a.p2 = parWhich(i) == 2 ? v : blk.p2;
     a.aux = blk.aux;
     runCommand(CMD_SET_PARAM, a, [](bool) { refreshList(); });
 }
 
 void parOk(uint16_t i)
 {
-    g_parEdit = (uint8_t)i;
-    const uint8_t b = g_parBlock[i];
+    g_parEdit = i;
+    const uint16_t b = parBlock(i);
     const Block &blk = core.engine.program().blocks[b];
     const TypeInfo *ti = typeInfo(blk.type);
-    const uint8_t kind = g_parWhich[i] == 1 ? ti->p1Kind : ti->p2Kind;
-    const int32_t v = g_parWhich[i] == 1 ? blk.p1 : blk.p2;
+    const uint8_t kind = parWhich(i) == 1 ? ti->p1Kind : ti->p2Kind;
+    const int32_t v = parWhich(i) == 1 ? blk.p1 : blk.p2;
     static char title[32];
-    snprintf(title, sizeof(title), "B%02u %s %s", b + 1, ti->name, g_parWhich[i] == 1 ? ti->p1Name : ti->p2Name);
+    snprintf(title, sizeof(title), "B%02u %s %s", b + 1, ti->name, parWhich(i) == 1 ? ti->p1Name : ti->p2Name);
     if (kind == PK_TIME)
     {
         static const char *const U[3] = {"s", "m", "h"};
@@ -993,6 +1001,16 @@ void openNetMenu()
 
 namespace
 {
+uint16_t alarmCount()
+{
+    uint16_t n = 0;
+    for (uint16_t b = 0; b < core.engine.blockCount(); b++)
+    {
+        n += core.engine.alarm(b);
+    }
+    return n;
+}
+
 const char *const DIAG_ROWS[] = {"Resumen", "Eventos", "Avisos activos", "Prueba de salidas Q", "Simular entradas I",
                                  "Borrar eventos"};
 uint16_t diagCount() { return 6; }
@@ -1007,12 +1025,7 @@ void diagRow(uint16_t i, JWPLC_UIRow r)
     }
     else if (i == 2)
     {
-        uint8_t n = 0;
-        const uint64_t a = core.engine.alarms();
-        for (uint8_t b = 0; b < MAX_BLOCKS; b++)
-        {
-            n += (a >> b) & 1;
-        }
+        const uint16_t n = alarmCount();
         snprintf(t, sizeof(t), "%u", n);
         r.right(t);
     }
@@ -1120,29 +1133,22 @@ void evRow(uint16_t i, JWPLC_UIRow r)
 }
 
 // Avisos activos
-uint8_t g_alarmList[MAX_BLOCKS];
-uint8_t g_alarmCount = 0;
-void buildAlarms()
-{
-    g_alarmCount = 0;
-    const uint64_t a = core.engine.alarms();
-    for (uint8_t b = 0; b < MAX_BLOCKS; b++)
-    {
-        if ((a >> b) & 1)
-        {
-            g_alarmList[g_alarmCount++] = b;
-        }
-    }
-}
-uint16_t alCount()
-{
-    buildAlarms();
-    return g_alarmCount;
-}
+uint16_t alCount() { return alarmCount(); }
 void alRow(uint16_t i, JWPLC_UIRow r)
 {
     const Program &p = core.engine.program();
-    const uint8_t b = g_alarmList[i];
+    uint16_t b = 0; // el aviso activo número i
+    for (uint16_t left = i; b < p.count; b++)
+    {
+        if (core.engine.alarm(b) && left-- == 0)
+        {
+            break;
+        }
+    }
+    if (b >= p.count)
+    {
+        return; // se apagó mientras se dibujaba
+    }
     r.left(p.texts[p.blocks[b].aux & 7]);
     static const char *const SEV[3] = {"info", "aviso", "critico"};
     char t[20];

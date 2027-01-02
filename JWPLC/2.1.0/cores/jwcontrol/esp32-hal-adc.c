@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "esp32-hal-adc.h"
+#include "jwplc_pin_guard.h"
 
 #if SOC_ADC_SUPPORTED
 #include "esp32-hal.h"
@@ -293,6 +294,7 @@ void __analogReadResolution(uint8_t bits) {
 }
 
 uint16_t __analogRead(uint8_t pin) {
+  JWPLC_BUS_PIN_CHECK(pin, ESP32_BUS_TYPE_ADC_ONESHOT, -1, "analogRead()", 0);
   int value = 0;
   adc_channel_t channel;
   adc_unit_t adc_unit;
@@ -318,6 +320,7 @@ uint16_t __analogRead(uint8_t pin) {
 }
 
 uint32_t __analogReadMilliVolts(uint8_t pin) {
+  JWPLC_BUS_PIN_CHECK(pin, ESP32_BUS_TYPE_ADC_ONESHOT, -1, "analogReadMilliVolts()", 0);
   int value = 0;
   adc_channel_t channel;
   adc_unit_t adc_unit;

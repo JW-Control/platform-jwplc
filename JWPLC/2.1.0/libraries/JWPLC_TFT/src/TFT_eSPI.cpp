@@ -27,7 +27,7 @@
 
 #if defined (ESP32)
   #if defined(CONFIG_IDF_TARGET_ESP32S3)
-    #include "Processors/TFT_eSPI_ESP32_S3.c" // Tested with SPI and 8-bit parallel
+    #include "Processors/TFT_eSPI_ESP32_S3.inc" // JWPLC: .inc (placa v3, A22)
   #elif defined(CONFIG_IDF_TARGET_ESP32C3)
     #include "Processors/TFT_eSPI_ESP32_C3.c" // Tested with SPI (8-bit parallel will probably work too!)
   #else
@@ -82,6 +82,9 @@
 ** Description:             Start SPI transaction for writes and select TFT
 ***************************************************************************************/
 inline void TFT_eSPI::begin_tft_write(void){
+#if defined (JWPLC_TFT_HAS_FRAME)
+  if (jwplcFrameOn) return; // v3: se dibuja en PSRAM, el bus lo toma la tarea de envío
+#endif
   if (locked) {
     locked = false; // Flag to show SPI access now unlocked
 #if defined (SPI_HAS_TRANSACTION) && defined (SUPPORT_TRANSACTIONS) && !defined(TFT_PARALLEL_8_BIT) && !defined(RP2040_PIO_INTERFACE)
@@ -94,6 +97,9 @@ inline void TFT_eSPI::begin_tft_write(void){
 
 // Non-inlined version to permit override
 void TFT_eSPI::begin_nin_write(void){
+#if defined (JWPLC_TFT_HAS_FRAME)
+  if (jwplcFrameOn) return; // v3: se dibuja en PSRAM, el bus lo toma la tarea de envío
+#endif
   if (locked) {
     locked = false; // Flag to show SPI access now unlocked
 #if defined (SPI_HAS_TRANSACTION) && defined (SUPPORT_TRANSACTIONS) && !defined(TFT_PARALLEL_8_BIT) && !defined(RP2040_PIO_INTERFACE)
@@ -3220,7 +3226,13 @@ void TFT_eSPI::drawChar(int32_t x, int32_t y, uint16_t c, uint32_t color, uint32
   bool fillbg = (bg != color);
   bool clip = xd < _vpX || xd + 6  * textsize >= _vpW || yd < _vpY || yd + 8 * textsize >= _vpH;
 
-  if ((size==1) && fillbg && !clip) {
+#if defined (JWPLC_TFT_HAS_FRAME)
+  const bool byRow = jwplcFrameOn; // v3: el tamaño 1 también va por filas enteras
+#else
+  const bool byRow = false;
+#endif
+
+  if ((size==1) && fillbg && !clip && !byRow) {
     uint8_t column[6];
     uint8_t mask = 0x1;
     begin_tft_write();
@@ -3239,6 +3251,60 @@ void TFT_eSPI::drawChar(int32_t x, int32_t y, uint16_t c, uint32_t color, uint32
       tft_Write_16(bg);
     }
 
+    end_tft_write();
+  }
+  // JWPLC (A22): texto ×2 o mayor con fondo en una sola ventana. El original manda un fillRect por punto de la fuente
+  // (48 ventanas por carácter); los píxeles son los mismos.
+  else if ((size > 1 || byRow) && fillbg && xd >= _vpX && yd >= _vpY && xd + 6 * size <= _vpW && yd + 8 * size <= _vpH) {
+    uint8_t column[6];
+    for (int8_t i = 0; i < 5; i++ ) column[i] = pgm_read_byte(&font[0] + (c * 5) + i);
+    column[5] = 0;
+
+    begin_tft_write();
+    setWindow(xd, yd, xd + 6 * size - 1, yd + 8 * size - 1);
+#if defined (JWPLC_TFT_HAS_FRAME)
+    // v3: la línea se arma en RAM interna y pasa entera a la PSRAM, una vez por fila.
+    const bool queued = jwplcFrameOn && jwplcFrameGlyph(xd, yd, 6, 8, size, &font[0] + (c * 5), true, color, bg);
+    if (queued && !jwplcMirrorOn) {
+      end_tft_write();
+      return;
+    }
+    if (jwplcFrameOn && size <= 8) {
+      uint16_t row[48];
+      const uint16_t fg16 = _swapBytes ? (uint16_t)color : (uint16_t)(color << 8 | (color & 0xFFFF) >> 8);
+      const uint16_t bg16 = _swapBytes ? (uint16_t)bg : (uint16_t)(bg << 8 | (bg & 0xFFFF) >> 8);
+      for (int8_t j = 0; j < 8; j++) {
+        uint16_t *p = row;
+        for (int8_t k = 0; k < 6; k++) {
+          const uint16_t v = (column[k] >> j) & 0x1 ? fg16 : bg16;
+          for (uint8_t r = 0; r < size; r++) *p++ = v;
+        }
+        for (uint8_t r = 0; r < size; r++) {
+          if (queued) jwplcMirrorPixels(row, 6 * size, _swapBytes);
+          else pushPixels(row, 6 * size);
+        }
+      }
+      end_tft_write();
+      return;
+    }
+#endif
+    // Tramos seguidos del mismo color, también de una línea a la siguiente.
+    bool runOn = column[0] & 0x1;
+    uint32_t runLen = 0;
+    for (int8_t j = 0; j < 8; j++) {
+      for (uint8_t r = 0; r < size; r++) {
+        for (int8_t k = 0; k < 6; k++) {
+          const bool on = (column[k] >> j) & 0x1;
+          if (on != runOn) {
+            pushBlock(runOn ? color : bg, runLen);
+            runOn = on;
+            runLen = 0;
+          }
+          runLen += size;
+        }
+      }
+    }
+    pushBlock(runOn ? color : bg, runLen);
     end_tft_write();
   }
   else {
@@ -5332,6 +5398,31 @@ int16_t TFT_eSPI::drawChar(uint16_t uniCode, int32_t x, int32_t y, uint8_t font)
       setWindow(xd, yd, xd + width - 1, yd + height - 1);
 
       uint8_t mask;
+#if defined (JWPLC_TFT_HAS_FRAME)
+      // v3: igual que en la fuente clásica, una fila entera por vez.
+      const bool queued = jwplcFrameOn && jwplcFrameGlyph(xd, yd, width, height, 1, (const uint8_t *)flash_address, false,
+                                                          textcolor, textbgcolor);
+      if (queued && !jwplcMirrorOn) {
+        end_tft_write();
+        return width * textsize;
+      }
+      if (jwplcFrameOn && width <= 32) {
+        uint16_t row[32];
+        const uint16_t fg16 = _swapBytes ? textcolor : (uint16_t)(textcolor << 8 | textcolor >> 8);
+        const uint16_t bg16 = _swapBytes ? textbgcolor : (uint16_t)(textbgcolor << 8 | textbgcolor >> 8);
+        for (int32_t i = 0; i < height; i++) {
+          for (int32_t n = 0; n < width; n++) {
+            const int32_t k = n >> 3;
+            const uint8_t bits = k < w ? pgm_read_byte((uint8_t *)(flash_address + w * i + k)) : 0;
+            row[n] = bits & (0x80 >> (n & 7)) ? fg16 : bg16;
+          }
+          if (queued) jwplcMirrorPixels(row, width, _swapBytes);
+          else pushPixels(row, width);
+        }
+        end_tft_write();
+        return width * textsize;
+      }
+#endif
       for (int32_t i = 0; i < height; i++) {
         pX = width;
         for (int32_t k = 0; k < w; k++) {

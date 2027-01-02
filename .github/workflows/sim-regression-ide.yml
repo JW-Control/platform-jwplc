@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: 2026 JW Control
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Gate SIM_REGRESSION con el JWPLC IDE (jwplc-ide), copia del workflow
+# reutilizable de jwplc-ide/.github/workflows/sim-regression.yml.
+# Vive aquí porque jwplc-ide es privado y un repo público (platform-jwplc) no
+# puede llamar workflows de un repo privado (28/12/2026). El IDE se descarga
+# con el secreto JWPLC_IDE_TOKEN (token de solo lectura, Contents: read).
+# Compila y simula el árbol del package del commit que llama: paridad (core,
+# headers, autoload), matriz de ejemplos con sus pruebas y pruebas de la CLI.
+# Los informes que se suben solo tienen resultados, no código del IDE.
+name: SIM_REGRESSION
+
+on:
+  workflow_call:
+    inputs:
+      sim_ref:
+        description: "Commit de jwplc-ide que se usa."
+        type: string
+        required: true
+    secrets:
+      ide_token:
+        description: "Token de solo lectura de JW-Control/jwplc-ide."
+        required: true
+    outputs:
+      result:
+        description: "PASS o FAIL"
+        value: ${{ jobs.sim-regression.outputs.result }}
+
+permissions:
+  contents: read
+
+jobs:
+  sim-regression:
+    name: SIM_REGRESSION (JWPLC IDE)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      result: ${{ steps.verdict.outputs.result }}
+    steps:
+      - name: JWPLC IDE
+        uses: actions/checkout@v4
+        with:
+          repository: JW-Control/jwplc-ide
+          ref: ${{ inputs.sim_ref }}
+          path: jwplc-sim
+          token: ${{ secrets.ide_token }}
+          persist-credentials: false
+
+      - name: Árbol del package
+        uses: actions/checkout@v4
+        with:
+          repository: JW-Control/platform-jwplc
+          ref: ${{ github.sha }}
+          path: platform
+          sparse-checkout: |
+            JWPLC/2.1.0
+            tools/build-speed-benchmark/sketches
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Caché de dependencias del simulador
+        uses: actions/cache@v4
+        with:
+          path: jwplc-sim/.jwsim/third_party
+          key: jwsim-tp-${{ hashFiles('jwplc-sim/third_party/sources.json') }}
+
+      - name: Paridad del árbol (core, headers, autoload)
+        id: parity
+        continue-on-error: true
+        run: node jwplc-sim/cli/jwsim-cli.mjs parity --package platform --report jwplc-sim/build/gates/sim-regression-parity.json
+
+      - name: Matriz de ejemplos (compila, corre, pasa su prueba)
+        id: matrix
+        continue-on-error: true
+        run: node jwplc-sim/cli/jwsim-cli.mjs matrix --package platform --report jwplc-sim/build/gates/sim-regression-matrix.json
+
+      - name: Pruebas de la CLI contra el árbol
+        id: cli
+        continue-on-error: true
+        run: node jwplc-sim/cli/jwsim-cli.mjs test jwplc-sim/tests/cli/pass --package platform
+
+      - name: Resumen
+        if: ${{ always() }}
+        run: |
+          {
+            echo "## SIM_REGRESSION"
+            echo
+            echo "| Paso | Resultado |"
+            echo "|---|---|"
+            echo "| Paridad | ${{ steps.parity.outcome }} |"
+            echo "| Matriz de ejemplos | ${{ steps.matrix.outcome }} |"
+            echo "| Pruebas de la CLI | ${{ steps.cli.outcome }} |"
+            echo
+            cat jwplc-sim/build/gates/examples-matrix-native.md 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Informes
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim-regression
+          # Solo informes (JSON y Markdown): este repo es público y el IDE no.
+          path: |
+            jwplc-sim/build/gates/*.json
+            jwplc-sim/build/gates/*.md
+
+      - name: Veredicto
+        id: verdict
+        if: ${{ always() }}
+        run: |
+          if [ "${{ steps.parity.outcome }}" = success ] && [ "${{ steps.matrix.outcome }}" = success ] && [ "${{ steps.cli.outcome }}" = success ]; then
+            echo "result=PASS" >> "$GITHUB_OUTPUT"
+            echo "SIM_REGRESSION=PASS"
+          else
+            echo "result=FAIL" >> "$GITHUB_OUTPUT"
+            echo "SIM_REGRESSION=FAIL"
+            exit 1
+          fi

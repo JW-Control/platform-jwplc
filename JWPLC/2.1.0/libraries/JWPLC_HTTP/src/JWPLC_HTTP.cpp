@@ -399,7 +399,7 @@ bool JWPLC_HTTPClass::start(const char url[], const char method[], const char bo
     s->phase = ST_PENDING;
     s->give();
     if (s->task == nullptr)
-        xTaskCreatePinnedToCore(httpTask, "jwplc_http", 8192, s, 1, &s->task, tskNO_AFFINITY);
+        xTaskCreatePinnedToCore(httpTask, "jwplc_http", 8192, s, 1, &s->task, JWPLC_NETWORK_CORE);
     xTaskNotifyGive(s->task);
     return true;
 }

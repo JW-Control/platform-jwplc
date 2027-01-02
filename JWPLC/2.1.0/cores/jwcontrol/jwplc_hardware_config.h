@@ -20,6 +20,51 @@
 
 
 // =====================================================
+// JWPLC Basic v3 (ESP32-S3-WROOM-1U-N16R2), A22
+// =====================================================
+// Pines de ALTIUM/v3.0.0 (PCB_Top, PCB_Bottom, PCB_Buttons). Se fijan aquí, antes de
+// los valores por defecto de la v2. El resto (E/S del TCA6424A) es igual a la v2.
+#if defined(JWPLC_BASIC_V3)
+#define JWPLC_BUZZER_PIN    7    // BUZZER -> MOSFET de la botonera (activo en alto)
+#define JWPLC_BTN_ROW0_PIN  5    // DO1: BTN_LEFT, BTN_UP, BTN_RIGHT
+#define JWPLC_BTN_ROW1_PIN  6    // DO2: BTN_ESC,  BTN_OK, BTN_DOWN
+#define JWPLC_BTN_COL0_PIN  4    // DI1 (pull-down en la botonera)
+#define JWPLC_BTN_COL1_PIN  2    // DI2
+#define JWPLC_BTN_COL2_PIN  1    // DI3
+#define JWPLC_SD_DETECT_PIN 3    // SD-DETECT (sin eFuse de JTAG)
+#define JWPLC_SD_USES_SDMMC 1    // microSD por SDMMC 1 bit (CLK16, CMD17, D0 18)
+#define JWPLC_SD_CS         255  // sin CS: la microSD de la v3 no va por SPI
+#define JWPLC_ETH_INT_PIN   15
+#define JWPLC_ETH_RST_PIN   10   // RESET del W5500: el core da un solo pulso al arrancar (peripherals_init).
+                                 // No se pasa a JWPLC_Ethernet: este resetea en cada reintento (cada 5 s) y
+                                 // mira el enlace a los 80 ms, antes de que el PHY negocie (~2 s).
+#define JWPLC_RS485_RX_PIN  47   // UART2 -> THVD1426 (auto-dirección)
+#define JWPLC_RS485_TX_PIN  48
+#define JWPLC_I2C_SDA_PIN   8
+#define JWPLC_I2C_SCL_PIN   9
+#define JWPLC_TCA_RST_PIN   21
+#define JWPLC_TCA_INT_PIN   42   // baja cuando cambia una entrada: despierta la tarea jwplcDI (jwplc_peripherals.cpp)
+#ifndef JWPLC_I2C_HZ
+#define JWPLC_I2C_HZ        400000  // TCA6424A, DS3232M y ADS1115 (por ISO1541) admiten 400 kHz
+#endif
+#define JWPLC_JWBUS_TX_PIN  43   // reservado: JW-Bus en UART1 (v3.1)
+#define JWPLC_JWBUS_RX_PIN  44
+#define JWPLC_HAS_ADS1115   1    // entradas analógicas de la Bottom v3 (I2C 0x48, aisladas)
+#endif
+
+#ifndef JWPLC_I2C_SDA_PIN
+#define JWPLC_I2C_SDA_PIN 21
+#endif
+
+#ifndef JWPLC_I2C_SCL_PIN
+#define JWPLC_I2C_SCL_PIN 22
+#endif
+
+#ifndef JWPLC_SD_USES_SDMMC
+#define JWPLC_SD_USES_SDMMC 0
+#endif
+
+// =====================================================
 // Real Time Clock
 // =====================================================
 

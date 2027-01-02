@@ -63,13 +63,22 @@ static uint8_t jwplcStartExpander(void)
         !TCA6424A_writeBank(TCA6424A_DEFAULT_ADDRESS, 2, 0x00) ||
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 0, 0xFF) ||
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 1, 0x00) ||
+#if !defined(ARDUINO_JWPLCBASICCORE)
+        // P20..P27 no estan conectados (PCB v2.0.0, v2.1.0 y v3.0.0): van de salida en 0 para no dejarlos al aire. En la v3,
+        // como entradas, darian ademas interrupciones falsas.
+        !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 2, 0x00))
+#else
         !TCA6424A_setBankDirection(TCA6424A_DEFAULT_ADDRESS, 2, 0xFF))
+#endif
     {
         return JWPLC_IO_FAULT_TCA_CONFIG;
     }
 
     gpio_set_level((gpio_num_t)EN_IO, 1);
     vTaskDelay(pdMS_TO_TICKS(2));
+#if defined(JWPLC_BASIC_V3)
+    jwplcSystemStartInputInterrupt();
+#endif
     return JWPLC_IO_FAULT_NONE;
 }
 #endif
@@ -135,6 +144,23 @@ void initPeripherals(void)
     gpio_set_level((gpio_num_t)JWPLC_TFT_RST, 0);
 
     gpio_set_level((gpio_num_t)EN_IO, 0);
+
+#if defined(JWPLC_BASIC_V3)
+    // v3: la luz de la TFT tiene control (IO45); queda apagada hasta que JWPLC_TFT termine de iniciar.
+    gpio_set_direction((gpio_num_t)JWPLC_TFT_BL, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)JWPLC_TFT_BL, 0);
+    // v3: el RESET del TCA6424A (activo en bajo) llega de la Top por JCONN-3. Pulso y lo deja en alto.
+    gpio_set_direction((gpio_num_t)JWPLC_TCA_RST_PIN, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)JWPLC_TCA_RST_PIN, 0);
+    vTaskDelay(pdMS_TO_TICKS(1));
+    gpio_set_level((gpio_num_t)JWPLC_TCA_RST_PIN, 1);
+    // v3: RESET del W5500 una sola vez al arrancar; queda en alto para que el PHY negocie el enlace
+    // mientras se inician RTC, FRAM, microSD y TFT (en la v2 el reset esta en GPIO4 y el package no lo usa).
+    gpio_set_direction((gpio_num_t)JWPLC_ETH_RST_PIN, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)JWPLC_ETH_RST_PIN, 0);
+    vTaskDelay(pdMS_TO_TICKS(2));
+    gpio_set_level((gpio_num_t)JWPLC_ETH_RST_PIN, 1);
+#endif
     vTaskDelay(pdMS_TO_TICKS(2));
 
     jwplcSystemInitState();
@@ -147,6 +173,10 @@ void initPeripherals(void)
     (void)jwplcButtonsBeginCallback();
     g_jwplc_peripherals_initialized = true;
     return;
+#endif
+
+#if defined(JWPLC_BASIC_V3)
+    jwplcSystemPrepareInputInterrupt();
 #endif
 
     if (jwplcI2C_begin() != 0)
@@ -183,13 +213,9 @@ void initPeripherals(void)
     // contiene esperas obligatorias del ST7789 y aquí no compite
     // con accesos concurrentes del sketch a FRAM o microSD.
     //
-    // Alpha11: si la inicialización física termina correctamente, dibujar el
-    // primer frame IDLE aquí mismo. Así la pantalla no depende del primer turno
-    // de jwplcSystemTask para abandonar el contenido indeterminado de GRAM.
-    if (jwplcDisplayBeginCallback())
-    {
-        jwplcDisplayRefreshCallback(jwplcGetIOState(), jwplcGetRTCState());
-    }
+    // JWPLC_TFT.begin() deja la pantalla en negro. La IDLE aparece completa al terminar setup()
+    // (jwplcSystemShowFirstFrame): durante un setup() largo se veria detenida o a medias.
+    (void)jwplcDisplayBeginCallback();
 
     const uint8_t fault = jwplcStartExpander();
 

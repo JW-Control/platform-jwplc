@@ -3,6 +3,7 @@
 #include <JWPLC_GlobalPeripherals.h>
 #include <JWPLC_UI_EventLog.h>
 #include <JW_RTC.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace jwrt
@@ -24,12 +25,22 @@ static bool framWrite(uint32_t addr, const uint8_t *data, size_t len)
 
 static const uint32_t CFG_MAGIC = 0x5452574AUL; // "JWRT"
 static const uint32_t IMG_MAGIC = 0x4750574AUL; // "JWPG"
-static const uint16_t IMG_VERSION = 2; // v2: salidas remotas; la v1 se sigue leyendo
+static const uint16_t IMG_VERSION = 3; // v3: largo variable; la v1 y la v2 (64 bloques fijos) se siguen leyendo
 
 static const uint32_t ADDR_CFG1 = 0x0000;
 static const uint32_t ADDR_CFG2 = 0x0040;
+#if defined(JWPLC_BASIC_V3)
+static const uint32_t ADDR_SLOT[2] = {0x2000, 0x5000};
+static const uint32_t SLOT_BYTES = 0x3000;
+static const uint32_t ADDR_RETAIN = 0x0100;
+static const uint8_t RETAIN_COPIES = 2;
+#else
 static const uint32_t ADDR_SLOT[2] = {0x0100, 0x0700};
+static const uint32_t SLOT_BYTES = 0x0600;
 static const uint32_t ADDR_RETAIN = 0x0D00;
+static const uint8_t RETAIN_COPIES = 1;
+#endif
+static const size_t CHUNK = 512; // a 10 MHz, unos 0,4 ms con el bus tomado
 static const uint32_t ADDR_LINKS = 0x1100;
 
 struct ImageHeader
@@ -41,7 +52,6 @@ struct ImageHeader
     uint32_t reserved;
 };
 
-static_assert(sizeof(ImageHeader) + sizeof(Program) <= 0x600, "el programa no entra en la ranura");
 static_assert(sizeof(Config) == 40, "Config debe ocupar 40 bytes");
 static_assert(sizeof(XLink) == 16, "XLink debe ocupar 16 bytes");
 static_assert(ADDR_LINKS + NUM_X * sizeof(XLink) + 4 <= 0x1180, "la tabla de módulos pisa al esclavo");
@@ -148,34 +158,83 @@ bool Store::saveConfig()
     return framWrite(addr, (const uint8_t *)&_cfg, sizeof(_cfg));
 }
 
-// Cabecera válida: v2 completa o v1 (sin salidas remotas, que quedan abiertas).
+bool Store::buffer()
+{
+    if (_buf == nullptr)
+    {
+        _buf = (uint8_t *)bigAlloc(SLOT_BYTES);
+    }
+    return _buf != nullptr;
+}
+
+bool Store::writeLong(uint32_t addr, const uint8_t *data, size_t len)
+{
+    for (size_t i = 0; i < len; i += CHUNK)
+    {
+        if (!framWrite(addr + i, data + i, len - i < CHUNK ? len - i : CHUNK))
+        {
+            return false;
+        }
+        if (between)
+        {
+            between();
+        }
+    }
+    return true;
+}
+
+bool Store::readLong(uint32_t addr, uint8_t *data, size_t len)
+{
+    for (size_t i = 0; i < len; i += CHUNK)
+    {
+        if (!JWPLC_FRAM.read(addr + i, data + i, len - i < CHUNK ? len - i : CHUNK))
+        {
+            return false;
+        }
+        if (between)
+        {
+            between();
+        }
+    }
+    return true;
+}
+
+size_t Store::programCapacity() { return SLOT_BYTES - sizeof(ImageHeader); }
+
 static bool headerOk(const ImageHeader &h)
 {
-    return h.magic == IMG_MAGIC && ((h.version == IMG_VERSION && h.size == sizeof(Program)) ||
-                                    (h.version == 1 && h.size == PROGRAM_V1_SIZE));
+    return h.magic == IMG_MAGIC && h.size <= SLOT_BYTES - sizeof(ImageHeader) &&
+           (h.version == IMG_VERSION || (h.version == 2 && h.size == LEGACY_V2_SIZE) ||
+            (h.version == 1 && h.size == LEGACY_V1_SIZE));
 }
 
-static bool bodyOk(const ImageHeader &h, Program &p)
+static bool bodyOk(const ImageHeader &h, const uint8_t *body, Program &p)
 {
-    if (h.size < sizeof(Program))
+    if (crc32(body, h.size) != h.crc)
     {
-        memset((uint8_t *)&p + h.size, 0, sizeof(Program) - h.size);
+        return false;
     }
-    return crc32((const uint8_t *)&p, h.size) == h.crc && p.count <= MAX_BLOCKS;
+    return h.version == IMG_VERSION ? decodeProgram(body, h.size, p) : decodeLegacyProgram(body, h.size, p);
 }
 
-static bool readImage(uint32_t addr, Program &p)
+// Deja la imagen lista en buf (cabecera y cuerpo). Devuelve los bytes, o 0 si el programa no entra.
+static size_t makeImage(const Program &p, uint8_t *buf)
+{
+    const size_t n = encodeProgram(p, buf + sizeof(ImageHeader), SLOT_BYTES - sizeof(ImageHeader));
+    if (n == 0)
+    {
+        return 0;
+    }
+    const ImageHeader h = {IMG_MAGIC, IMG_VERSION, (uint16_t)n, crc32(buf + sizeof(h), n), 0};
+    memcpy(buf, &h, sizeof(h));
+    return sizeof(h) + n;
+}
+
+bool Store::readImage(uint32_t addr, Program &p)
 {
     ImageHeader h;
-    if (!JWPLC_FRAM.read(addr, (uint8_t *)&h, sizeof(h)) || !headerOk(h))
-    {
-        return false;
-    }
-    if (!JWPLC_FRAM.read(addr + sizeof(h), (uint8_t *)&p, h.size))
-    {
-        return false;
-    }
-    return bodyOk(h, p);
+    return buffer() && JWPLC_FRAM.read(addr, (uint8_t *)&h, sizeof(h)) && headerOk(h) &&
+           readLong(addr + sizeof(h), _buf, h.size) && bodyOk(h, _buf, p);
 }
 
 bool Store::loadProgram(Program &p)
@@ -199,16 +258,19 @@ bool Store::saveProgram(const Program &p)
     {
         return false;
     }
-    const uint8_t slot = (uint8_t)((_cfg.slot & 1) ^ 1);
-    ImageHeader h = {IMG_MAGIC, IMG_VERSION, (uint16_t)sizeof(Program),
-                     crc32((const uint8_t *)&p, sizeof(p)), 0};
-    if (!framWrite(ADDR_SLOT[slot] + sizeof(h), (const uint8_t *)&p, sizeof(p)) ||
-        !framWrite(ADDR_SLOT[slot], (const uint8_t *)&h, sizeof(h)))
+    const size_t n = buffer() ? makeImage(p, _buf) : 0;
+    if (n == 0)
     {
         return false;
     }
-    Program check;
-    if (!readImage(ADDR_SLOT[slot], check))
+    const uint8_t slot = (uint8_t)((_cfg.slot & 1) ^ 1);
+    ImageHeader h, back;
+    memcpy(&h, _buf, sizeof(h));
+    // Primero el cuerpo y al final la cabecera: si se corta la energía, la ranura no se da por buena.
+    if (!writeLong(ADDR_SLOT[slot] + sizeof(h), _buf + sizeof(h), n - sizeof(h)) ||
+        !framWrite(ADDR_SLOT[slot], (const uint8_t *)&h, sizeof(h)) ||
+        !JWPLC_FRAM.read(ADDR_SLOT[slot], (uint8_t *)&back, sizeof(back)) || memcmp(&h, &back, sizeof(h)) != 0 ||
+        !readLong(ADDR_SLOT[slot] + sizeof(h), _buf, h.size) || crc32(_buf, h.size) != h.crc)
     {
         return false;
     }
@@ -252,42 +314,78 @@ bool Store::saveLinks(const XLink links[NUM_X])
     return framWrite(ADDR_LINKS, buf, sizeof(buf));
 }
 
-bool Store::loadRetained(uint32_t values[MAX_BLOCKS])
+static uint16_t retainedCount(const Retained &r)
 {
-    if (!_framOk)
+    uint16_t n = 0;
+    for (uint16_t i = 0; i < sizeof(r.mask); i++)
     {
-        return false;
+        n += (uint16_t)__builtin_popcount(r.mask[i]);
     }
-    uint32_t buf[MAX_BLOCKS + 1];
-    if (!JWPLC_FRAM.read(ADDR_RETAIN, (uint8_t *)buf, sizeof(buf)))
-    {
-        return false;
-    }
-    if (crc32((const uint8_t *)buf, sizeof(uint32_t) * MAX_BLOCKS) != buf[MAX_BLOCKS])
-    {
-        return false;
-    }
-    memcpy(values, buf, sizeof(uint32_t) * MAX_BLOCKS);
-    return true;
+    return n;
 }
 
-bool Store::saveRetained(const uint32_t values[MAX_BLOCKS])
+static bool retainedOk(const Retained &r)
+{
+    const uint16_t n = retainedCount(r);
+    return n <= RETAIN_MAX && crc32((const uint8_t *)&r, offsetof(Retained, value) + n * 4) == r.value[n];
+}
+
+bool Store::loadRetained(Retained &r)
 {
     if (!_framOk)
     {
         return false;
     }
-    uint32_t buf[MAX_BLOCKS + 1];
-    memcpy(buf, values, sizeof(uint32_t) * MAX_BLOCKS);
-    buf[MAX_BLOCKS] = crc32((const uint8_t *)buf, sizeof(uint32_t) * MAX_BLOCKS);
-    return framWrite(ADDR_RETAIN, (const uint8_t *)buf, sizeof(buf));
+    int8_t best = -1;
+    uint32_t seq = 0;
+    for (uint8_t c = 0; c < RETAIN_COPIES; c++)
+    {
+        if (readLong(ADDR_RETAIN + c * RETAIN_BYTES, (uint8_t *)&r, sizeof(r)) && retainedOk(r) &&
+            (best < 0 || (int32_t)(r.seq - seq) > 0))
+        {
+            best = (int8_t)c;
+            seq = r.seq;
+        }
+    }
+    if (best < 0)
+    {
+        return false;
+    }
+    _retainSeq = seq;
+    if (best == RETAIN_COPIES - 1)
+    {
+        // Normalmente la última leída es la buena; si la otra copia estaba dañada también.
+        return true;
+    }
+    return readLong(ADDR_RETAIN + best * RETAIN_BYTES, (uint8_t *)&r, sizeof(r)) && retainedOk(r);
+}
+
+bool Store::saveRetained(Retained &r)
+{
+    if (!_framOk)
+    {
+        return false;
+    }
+    const uint16_t n = retainedCount(r);
+    if (n > RETAIN_MAX)
+    {
+        return false;
+    }
+    // Alterna las copias: si se corta la energía a mitad de una, queda la otra.
+    r.seq = ++_retainSeq;
+    r.value[n] = crc32((const uint8_t *)&r, offsetof(Retained, value) + n * 4);
+    return writeLong(ADDR_RETAIN + (r.seq % RETAIN_COPIES) * RETAIN_BYTES, (const uint8_t *)&r,
+                     offsetof(Retained, value) + (n + 1) * 4);
 }
 
 void Store::clearRetained()
 {
-    uint32_t zero[MAX_BLOCKS];
-    memset(zero, 0, sizeof(zero));
-    saveRetained(zero);
+    Retained *r = (Retained *)bigAlloc(sizeof(Retained));
+    if (r != nullptr)
+    {
+        saveRetained(*r);
+        free(r);
+    }
 }
 
 // --------------------------------------------------------------- eventos
@@ -339,7 +437,7 @@ void Store::startEvents()
     JWPLCUIEventLog::startStore();
 }
 
-void Store::addEvent(uint8_t code, uint8_t arg)
+void Store::addEvent(uint8_t code, uint16_t arg)
 {
     if (code == EV_POWER_ON)
     {
@@ -377,7 +475,7 @@ bool Store::event(uint8_t i, Event &out) const
         out.code = EV_OTHER;
         out.other = rec.code;
     }
-    out.arg = rec.arg;
+    out.arg = (uint16_t)(rec.arg | (rec.argHigh << 8));
     JW_RTC::DateTime dt;
     if (!(rec.timestamp & 0x80000000UL) && JW_RTC::fromUnix(rec.timestamp, dt) && dt.year >= 2000)
     {
@@ -461,12 +559,12 @@ bool Store::sdSave(const Program &p, char path[], size_t size)
     {
         return false;
     }
-    ImageHeader h = {IMG_MAGIC, IMG_VERSION, (uint16_t)sizeof(Program),
-                     crc32((const uint8_t *)&p, sizeof(p)), 0};
-    const bool ok = f.write((const uint8_t *)&h, sizeof(h)) == sizeof(h) &&
-                    f.write((const uint8_t *)&p, sizeof(p)) == sizeof(p);
+    const size_t n = buffer() ? makeImage(p, _buf) : 0;
+    const bool ok = n != 0 && f.write(_buf, n) == n;
+    f.flush(); // confirma que quedó en la tarjeta antes de avisar «guardado»
+    const bool stored = ok && f.getWriteError() == 0;
     f.close();
-    return ok;
+    return stored;
 }
 
 uint8_t Store::sdList(char names[][NAME_LEN + 4], uint8_t max)
@@ -521,14 +619,10 @@ bool Store::sdLoad(const char file[], Program &p)
         return false;
     }
     ImageHeader h;
-    Program tmp;
-    const bool ok = f.read((uint8_t *)&h, sizeof(h)) == sizeof(h) && headerOk(h) &&
-                    f.read((uint8_t *)&tmp, h.size) == h.size && bodyOk(h, tmp);
+    // p solo es válido si devuelve true.
+    const bool ok = buffer() && f.read((uint8_t *)&h, sizeof(h)) == sizeof(h) && headerOk(h) &&
+                    f.read(_buf, h.size) == h.size && bodyOk(h, _buf, p);
     f.close();
-    if (ok)
-    {
-        p = tmp;
-    }
     return ok;
 }
 
@@ -563,8 +657,10 @@ bool Store::sdExportEvents(char path[], size_t size)
                  eventText(e), e.arg, (unsigned long)e.uptimeS);
         f.println(line);
     }
+    f.flush();
+    const bool stored = f.getWriteError() == 0;
     f.close();
-    return true;
+    return stored;
 }
 
 } // namespace jwrt

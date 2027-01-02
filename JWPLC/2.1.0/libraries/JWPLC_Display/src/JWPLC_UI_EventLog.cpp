@@ -1,4 +1,5 @@
 #include "JWPLC_UI_EventLog.h"
+#include "JWPLC_Display_Geometry.h"
 #include "JWPLC_UI.h"
 #include "JWPLC_UI_Pages.h"
 #include "JWPLC_TFT.h"
@@ -41,7 +42,7 @@ namespace
 
     uint8_t visibleRowsCount()
     {
-        const int16_t h = g_config.height > 0 ? g_config.height : 170;
+        const int16_t h = g_config.height > 0 ? g_config.height : JWPLC_DISPLAY_H;
         const int16_t border = g_config.frame ? 1 : 0;
         const int16_t availH = h - 2 * border - HEADER_HEIGHT - FOOTER_HEIGHT;
         if (availH <= 0) return 1;
@@ -394,7 +395,7 @@ namespace JWPLCUIEventLog
         return d != nullptr ? d->label : nullptr;
     }
 
-    void addRecord(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint8_t arg, const char *customText)
+    void addRecord(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint16_t arg, const char *customText)
     {
         if (!g_configured)
         {
@@ -417,7 +418,8 @@ namespace JWPLCUIEventLog
         rec.transition = transition;
         rec.source = JWPLC_EVENT_SRC_USER;
         rec.severity = severity;
-        rec.arg = arg;
+        rec.arg = (uint8_t)arg;
+        rec.argHigh = (uint8_t)(arg >> 8);
 
         // Inserción en buffer circular RAM
         g_records[g_head] = rec;
@@ -445,7 +447,7 @@ namespace JWPLCUIEventLog
         addRecord(code, transition, category, severity, 0, customText);
     }
 
-    void logEventArg(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint8_t arg)
+    void logEventArg(uint16_t code, uint8_t transition, uint8_t category, uint8_t severity, uint16_t arg)
     {
         addRecord(code, transition, category, severity, arg, nullptr);
     }
@@ -604,7 +606,7 @@ namespace JWPLCUIEventLog
         const int16_t x0 = g_config.width > 0 ? g_config.x : 0;
         const int16_t y0 = g_config.height > 0 ? g_config.y : 0;
         const int16_t w = g_config.width > 0 ? g_config.width : 320;
-        const int16_t h = g_config.height > 0 ? g_config.height : 170;
+        const int16_t h = g_config.height > 0 ? g_config.height : JWPLC_DISPLAY_H;
         const int16_t border = g_config.frame ? 1 : 0;
         const uint8_t visRows = visibleRowsCount();
 

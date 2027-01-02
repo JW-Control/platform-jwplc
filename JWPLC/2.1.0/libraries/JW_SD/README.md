@@ -342,9 +342,126 @@ Advertencia:
 
 ---
 
-## DataLog buffered — Alpha12
+## Guardar sin detener `loop()` — alpha.22
 
-Alpha12 añade un logger de alto nivel diseñado para no escribir cada registro
+Se usan las funciones de siempre:
+
+```cpp
+JWPLCFile archivo = JWPLC_SD.open("/produccion.csv", FILE_APPEND);
+archivo.println("lote 15,ok");
+archivo.close();
+```
+
+En el JWPLC Basic, `open()`, `print()`, `write()` y `close()` llamados desde `loop()` dejan los datos en RAM y vuelven
+enseguida; el package los graba en la tarjeta por detrás. En la v3 también dentro de `setup()`; en la v2, `setup()`
+graba directo.
+
+- `flush()` espera hasta que los datos estén grabados. Úsalo si tu programa necesita esa confirmación:
+  `archivo.getWriteError()` es distinto de 0 si no se pudieron grabar.
+- `JWPLC_SD.writesPending()` dice si aún falta grabar algo y `JWPLC_SD.failedWrites()` cuenta los archivos que no se
+  pudieron grabar desde el arranque. Sin tarjeta, `open()` falla como siempre.
+- Si se corta la energía antes de grabar, se pierde lo que estaba en RAM. Con `ESP.restart()` o una OTA, primero se graba.
+- Al abrir un archivo para leer, o al usar `exists()`, `remove()` o `rename()`, primero se graba lo pendiente.
+- Si la carpeta no existe, se crea.
+- En RAM caben 256 KB por archivo en la v3 y 4 KB en la v2. Si no caben, `write()` espera a la tarjeta.
+- Hasta 4 archivos a la vez se guardan así. Desde otras tareas, o con un objeto `JW_SD` propio, se guarda directo.
+
+Leer con `open()` y `read()` espera a la tarjeta en esa línea: unos 3,5 ms para 1 KB y 9 ms para 16 KB en la v3. Mientras
+espera siguen las entradas, la pantalla y las comunicaciones internas.
+
+## Archivos muy grandes: `JWPLCFileJob` — alpha.22
+
+Opcional. Para leer un archivo grande sin que `loop()` espere, `JWPLCFileJob` deja el pedido y avisa cuando terminó.
+También guarda y reemplaza un archivo completo de forma más segura ante un corte.
+
+```cpp
+JWPLCFileJob receta;
+
+void setup()
+{
+    receta.read(JWPLC_SD, "/receta.txt");
+}
+
+void loop()
+{
+    if (receta.done())          // una sola vez, al terminar
+    {
+        if (receta.ok())
+            Serial.println(receta.text());
+        else
+            Serial.println(receta.errorString());
+    }
+}
+```
+
+| Función | Qué hace |
+|---|---|
+| `read(JWPLC_SD, ruta)` | Pide leer el archivo completo. |
+| `write(JWPLC_SD, ruta, texto)` | Pide reemplazar el archivo. También acepta un arreglo de bytes y su tamaño. |
+| `writeFrom(JWPLC_SD, ruta, arreglo, tamaño)` | Igual que `write()`, pero sin copiar el arreglo. |
+| `append(JWPLC_SD, ruta, texto)` | Pide agregar al final. |
+| `busy()` | `true` mientras el pedido está pendiente o en curso. |
+| `done()` | `true` una sola vez, cuando termina bien o mal. |
+| `ok()`, `error()`, `errorString()` | Resultado del último pedido. |
+| `size()`, `transferred()` | Tamaño y avance en bytes. |
+| `text()`, `byteAt(i)`, `copyTo(arreglo, tamaño)` | Contenido leído. |
+| `clear()` | Libera la memoria del contenido leído. |
+
+Reglas:
+
+- `read()`, `write()` y `append()` devuelven `false` si el pedido no se aceptó: sin tarjeta, sin memoria o con otro pedido
+  del mismo objeto en curso.
+- El contenido se copia al pedir, así que puedes cambiar tu variable enseguida. El archivo completo ocupa RAM: en la v3 va a
+  la PSRAM; en la v2 conviene no pasar de unos 32 KB.
+- Copiar un arreglo grande también detiene `loop()`: en la v3, unos 0,1 ms por cada KB que va de PSRAM a PSRAM (256 KB, unos
+  27 ms). Para archivos grandes usa `writeFrom()`, que no copia y detiene `loop()` menos de 1 ms: no cambies el arreglo hasta que
+  `done()` avise.
+- `write()` y `writeFrom()` escriben en `<ruta>.tmp` y al final reemplazan el archivo. Si se corta la energía mientras escribe, queda el
+  archivo anterior. Entre borrar el anterior y renombrar hay un instante en que solo existe el `.tmp`.
+- Varios objetos se atienden en el orden en que pidieron.
+- Mientras hay un pedido en curso, `JWPLC_SD.open()` o `exists()` desde `loop()` pueden esperar a que termine una parte.
+
+Ejemplo: `JWPLC_GlobalPeripherals/09.microSD_Sin_Detener_Loop`.
+
+---
+
+## Registro automático: configurar una vez y olvidarse
+
+```cpp
+JWPLCDataLog registro;
+float temperatura = 24.0;   // las variables registradas son globales
+
+void setup()
+{
+    registro.begin(JWPLC_SD, "/proceso.csv");
+    registro.addColumn("Temp", temperatura, 1);   // 1 decimal
+    registro.addPin("Bomba", Q0_0);
+    registro.start(1000);                         // un registro cada 1000 ms
+}
+```
+
+```text
+Fecha,Hora,Temp,Bomba
+2026-12-30,10:15:00,24.5,1
+2026-12-30,10:15:01,24.6,1
+```
+
+- `addColumn()` acepta `bool`, enteros de hasta 32 bits y `float`; hasta 16 columnas. Periodo mínimo: 10 ms.
+- `loop()` no llama a nada ni espera a la tarjeta. Un atraso no corre los registros siguientes.
+- La fecha y la hora salen del RTC. Si no tiene hora: `SIN HORA` y el tiempo desde el encendido.
+- FAT32 admite hasta 4 GB por archivo. Antes de llegar, el registro sigue solo en `nombre_2.csv`, `nombre_3.csv`…, sin partir
+  líneas y con su encabezado.
+- `stop()` detiene, `start()` sigue en el mismo archivo, `isRunning()` informa y `lostRecords()` cuenta los que no se guardaron.
+- Sin tarjeta, los registros esperan en RAM (4 KB de fábrica) y se graban al volver a ponerla.
+- Si se corta la energía se pierde como mucho cerca del último segundo. Con `ESP.restart()` o una OTA, primero se graba.
+
+Ejemplo: `JWPLC_GlobalPeripherals/10.DataLog_Automatico`.
+
+## DataLog con líneas propias
+
+Sin más parámetros, `begin(JWPLC_SD, "/archivo.csv")` graba al juntar 512 bytes o al cumplir 1 segundo.
+
+Es un logger de alto nivel diseñado para no escribir cada registro
 directamente sobre la microSD desde el camino caliente de la aplicación.
 
 Clase:
@@ -472,11 +589,55 @@ Para JWPLC Basic se recomienda:
 
 - Formato **FAT32**.
 - Para tarjetas grandes, usar partición **MBR**.
-- Evitar exFAT si se quiere máxima compatibilidad Arduino.
+- exFAT no se lee. Las tarjetas de 64 GB o más vienen así: en la v3 se formatean en CONFIG.
 - Cerrar archivos después de escribir.
 - No retirar la microSD durante escritura.
 - Evitar operaciones SD pesadas dentro de callbacks gráficos.
 - Cachear datos en `loop()` y dibujar en pantalla solo variables simples.
+
+---
+
+## Si la tarjeta falla — alpha.22
+
+Con una tarjeta puesta que no monta, el equipo prueba 4 veces, cada 500 ms, y después no insiste. Vuelve a probar al sacarla y
+ponerla, al reiniciar o con **CONFIG > DIAGNOSTICO > TARJETA MICROSD > PROBAR OTRA VEZ**. La causa se turna en la pantalla
+inicial con la IP (v3) o la fecha (v2):
+
+| Texto | Qué pasa | Qué hacer |
+|---|---|---|
+| NO RESPONDE | No contesta | Volver a ponerla; si sigue, cambiarla |
+| ERROR LECTURA | Contesta, pero los datos llegan mal | Limpiar contactos; si sigue, cambiarla |
+| FORMATO EXFAT, FORMATO NTFS, OTRO FORMATO | El equipo solo usa FAT32 | Formatearla en FAT32 |
+| SIN FORMATO | No tiene ningún formato conocido | Formatearla en FAT32 |
+| FAT DAÑADA | Es FAT, pero con la estructura dañada | Copiar los datos en una PC, si se puede, y formatearla |
+| NO MONTA | Otra causa | Probar otra tarjeta |
+| LLENA | Funciona, pero no queda espacio | Borrar archivos |
+| NO GRABA | Se lee, pero rechaza lo que se graba | Cambiarla |
+
+El programa también puede saberlo:
+
+```cpp
+if (JWPLC_SD.fault() != JW_SD_FAULT_NONE) { Serial.println(JWPLC_SD.faultText()); }
+```
+
+---
+
+## Formatear en FAT32 desde el equipo (v3) — alpha.22
+
+**No es una función del programa.** Formatear borra la tarjeta, así que solo se hace en la pantalla del equipo:
+**CONFIG > DIAGNOSTICO > TARJETA MICROSD > FORMATEAR TARJETA**. Pide el PIN de administrador y una
+confirmación que empieza en CANCELAR.
+
+- La opción solo aparece con una tarjeta que el equipo no puede leer (otro formato, sin formato o FAT dañada). Una FAT32 que
+  funciona no se puede borrar desde ahí.
+- El programa sigue. Mientras formatea, `isReady()` es `false` y abrir o leer falla enseguida.
+- El sketch puede saber si hace falta, por ejemplo para avisar en su pantalla:
+
+```cpp
+if (JWPLC_SD.needsFormat()) { /* hay tarjeta, pero no un FAT32 sano: formatearla en CONFIG */ }
+```
+
+- `needsFormat()` es `false` si la tarjeta falla al leer: así no se sugiere borrar una tarjeta con datos por un mal contacto.
 
 ---
 

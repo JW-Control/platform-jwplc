@@ -2,6 +2,7 @@
 #include "esp32-hal-ledc.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "jwplc_pin_guard.h"
 #include "freertos/semphr.h"
 
 #if SOC_LEDC_SUPPORTED
@@ -100,6 +101,7 @@ static int tone_init() {
 }
 
 void noTone(uint8_t pin) {
+  JWPLC_PIN_REJECT(pin, "noTone() (use JWPLC_Buzzer)", );
   log_d("noTone was called");
   if (_pin == pin) {
     if (tone_init()) {
@@ -123,6 +125,7 @@ void noTone(uint8_t pin) {
 // duration - time in ms - how long will the signal be outputted.
 //   If not provided, or 0 you must manually call noTone to end output
 void tone(uint8_t pin, unsigned int frequency, unsigned long duration) {
+  JWPLC_PIN_REJECT(pin, "tone() (use JWPLC_Buzzer)", );
   log_d("pin=%u, frequency=%u Hz, duration=%lu ms", pin, frequency, duration);
   if (_pin == -1 || _pin == pin) {
     if (tone_init()) {

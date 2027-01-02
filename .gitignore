@@ -29,6 +29,10 @@
 
 # Salidas de «Exportar binario compilado» del Arduino IDE dentro de los gates
 # (el hook savehex del package copia .bin/.elf/.map/sdkconfig a <sketch>/build/).
+/tools/alpha*/**/build/
+
+# Programas compilados para las pruebas de recuperación (arduino-cli --output-dir rec_v3_verN en la raíz del repo).
+/rec_v[0-9]*/
 
 /tools/jwplc-hmi-designer/tests/golden/*.actual.h
 
@@ -48,3 +52,6 @@
 
 # caché de Python de los scripts del banco JW-Bus
 tools/alpha21/jw_bus/pc/__pycache__/
+
+# Resultados del banco JW-Bus (tools/alpha21/jw_bus/pc) cuando se corre desde la raíz del repo
+jwb_resultados/

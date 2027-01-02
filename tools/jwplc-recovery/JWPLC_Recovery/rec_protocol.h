@@ -109,14 +109,14 @@ public:
     virtual uint32_t app0Capacity() = 0;
     virtual uint8_t app0State() = 0;
     virtual bool fwBegin(uint32_t size) = 0;
+    // Primer bloque, antes de escribir: false si el programa es para otro chip (v2 = ESP32, v3 = ESP32-S3).
+    virtual bool fwAccepts(const uint8_t *, size_t) { return true; }
     virtual bool fwWrite(const uint8_t *data, size_t len) = 0;
     virtual bool fwEnd() = 0; // cierra y valida la imagen
     virtual void fwAbort() = 0;
     virtual bool bootApp0() = 0;
     virtual void restartIn(uint32_t ms) = 0;
 
-    // Permiso de un solo uso guardado por el programa (F2). Sin permiso se pide OK en la placa.
-    virtual bool takePermit(uint32_t ip, uint32_t fwSize, const uint8_t sha[32]) = 0;
     virtual void askConfirm(uint32_t ip, bool restore, uint16_t id, uint32_t size) = 0;
     virtual void endConfirm() = 0;
 
@@ -151,7 +151,9 @@ public:
     explicit Protocol(Platform &platform) : _p(platform) {}
 
     // Atiende una PDU (sin MBAP). Devuelve el largo de la respuesta en `resp` (>= 2), o 0 si no hay respuesta.
-    size_t handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, size_t cap);
+    // web: el pedido viene de la página web (A22-7). Con PIN propio, subir, restaurar y salir piden el PIN y no hace
+    // falta OK en la placa. Con el PIN de fábrica, subir y restaurar piden OK en la placa.
+    size_t handle(const uint8_t *req, size_t len, uint32_t ip, uint8_t *resp, size_t cap, bool web = false);
     // Tiempos y operaciones largas. Llamar en cada vuelta del loop.
     void tick();
 
@@ -159,6 +161,13 @@ public:
     void confirm(bool accepted);
     // Restaurar desde el menú de la placa (ya confirmado allí).
     uint8_t restoreLocal(uint16_t id);
+
+    // El operador leyó el error en la pantalla.
+    void clearError()
+    {
+        if (_phase == PH_ERROR)
+            reset();
+    }
 
     Phase phase() const { return _phase; }
     uint8_t reason() const { return _reason; }

@@ -266,6 +266,14 @@ int History::find(uint16_t id) const
     return -1;
 }
 
+int History::findSha(const uint8_t sha[32]) const
+{
+    for (int i = _count - 1; i >= 0; i--)
+        if (memcmp(_index[i].fwSha, sha, 32) == 0)
+            return i;
+    return -1;
+}
+
 void History::sortIndex()
 {
     for (uint8_t i = 1; i < _count; i++)
@@ -388,7 +396,7 @@ bool History::writeEntryFiles(const char *dir, const HistEntry &e, const Upload 
     m.printf("{\n  \"id\": %u,\n  \"version\": %u,\n  \"proyecto\": ", e.id, e.version);
     printJsonString(m, e.project);
     m.printf(",\n  \"fecha\": \"%s\",\n  \"fecha_unix\": %lu,\n", date, (unsigned long)e.unix);
-    m.printf("  \"origen\": \"%s\",\n", (e.flags & HFLAG_USB) ? "usb" : "red");
+    m.printf("  \"origen\": \"%s\",\n", (e.flags & HFLAG_OTA) ? "ota" : (e.flags & HFLAG_USB) ? "usb" : "red");
     if (ip != 0)
         m.printf("  \"ip\": \"%u.%u.%u.%u\",\n", (unsigned)(ip >> 24), (unsigned)(ip >> 16 & 0xFF),
                  (unsigned)(ip >> 8 & 0xFF), (unsigned)(ip & 0xFF));
@@ -413,7 +421,7 @@ bool History::writeEntryFiles(const char *dir, const HistEntry &e, const Upload 
     return true;
 }
 
-bool History::backupApp0(const esp_partition_t *app0)
+bool History::backupApp0(const esp_partition_t *app0, const char *name)
 {
     uint32_t len = 0;
     if (!_app0ShaKnown)
@@ -427,18 +435,18 @@ bool History::backupApp0(const esp_partition_t *app0)
     }
     if (!_app0ShaKnown || len == 0)
         return false;
-    for (uint8_t i = 0; i < _count; i++)
-        if (memcmp(_index[i].fwSha, _app0Sha, 32) == 0)
-            return true; // ya está guardado
+    if (findSha(_app0Sha) >= 0)
+        return true; // ya está guardado
 
     HistEntry e = {};
     e.magic = INFO_MAGIC;
     e.id = _nextId++;
-    strlcpy(e.project, USB_NAME, sizeof(e.project));
+    const bool named = name != nullptr && name[0] != 0; // el programa dijo cómo se llama (OTA)
+    strlcpy(e.project, named ? name : USB_NAME, sizeof(e.project));
     e.version = nextVersion(e.project);
     e.unix = nowUnix();
     e.fwSize = len;
-    e.flags = HFLAG_USB;
+    e.flags = (uint8_t)(HFLAG_USB | (named ? HFLAG_OTA : 0));
     memcpy(e.fwSha, _app0Sha, 32);
 
     char dir[32];
@@ -670,6 +678,8 @@ uint8_t History::restore(uint16_t id, const esp_partition_t *app0)
         const size_t n = e.fwSize - off < COPY_CHUNK ? e.fwSize - off : COPY_CHUNK;
         if (ioRead(f, copyBuf, n) != n)
             st = ST_SD;
+        else if (off == 0 && !imageIsForThisChip(copyBuf, n))
+            st = ST_IMAGE;
         else if (esp_ota_write(h, copyBuf, n) != ESP_OK)
             st = ST_FLASH;
         else
@@ -692,6 +702,77 @@ uint8_t History::restore(uint16_t id, const esp_partition_t *app0)
     memcpy(_app0Sha, e.fwSha, 32);
     _app0ShaKnown = true;
     REC_LOGF("[REC] historial: versión %u restaurada en app0\r\n", id);
+    return ST_OK;
+}
+
+uint8_t History::importOta(const jwota::Record &r, const esp_partition_t *app0, uint16_t &newId, uint16_t &prevId)
+{
+    if (!_ready || app0 == nullptr)
+        return ST_SD;
+    if (r.size == 0 || r.size > app0->size)
+        return ST_SIZE;
+    int i = findSha(r.sha);
+    if (i < 0)
+    {
+        // El programa ya la verificó al descargarla, pero la microSD se pudo cambiar o dañar después.
+        JWPLCFile f = JWPLC_SD.open(JWPLC_OTA_FILE, FILE_READ);
+        if (!f)
+            return ST_NOT_FOUND;
+        uint8_t st = f.size() == r.size ? ST_OK : ST_SIZE;
+        Sha256 sha;
+        for (uint32_t off = 0; off < r.size && st == ST_OK; off += COPY_CHUNK)
+        {
+            const size_t n = r.size - off < COPY_CHUNK ? r.size - off : COPY_CHUNK;
+            if (ioRead(f, copyBuf, n) != n)
+                st = ST_SD;
+            else if (off == 0 && !imageIsForThisChip(copyBuf, n))
+                st = ST_IMAGE;
+            else
+                sha.update(copyBuf, n);
+        }
+        f.close();
+        uint8_t digest[32];
+        sha.finish(digest);
+        if (st == ST_OK && memcmp(digest, r.sha, 32) != 0)
+            st = ST_SHA;
+        if (st != ST_OK)
+            return st;
+    }
+
+    _pcUnix = 0; // la fecha de la copia de app0 no se conoce
+    if (!backupApp0(app0, r.prevName))
+        return ST_SD;
+    if (_current == 0)
+        return ST_SD;
+    prevId = _current;
+
+    i = findSha(r.sha); // el índice se movió con la copia
+    if (i >= 0)
+    {
+        newId = _index[i].id; // ya estaba en la microSD (la misma versión, o un corte después de guardarla)
+        JWPLC_SD.remove(JWPLC_OTA_FILE);
+        return ST_OK;
+    }
+    HistEntry e = {};
+    e.magic = INFO_MAGIC;
+    e.id = _nextId++;
+    e.version = 1;
+    strlcpy(e.project, r.name, sizeof(e.project));
+    e.unix = r.date;
+    e.fwSize = r.size;
+    e.flags = HFLAG_OTA;
+    memcpy(e.fwSha, r.sha, 32);
+    char dir[32];
+    char path[48];
+    entryDir(dir, sizeof(dir), e.id);
+    removeDir(TMP);
+    snprintf(path, sizeof(path), "%s/firmware.bin", TMP);
+    if (!JWPLC_SD.mkdir(TMP) || !writeEntryFiles(TMP, e, nullptr, 0) || !JWPLC_SD.rename(JWPLC_OTA_FILE, path) ||
+        !JWPLC_SD.rename(TMP, dir))
+        return ST_SD;
+    _index[_count++] = e;
+    newId = e.id;
+    prune(); // borra la más vieja; ni la actual ni esta, que es la más nueva
     return ST_OK;
 }
 

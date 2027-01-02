@@ -56,16 +56,23 @@ public:
 
     void run();
     void stop();
+
+    // Ciclo del programa: 0 = libre (de fábrica), cada vuelta empieza apenas termina la anterior; 1 a 100 = ciclo fijo en
+    // ms, todas las vueltas duran lo mismo. Si el programa tarda más que el ciclo, esa vuelta sale más larga.
+    // Queda guardado en la FRAM.
+    void setCycle(uint8_t ms);
+    uint8_t cycle() const;
     bool isRunning() const;
 
+    // Límite del programa: 800 bloques en el JWPLC Basic v3 y 64 en el v2.
     // Valores del programa en marcha, para Serial, Modbus o la página HMI.
     bool input(uint8_t number) const;  // I1..I8
     bool output(uint8_t number) const; // Q1..Q8
     bool marker(uint8_t number) const; // M1..M8
-    bool block(uint8_t number) const;  // salida del bloque B01..
-    float blockSeconds(uint8_t number) const; // tiempo transcurrido de un temporizador (s)
-    int32_t counter(uint8_t number) const;    // cuenta de un contador
-    uint8_t blockCount() const;
+    bool block(uint16_t number) const; // salida del bloque B01..
+    float blockSeconds(uint16_t number) const; // tiempo transcurrido de un temporizador (s)
+    int32_t counter(uint16_t number) const;    // cuenta de un contador
+    uint16_t blockCount() const;
 
     // Página HMI: la registra el header que genera el HMI Designer en un
     // proyecto «Runtime» (dentro de jwplcRuntimeHMISetup). No hace falta

@@ -5,6 +5,7 @@
  */
 
 #include "esp32-hal-log.h"
+#include "jwplc_pin_guard.h"
 #include "esp32-hal-periman.h"
 #include "esp_bit_defs.h"
 
@@ -116,6 +117,7 @@ const char *perimanGetTypeName(peripheral_bus_type_t type) {
 }
 
 bool perimanSetPinBus(uint8_t pin, peripheral_bus_type_t type, void *bus, int8_t bus_num, int8_t bus_channel) {
+  JWPLC_BUS_PIN_CHECK(pin, type, bus_num, perimanGetTypeName(type), false); // última barrera: I2S y demás
   peripheral_bus_type_t otype = ESP32_BUS_TYPE_INIT;
   void *obus = NULL;
   if (GPIO_NOT_VALID(pin)) {

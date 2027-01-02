@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "soc/soc_caps.h"
+#include "jwplc_pin_guard.h"
 
 #if SOC_LEDC_SUPPORTED
 #include "esp32-hal.h"
@@ -187,6 +188,7 @@ static bool ledcDetachBus(void *bus) {
 }
 
 bool ledcAttachChannel(uint8_t pin, uint32_t freq, uint8_t resolution, uint8_t channel) {
+  JWPLC_BUS_PIN_CHECK(pin, ESP32_BUS_TYPE_LEDC, -1, "ledcAttach()", false);
   if (channel >= LEDC_CHANNELS) {
     log_e("Channel %u is not available (maximum %u)!", channel, LEDC_CHANNELS);
     return false;
@@ -771,6 +773,7 @@ bool ledcFadeGammaWithInterruptArg(uint8_t pin, uint32_t start_duty, uint32_t ta
 static uint8_t analog_resolution = 8;
 static int analog_frequency = 1000;
 void analogWrite(uint8_t pin, int value) {
+  JWPLC_PIN_REJECT(pin, "analogWrite()", );
   // Use ledc hardware for internal pins
   if (pin < SOC_GPIO_PIN_COUNT) {
     ledc_channel_handle_t *bus = (ledc_channel_handle_t *)perimanGetPinBus(pin, ESP32_BUS_TYPE_LEDC);

@@ -49,10 +49,18 @@ static DRAM_ATTR uint32_t rxFrames = 0, rxOut = 0, rxPoll = 0, txFrames = 0;
 static DRAM_ATTR uint32_t crcErrors = 0, gapResets = 0, rxOverflows = 0, txNoRoom = 0, fallas = 0;
 static DRAM_ATTR uint32_t isrCalls = 0, isrMaxCycles = 0;
 static DRAM_ATTR uint64_t isrSumCycles = 0;
+// JWB_BUS_FASES (28/12): desde que la ISR entra con el ultimo byte de la OUT hasta dejar todas las IN en el FIFO de TX.
+static DRAM_ATTR uint32_t isrC0 = 0, respN = 0, respMax = 0, respPrimeraMax = 0;
+static DRAM_ATTR uint64_t respSum = 0, respPrimeraSum = 0;
+static DRAM_ATTR bool respPrimera = false;
 
 static IRAM_ATTR uint16_t crc16(const uint8_t *p, uint8_t n)
 {
     uint16_t crc = 0xFFFF;
+#if JWB_CRC_TABLA
+    while (n--) crc = (uint16_t)((crc >> 8) ^ jwbCrcTabla.t[(crc ^ *p++) & 0xFF]);
+    return crc;
+#endif
     while (n--)
     {
         crc ^= *p++;
@@ -101,6 +109,14 @@ static IRAM_ATTR void sendIn(uint8_t s)
     {
         uart_ll_write_txfifo(HW, f, n);
         txFrames++;
+        if (respPrimera)
+        {
+            // primera IN del ciclo en el FIFO: desde aqui la UART ya transmite
+            const uint32_t d = esp_cpu_get_cycle_count() - isrC0;
+            respPrimeraSum += d;
+            if (d > respPrimeraMax) respPrimeraMax = d;
+            respPrimera = false;
+        }
     }
     else
     {
@@ -147,7 +163,15 @@ static IRAM_ATTR void onFrame(uint8_t type, uint8_t addr, uint8_t len, const uin
         }
 #if JWBUS_MODE == JWBUS_MODE_CHAIN
         turnIdx = 0;
+        respPrimera = true;
         serveChainTurns();
+        respPrimera = false;
+        {
+            const uint32_t d = esp_cpu_get_cycle_count() - isrC0;
+            respSum += d;
+            respN++;
+            if (d > respMax) respMax = d;
+        }
 #endif
         return;
     }
@@ -263,6 +287,7 @@ static IRAM_ATTR void feed(uint8_t c, uint32_t cc)
 static void IRAM_ATTR isr(void *)
 {
     const uint32_t c0 = esp_cpu_get_cycle_count();
+    isrC0 = c0;
     uint32_t st = uart_ll_get_intsts_mask(HW);
     while (st)
     {
@@ -298,7 +323,7 @@ static bool begin(uint32_t baud)
     for (uint8_t s = 0; s < NUM_SLOTS; s++)
     {
         const SlotDef d = slotDef(s);
-        mine[s] = d.device == MY_DEVICE;
+        mine[s] = !JWB_DEV_SERIE && d.device == MY_DEVICE;
         inLen[s] = d.inLen;
         outLen[s] = d.outLen;
         outOff[s] = jwbOutOffset(s);
@@ -328,6 +353,13 @@ static bool begin(uint32_t baud)
     return true;
 }
 
+// JWB_DEV_SERIE: un mismo binario para todos los esclavos; el número de equipo llega por el puerto serie («D3»).
+// Sin número, o con uno >= NUM_DEVICES, el equipo escucha el bus y no transmite.
+static void setDevice(uint8_t dev)
+{
+    for (uint8_t s = 0; s < NUM_SLOTS; s++) mine[s] = slotDef(s).device == dev;
+}
+
 static void printCounters()
 {
     const uint32_t mhz = getCpuFrequencyMhz();
@@ -338,6 +370,10 @@ static void printCounters()
                   (unsigned long)gapResets, (unsigned long)fallas, (unsigned long)rxOverflows, (unsigned long)txNoRoom,
                   calls ? (double)isrSumCycles / calls / mhz : 0.0, (unsigned long)(isrMaxCycles / mhz),
                   (unsigned long)calls);
+    if (respN)
+        Serial.printf("SLAVE-FASES | OUT completa -> 1.a IN en FIFO prom=%.2fus max=%.2fus | -> todas las IN en FIFO prom=%.2fus max=%.2fus | n=%lu\n",
+                      (double)respPrimeraSum / respN / mhz, (double)respPrimeraMax / mhz, (double)respSum / respN / mhz,
+                      (double)respMax / mhz, (unsigned long)respN);
 }
 
 // Llamar desde loop(): solo imprime. Resumen al quedar el bus 2 s en silencio.
