@@ -708,12 +708,14 @@ namespace
         else if (node.kind == JWPLC_UI_MENU_VALUE_BOOL)
             m.editInt = *static_cast<const bool *>(node.value) ? 1 : 0;
         else
+        {
             m.editFloat = *static_cast<const float *>(node.value);
             if (isnan(m.editFloat))
             {
                 m.editFloat = node.emptyStart != nullptr ? *node.emptyStart : node.min;
                 m.editFloat = m.editFloat < node.min ? node.min : (m.editFloat > node.max ? node.max : m.editFloat);
             }
+        }
         if (editsDigits(node))
             m.editCursor = (uint8_t)(integerDigits(node) - 1); // unidades
         markRow(m, pos);
@@ -1129,14 +1131,15 @@ namespace
         }
 
         const bool ok = JWPLC_Buttons.pressed(BTN_OK);
-        const bool right = JWPLC_Buttons.pressed(BTN_RIGHT);
-        const bool left = JWPLC_Buttons.pressed(BTN_LEFT);
+        // Entre menús, sólo OK avanza y sólo ESC retrocede. LEFT/RIGHT se usan al editar; aquí se descartan.
+        (void)JWPLC_Buttons.pressed(BTN_RIGHT);
+        (void)JWPLC_Buttons.pressed(BTN_LEFT);
 
         // ESC sólo se consume fuera de la raíz: en la raíz pertenece al
         // sistema (PAGE_SELECT / retorno a IDLE).
         const bool esc = (m.depth > 1) && JWPLC_Buttons.pressed(BTN_ESC);
 
-        if (esc || (left && m.depth > 1))
+        if (esc)
         {
             // A22: la sección tiene borrador: se pregunta antes de salir (¿Descartar cambios?).
             const JWPLC_UIMenuNode &sec = m.def.nodes[parent];
@@ -1151,7 +1154,7 @@ namespace
             return true;
         }
 
-        if (count == 0 || !(ok || right))
+        if (count == 0 || !ok)
             return consumed;
 
         const uint8_t pos = m.selected[lv];
@@ -1162,7 +1165,7 @@ namespace
 
         // A21: nodo protegido con el MENU bloqueado: no actúa, pide el PIN.
         const bool lockedNow = m.system ? g_sysLocked : g_menuLocked;
-        if (node.locked && lockedNow && (ok || node.type == JWPLC_UI_MENU_SUBMENU))
+        if (node.locked && lockedNow)
         {
             if (m.system)
             {
@@ -1189,7 +1192,7 @@ namespace
             JWPLC_Buttons.clearPendingInput();
             return true;
         }
-        else if (ok && node.type == JWPLC_UI_MENU_EDIT_BOOL && node.directToggle)
+        else if (node.type == JWPLC_UI_MENU_EDIT_BOOL && node.directToggle)
         {
             if (requestConfirm(m, node, (uint8_t)nodeIndex, pos, false))
             {
@@ -1200,16 +1203,16 @@ namespace
             JWPLC_Buttons.clearPendingInput();
             return true;
         }
-        else if (ok && isEditNode(node))
+        else if (isEditNode(node))
         {
             startEdit(m, node, pos);
             JWPLC_Buttons.clearPendingInput();
             return true;
         }
-        else if (ok && (node.type == JWPLC_UI_MENU_GO_IDLE ||
-                        node.type == JWPLC_UI_MENU_GO_VIEW ||
-                        node.type == JWPLC_UI_MENU_ACTION ||
-                        (node.type == JWPLC_UI_MENU_VIEW && (node.targetView < 8U || node.confirmPopupId != 0xFFU))))
+        else if (node.type == JWPLC_UI_MENU_GO_IDLE ||
+                 node.type == JWPLC_UI_MENU_GO_VIEW ||
+                 node.type == JWPLC_UI_MENU_ACTION ||
+                 (node.type == JWPLC_UI_MENU_VIEW && (node.targetView < 8U || node.confirmPopupId != 0xFFU)))
         {
             if (requestConfirm(m, node, (uint8_t)nodeIndex, pos, false))
             {
@@ -2003,9 +2006,13 @@ namespace
             if (editingRow && node.type != JWPLC_UI_MENU_EDIT_IP && node.type != JWPLC_UI_MENU_EDIT_PIN &&
                 node.kind != JWPLC_UI_MENU_VALUE_BOOL && !editsDigits(node))
             {
-                char framed[40];
-                snprintf(framed, sizeof(framed), "<%s>", raw);
-                snprintf(raw, sizeof(raw), "%s", framed);
+                size_t n = strlen(raw);
+                if (n > sizeof(raw) - 3)
+                    n = sizeof(raw) - 3;
+                memmove(raw + 1, raw, n);
+                raw[0] = '<';
+                raw[n + 1] = '>';
+                raw[n + 2] = '\0';
             }
             vColor = editingRow ? b.amber : (isEditNode(node) ? b.accent : b.text);
             vColor = editingRow ? vColor : toneColor(m, node, vColor);

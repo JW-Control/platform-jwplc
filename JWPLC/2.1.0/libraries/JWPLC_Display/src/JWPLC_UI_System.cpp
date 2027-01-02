@@ -531,7 +531,7 @@ void jwplcSysScreenExit()
 
 static bool barNavInput()
 {
-    // Raíz: OK / → en una categoría la abre; ESC sale de la pantalla de sistema.
+    // Raíz: OK en una categoría la abre; ESC sale de la pantalla de sistema.
     if (g_page == 0)
     {
         if (JWPLC_Buttons.pressed(BTN_ESC))
@@ -546,8 +546,8 @@ static bool barNavInput()
         return false;
     }
 
-    // Categoría en su primer nivel: ESC o ← vuelven a la raíz con el cursor donde estaba.
-    if (JWPLCUISysMenu::atRoot(g_page) && (JWPLC_Buttons.pressed(BTN_ESC) || JWPLC_Buttons.pressed(BTN_LEFT)))
+    // Categoría en su primer nivel: solo ESC vuelve a la raíz con el cursor donde estaba.
+    if (JWPLCUISysMenu::atRoot(g_page) && JWPLC_Buttons.pressed(BTN_ESC))
     {
         JWPLC_Buttons.clearPendingInput();
         JWPLCUISysMenu::reset(g_page);

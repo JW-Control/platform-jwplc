@@ -206,9 +206,10 @@ int main(int argc, char **argv)
             JWPLC_UIMenuSubmenu(JWPLC_UI_MENU_ROOT, "A"),
             JWPLC_UIMenuSubmenu(0, "B"),
             JWPLC_UIMenuSubmenu(1, "C"),
-            JWPLC_UIMenuView(2, "D", &temperatura)};
-        JWPLC_UIMenu bad = JWPLC_UIMenuField(1, 0, 0, 100, 100, "X", deep, 4);
-        check(!JWPLCUI::setMenus(&bad, 1), "rechaza profundidad 4");
+            JWPLC_UIMenuSubmenu(2, "D"),
+            JWPLC_UIMenuView(3, "E", &temperatura)};
+        JWPLC_UIMenu bad = JWPLC_UIMenuField(1, 0, 0, 100, 100, "X", deep, 5);
+        check(!JWPLCUI::setMenus(&bad, 1), "rechaza profundidad 5 (el máximo es 4 desde alpha.22)");
         JWPLC_UIMenuNode fwd[] = {JWPLC_UIMenuView(1, "D", &temperatura), JWPLC_UIMenuSubmenu(JWPLC_UI_MENU_ROOT, "A")};
         bad = JWPLC_UIMenuField(1, 0, 0, 100, 100, "X", fwd, 2);
         check(!JWPLCUI::setMenus(&bad, 1), "rechaza padre declarado después");
@@ -290,7 +291,8 @@ int main(int argc, char **argv)
     key(BTN_OK);
     check(retardo == 105, "int32: 21 pasos de 5 s = 105");
     key(BTN_DOWN);
-    key(BTN_RIGHT);
+    key(BTN_RIGHT); // no entra: sólo OK avanza
+    key(BTN_OK);
     savePpm("menu_level3");
     key(BTN_DOWN);
     key(BTN_OK);
@@ -298,8 +300,9 @@ int main(int argc, char **argv)
     key(BTN_OK);
     check(!alarmaHabilitada, "nivel 3: EDIT_BOOL escribe");
     key(BTN_ESC);
-    key(BTN_LEFT);
-    check(rowBg(3) == def.selectBackground, "ESC y LEFT suben a la raíz con \"Avanzado\" seleccionado");
+    key(BTN_LEFT); // no retrocede: sólo ESC
+    key(BTN_ESC);
+    check(rowBg(3) == def.selectBackground, "sólo ESC sube (LEFT no): llega a la raíz con \"Avanzado\" seleccionado");
     check(JWPLC_Buttons.pend[BTN_ESC] == 0, "ESC fuera de la raíz se consume");
     key(BTN_ESC);
     check(JWPLC_Buttons.pend[BTN_ESC] == 1, "ESC en la raíz queda para el sistema (PAGE_SELECT)");

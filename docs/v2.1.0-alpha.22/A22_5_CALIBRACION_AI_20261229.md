@@ -96,3 +96,8 @@ En la misma vista ENTRADAS ANALOGICAS, con PIN y un solo GUARDAR:
   cambiarlo, los equipos que nunca guardaron esta vista pasan solos a 60 Hz.
 
 El motor de menús admite 4 niveles (`JWPLC_UI_MENU_MAX_DEPTH`, antes 3) y desde el tercero abrevia la ruta: «CONFIG > .. > ANALOGICAS >».
+
+## Teclas en los menús (propietario, 02/01/2027)
+
+Entre menús solo OK avanza y solo ESC retrocede; ◄ y ► no cambian de nivel. Siguen sirviendo al editar (cifra, paso u opción).
+Vale para CONFIG y para el objeto MENU del HMI Designer, en v2 y v3.
