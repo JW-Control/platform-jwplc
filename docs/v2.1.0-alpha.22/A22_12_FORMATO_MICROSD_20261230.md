@@ -18,7 +18,7 @@ montan. FAT32 sí admite esos tamaños: lo que falta es una forma simple de form
   `esp_vfs_fat_sdcard_format_cfg()` exige un volumen montado.
 - Más de 4 GB: FAT32, dos tablas y datos alineados a 4 MB. Menores: FAT16 o FAT32. Bloque de
   32 KB en las de más de 4 GB: con partes de 32 KB fue de los más rápidos en placa y el formateo es mucho más corto que con 4 KB.
-- `needsFormat()` solo es `true` si la tarjeta se lee bien y no tiene FAT (`FR_NO_FILESYSTEM`). Un error de lectura no cuenta.
+- `needsFormat()` solo es `true` si la tarjeta se lee bien y no tiene un FAT sano (`FR_NO_FILESYSTEM`). Un error de lectura no cuenta.
 - Ningún montaje formatea por su cuenta.
 
 ## Protección (decisión del propietario, 30/12/2026)
@@ -28,8 +28,7 @@ montan. FAT32 sí admite esos tamaños: lo que falta es una forma simple de form
 - `JWPLC_SD` no tiene función para formatear: un sketch no puede hacerlo ni por error. Queda `needsFormat()`, que solo informa.
 - La opción solo sale con una tarjeta sin FAT: los datos que grabó el equipo (FAT32) no se pueden borrar desde CONFIG.
 - No exige STOP (decidido el 30/12, 00:38): el programa no puede estar usando una tarjeta que no monta.
-- CONFIG muestra ESTADO «NO COMPATIBLE» y FORMATO «EXFAT» o «NINGUNO»: el equipo reconoce exFAT, pero no trabaja con él.
-- Aviso en la pantalla inicial: «MICROSD / NO COMPATIBLE» se turna con la IP cada 3 s, sin cuadros encima.
+- CONFIG muestra ESTADO «NO COMPATIBLE» y la FALLA. Su aviso se turna con la IP cada 3 s: ver A22_17.
 
 ## FAT32 por defecto (decisión del propietario, 30/12/2026)
 

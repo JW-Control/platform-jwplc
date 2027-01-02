@@ -784,39 +784,56 @@ extern "C" void jwplcRs485ActivityCallback(void)
 }
 
 #if JWPLC_DISPLAY_H >= 240
-static char g_ethIpText[16] = "SIN RED";
-static uint8_t g_idleSdNote = 0; // 0 = se ve la IP, 1 = microSD no compatible, 2 = formateando
+static char g_ethIpText[16] = "SIN RED"; // IDLE v3: va bajo los indicadores
+#endif
+static char g_idleSdNote[16] = ""; // vacío = se ve la IP (v3) o la fecha (v2)
+static JW_SDFault g_loggedSdFault = JW_SD_FAULT_NONE;
 
-// IDLE v3 (320x240): la IP vigente va bajo los indicadores. La maqueta R3.4.1 no repite RAM, microSD ni tiempo
-// encendido en la IDLE (están en CONFIG > DIAGNOSTICO). Solo lecturas en RAM, antes de tomar el bus de la TFT.
-static void buildIdleInfoLines(JWPLCIdleScreen::StatusPanel &panel)
-{
-    snprintf(panel.info1, sizeof(panel.info1), "%s", g_ethIpText);
-    if (g_idleSdNote == 1)
-        snprintf(panel.info2, sizeof(panel.info2), "NO COMPATIBLE");
-    else if (g_idleSdNote == 2)
-        snprintf(panel.info2, sizeof(panel.info2), "FORMATEANDO");
-    else
-        panel.info2[0] = '\0';
-}
-
-// Tarjeta que el PLC no puede leer (exFAT o sin formato): su aviso y la IP se turnan cada 3 s en el mismo sitio. No tapa
-// nada; se resuelve en CONFIG > DIAGNOSTICO > TARJETA MICROSD.
+// Falla de la microSD: se turna cada 3 s con la IP (v3) o la fecha (v2) y deja un solo evento. Con la tarjeta bien, o sin
+// tarjeta, no sale nada. Solo lee lo que JW_SD ya sabe: no toca la tarjeta.
 static void updateIdleSdNote()
 {
-    uint8_t note = JW_SDFormat::running(JWPLC_SD) ? 2 : JWPLC_SD.needsFormat() ? 1 : 0;
-    if (note != 0 && (millis() / 3000U) % 2U == 0)
-        note = 0;
-    if (note == g_idleSdNote)
+    const JW_SDFault fault = JWPLC_SD.fault();
+    if (fault != g_loggedSdFault)
+    {
+        g_loggedSdFault = fault;
+        if (fault != JW_SD_FAULT_NONE)
+            JWPLCUIEventLog::logEvent(JWPLC_EVT_SYS_SD_FAULT, JWPLC_EVENT_TRANS_ACTIVE, JWPLC_EVENT_CAT_SYSTEM, JWPLC_EVENT_SEV_WARN, "Falla de la microSD");
+    }
+
+    char note[sizeof(g_idleSdNote)] = "";
+    if ((millis() / 3000U) % 2U != 0)
+    {
+        const char *text = JW_SDFormat::running(JWPLC_SD) ? "FORMATEANDO" : JWPLC_SD.faultText();
+        size_t n = 0;
+        for (; *text != '\0' && n < sizeof(note) - 1; ++text)
+        {
+            if ((uint8_t)*text == 0xC3 && (uint8_t)text[1] == 0x91) // Ñ en la fuente GLCD
+            {
+                note[n++] = (char)0xA5;
+                ++text;
+            }
+            else
+                note[n++] = *text;
+        }
+        note[n] = '\0';
+    }
+    if (strcmp(note, g_idleSdNote) == 0)
         return;
-    g_idleSdNote = note;
+    strcpy(g_idleSdNote, note);
     if (g_displayMode == DISPLAY_MODE_IDLE)
         jwplcSystemForceDisplayRefresh();
 }
-#endif
 
 static void updateAutomaticEthLed()
 {
+    static uint32_t lastSdNoteMs = 0;
+    if (millis() - lastSdNoteMs >= ETH_LED_AUTO_PERIOD_MS)
+    {
+        lastSdNoteMs = millis();
+        updateIdleSdNote();
+    }
+
     if (!g_ethLedAuto)
     {
         return;
@@ -830,9 +847,6 @@ static void updateAutomaticEthLed()
     }
 
     g_lastEthLedAutoUpdateMs = now;
-#if JWPLC_DISPLAY_H >= 240
-    updateIdleSdNote();
-#endif
 
     JWPLCIdleScreen::StatusLedState newState = computeAutomaticEthLedState();
     const bool codeChanged = setDiagnosticCode(g_ethDiagnosticCode, computeAutomaticEthDiagnosticCode());
@@ -1600,8 +1614,9 @@ extern "C" void jwplcDisplayRefreshCallback(const JWPLC_IOState *io, const JWPLC
             panel.eth = g_ethLedState;
             memcpy(panel.busCode, g_busDiagnosticCode, sizeof(panel.busCode));
             memcpy(panel.ethCode, g_ethDiagnosticCode, sizeof(panel.ethCode));
+            strcpy(panel.sdNote, g_idleSdNote);
 #if JWPLC_DISPLAY_H >= 240
-            buildIdleInfoLines(panel);
+            strcpy(panel.ip, g_ethIpText);
 #endif
 
             JWPLCIdleScreen::setStatusPanel(panel);

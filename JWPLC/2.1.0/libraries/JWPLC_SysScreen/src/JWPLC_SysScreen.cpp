@@ -114,6 +114,7 @@ namespace
     char sSdError[24] = "";
     char sSdErrLabel[12] = "ERROR"; // «NO RETIRAR» con los segundos mientras formatea
     bool sSdCanFormat = false; // la fila FORMATEAR solo sale con una tarjeta que el PLC no puede leer
+    bool sSdCanRetry = false; // tarjeta puesta que no está montada
     bool sdFormat = false; // formateo pedido desde aquí, en curso
     uint32_t sdFormatMs = 0;
 
@@ -278,6 +279,7 @@ namespace
         DG_SD_STATE,
         DG_SD_SIZE,
         DG_SD_ERR,
+        DG_SD_RETRY,
         DG_SD_FORMAT,
         DG_COUNT
     };
@@ -481,6 +483,8 @@ namespace
         diagNodes[DG_SD_STATE] = text(DG_SD, "ESTADO", sSdState, &tSdState);
         diagNodes[DG_SD_SIZE] = text(DG_SD, "CAPACIDAD", sSdSize);
         diagNodes[DG_SD_ERR] = text(DG_SD, sSdErrLabel, sSdError);
+        diagNodes[DG_SD_RETRY] = JWPLC_UIMenuNodeShowIf(
+            JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(DG_SD, "PROBAR OTRA VEZ"), "PROBAR"), &sSdCanRetry, true);
         diagNodes[DG_SD_FORMAT] = JWPLC_UIMenuNodeShowIf(
             prot(JWPLC_UIMenuAction(DG_SD, "FORMATEAR TARJETA"), CONFIRM_SD_FORMAT), &sSdCanFormat, true);
         pages[PAGE_DIAG] = page(0xE1, PAGE_NAMES[PAGE_DIAG], diagNodes, DG_COUNT);
@@ -1147,6 +1151,8 @@ namespace
             return "MICROSD MONTADA";
         case JWPLC_EVT_SYS_SD_EJECT:
             return "MICROSD RETIRADA";
+        case JWPLC_EVT_SYS_SD_FAULT:
+            return "FALLA DE MICROSD";
         case JWPLC_EVT_SYS_RTC_SYNC:
             return "HORA SINCRONIZADA";
         default:
@@ -1294,7 +1300,9 @@ namespace
 
         // microSD: sólo lo que el driver ya sabe (no lee la tarjeta desde aquí).
         sSdCanFormat = !sdFormat && JWPLC_SD.needsFormat();
-        strcpy(sSdErrLabel, sdFormat ? "NO RETIRAR" : sSdCanFormat ? "FORMATO" : "ERROR");
+        const JW_SDFault sdFault = JWPLC_SD.fault();
+        sSdCanRetry = !sdFormat && JWPLC_SD.isCardPresent() && !JWPLC_SD.isReady();
+        strcpy(sSdErrLabel, sdFormat ? "NO RETIRAR" : "FALLA");
         if (sdFormat)
         {
             strcpy(sSdState, "FORMATEANDO");
@@ -1307,25 +1315,24 @@ namespace
             strcpy(sSdState, "NO COMPATIBLE");
             tSdState = JWPLC_UI_MENU_TONE_WARN;
             sdSizeText(JW_SDFormat::capacity());
-            strcpy(sSdError, JW_SDFormat::exfat() ? "EXFAT" : "NINGUNO");
+            strcpy(sSdError, JWPLC_SD.faultText());
         }
         else if (JWPLC_SD.isReady())
         {
-            strcpy(sSdState, "LISTA");
-            tSdState = JWPLC_UI_MENU_TONE_OK;
+            const bool bad = sdFault != JW_SD_FAULT_NONE;
+            strcpy(sSdState, bad ? "CON FALLA" : "LISTA");
+            tSdState = bad ? JWPLC_UI_MENU_TONE_ERROR : JWPLC_UI_MENU_TONE_OK;
             sdSizeText(JWPLC_SD.cardSize());
-            strcpy(sSdError, "NINGUNO");
+            strcpy(sSdError, bad ? JWPLC_SD.faultText() : "NINGUNA");
         }
         else
         {
             const bool present = JWPLC_SD.isCardPresent();
-            strcpy(sSdState, present ? "ERROR" : "SIN TARJETA");
-            tSdState = present ? JWPLC_UI_MENU_TONE_ERROR : JWPLC_UI_MENU_TONE_WARN;
+            const bool bad = sdFault != JW_SD_FAULT_NONE;
+            strcpy(sSdState, bad ? "CON FALLA" : present ? "PROBANDO" : "SIN TARJETA");
+            tSdState = bad ? JWPLC_UI_MENU_TONE_ERROR : JWPLC_UI_MENU_TONE_WARN;
             sdSizeText(JW_SDFormat::capacity());
-            snprintf(sSdError, sizeof(sSdError), "%s", present ? JWPLC_SD.lastErrorString() : "-");
-            for (char *c = sSdError; *c != '\0'; ++c)
-                if (*c >= 'a' && *c <= 'z')
-                    *c = (char)(*c - 32);
+            strcpy(sSdError, bad ? JWPLC_SD.faultText() : "-");
         }
 
         // Red activa
@@ -1689,7 +1696,12 @@ namespace
         }
         else if (pg == PAGE_DIAG)
         {
-            if (node == DG_SD_FORMAT)
+            if (node == DG_SD_RETRY)
+            {
+                JWPLC_SD.retry();
+                updateStatus();
+            }
+            else if (node == DG_SD_FORMAT)
             {
                 sdFormatMs = millis();
                 sdFormat = JW_SDFormat::start(JWPLC_SD);

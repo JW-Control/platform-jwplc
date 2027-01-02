@@ -42,6 +42,22 @@ enum JW_SDError : uint8_t
     JW_SD_ERR_UNSUPPORTED
 };
 
+// Falla de una microSD puesta. NO_RESPONSE a MOUNT: no montó en 4 intentos. FULL y WRITE: montó, pero no graba.
+enum JW_SDFault : uint8_t
+{
+    JW_SD_FAULT_NONE = 0,
+    JW_SD_FAULT_NO_RESPONSE,
+    JW_SD_FAULT_READ,
+    JW_SD_FAULT_EXFAT,
+    JW_SD_FAULT_NTFS,
+    JW_SD_FAULT_NO_FORMAT,
+    JW_SD_FAULT_CORRUPT, // es FAT, pero con la estructura dañada
+    JW_SD_FAULT_OTHER_FORMAT,
+    JW_SD_FAULT_MOUNT, // ninguna de las anteriores
+    JW_SD_FAULT_FULL,
+    JW_SD_FAULT_WRITE
+};
+
 // =====================================================
 // DataLog de alto nivel
 // =====================================================
@@ -487,7 +503,11 @@ public:
     bool isReady() const;
     bool isCardPresent() const;
 
-    bool needsFormat() const; // hay tarjeta y responde, pero no está en FAT32 (v3): se formatea en CONFIG
+    bool needsFormat() const; // hay tarjeta y se lee, pero no tiene un FAT32 sano (v3): se formatea en CONFIG
+
+    JW_SDFault fault() const; // JW_SD_FAULT_NONE: lista, sin tarjeta o todavía probando
+    const char *faultText() const; // la misma falla en texto corto, como sale en la pantalla
+    void retry(); // vuelve a probar una tarjeta que no montó, sin sacarla
 
     JW_SDError lastError() const;
     const char *lastErrorString() const;
@@ -569,6 +589,8 @@ private:
     // una presencia estable durante CARD_DEBOUNCE_MS.
     static constexpr uint32_t CARD_DEBOUNCE_MS = 300;
     static constexpr uint32_t REMOUNT_RETRY_MS = 500;
+    static constexpr uint8_t MOUNT_ATTEMPTS = 4; // luego no se toca más la tarjeta hasta sacarla o pedir retry()
+    static constexpr uint32_t WRITE_FAULT_HOLD_MS = 10000;
 
     bool _cardStateInitialized;
     bool _cardRawPresent;
@@ -595,7 +617,12 @@ private:
     bool startFormat();
     volatile bool _formatting = false;
     volatile bool _formatOk = false;
-    volatile bool _noFat = false;
+    uint8_t _mountAttempts = 0;
+    volatile bool _retryRequested = false;
+    volatile JW_SDFault _fault = JW_SD_FAULT_NONE;
+    volatile uint32_t _writeFaultMs = 0;
+    void newCard(); // la tarjeta puesta merece otros 4 intentos
+    void noteWrite(int error, bool flushed); // errno tras grabar: tarjeta llena o que ya no graba
     static void formatTask(void *storage);
     void runFormat();
 

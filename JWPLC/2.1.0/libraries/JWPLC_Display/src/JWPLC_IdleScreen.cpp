@@ -192,6 +192,7 @@ namespace JWPLCIdleScreen
     static constexpr uint16_t C_OK_GREEN = ALTO_240 ? 0x572E : 0x5FE0;
     static constexpr uint16_t C_ERR_RED = ALTO_240 ? 0xFB0C : JWPLC_TFT_RED; // v3: #FF6262
     static constexpr uint16_t C_WARN_YELLOW = 0xFEE9; // #FFDF4A: aviso, todavía no es falla
+    static constexpr uint16_t C_SD_NOTE = 0xFDE8;
     static constexpr uint16_t C_DISABLED_GRAY = 0xCE59;
 
     // Separación (px) del rayado de una entrada forzada en ON.
@@ -719,11 +720,11 @@ namespace JWPLCIdleScreen
         }
     }
 
-    // IP vigente bajo los indicadores (la arma JWPLC_Display fuera del lock de la TFT en info1).
+    // IP vigente bajo los indicadores (la arma JWPLC_Display fuera del lock de la TFT).
     static void updateInfoLines(bool force)
     {
-        const bool note = g_panel.info2[0] != '\0';
-        const char *value = note ? g_panel.info2 : g_panel.info1;
+        const bool note = g_panel.sdNote[0] != '\0';
+        const char *value = note ? g_panel.sdNote : g_panel.ip;
         if (!force && strcmp(value, g_lastIp) == 0)
             return;
         const int16_t w = LEFT_DIV_X - IP_X - 2;
@@ -733,7 +734,7 @@ namespace JWPLCIdleScreen
         tft->setCursor(IP_X, IP_LABEL_Y);
         tft->print(note ? "MICROSD" : "IP");
         tft->fillRect(IP_X, IP_VALUE_Y, w, 8, C_BG);
-        tft->setTextColor(note ? 0xFDE8 : C_TEXT, C_BG);
+        tft->setTextColor(note ? C_SD_NOTE : C_TEXT, C_BG);
         tft->setCursor(IP_X, IP_VALUE_Y);
         tft->print(value);
         snprintf(g_lastIp, sizeof(g_lastIp), "%s", value);
@@ -1003,6 +1004,8 @@ namespace JWPLCIdleScreen
         return micros() - tStart;
     }
 
+    static char g_lastSdNote[sizeof(StatusPanel::sdNote)] = "";
+
     static void updateRTC(const JWPLC_RTCState *rtc)
     {
         if (!tft || !rtc)
@@ -1031,6 +1034,12 @@ namespace JWPLCIdleScreen
             (rtc->day != g_lastRtcDay) ||
             (rtc->month != g_lastRtcMonth) ||
             (rtc->year != g_lastRtcYear);
+
+        if (!ALTO_240 && strcmp(g_panel.sdNote, g_lastSdNote) != 0)
+        {
+            strcpy(g_lastSdNote, g_panel.sdNote);
+            dateChanged = true;
+        }
 
         uint32_t tTimeStart = micros();
 
@@ -1125,10 +1134,15 @@ namespace JWPLCIdleScreen
             char dateBuf[16];
             formatDate(rtc, dateBuf, sizeof(dateBuf));
 
+            const bool note = !ALTO_240 && g_panel.sdNote[0] != '\0';
             tft->setTextSize(1);
-            tft->setTextColor(ALTO_240 ? C_SECONDARY : C_TEXT, C_BG);
+            if (!ALTO_240) // el aviso es más largo que la fecha
+                tft->fillRect(RTC_DATE_X, RTC_DATE_Y, LEFT_DIV_X - RTC_DATE_X - 2, 8, C_BG);
+            tft->setTextColor(note ? C_SD_NOTE : ALTO_240 ? C_SECONDARY : C_TEXT, C_BG);
             tft->setCursor(RTC_DATE_X, RTC_DATE_Y);
-            tft->print(dateBuf);
+            if (note)
+                tft->print("SD ");
+            tft->print(note ? g_panel.sdNote : dateBuf);
 
             g_profUpdateRtcDateUs = micros() - tDateStart;
         }

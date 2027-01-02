@@ -19,12 +19,16 @@
 #define JW_SD_MMC_CMD 17
 #define JW_SD_MMC_D0  18
 extern volatile uint64_t jwSdRawCapacity;
-extern volatile bool jwSdRawExfat;
-bool jwSdNeedsFormat(int clk, int cmd, int d0); // JW_SD_Format.cpp
+JW_SDFault jwSdFindFault(int clk, int cmd, int d0); // JW_SD_Format.cpp
 bool jwSdFormatFat32(int clk, int cmd, int d0, uint32_t clusterBytes);
 #else
 #define JW_SD_FS SD
+#if defined(ESP32)
+JW_SDFault jwSdFindFault(uint8_t cs, SPIClass *spi, uint32_t frequency); // JW_SD_Fault.cpp
 #endif
+#endif
+
+#include <errno.h>
 
 #include <atomic>
 
@@ -246,6 +250,7 @@ size_t JWPLCFile::writeDirect(const uint8_t *buffer, size_t size)
     }
 
     size_t written = 0;
+    errno = 0;
 #if defined(JWPLC_BASIC_V3)
     // Desde PSRAM la tarjeta grabaria sector por sector: se pasa por una parte en RAM interna (DMA).
     static constexpr size_t PART = 4096;
@@ -271,6 +276,10 @@ size_t JWPLCFile::writeDirect(const uint8_t *buffer, size_t size)
 #endif
     {
         written = _file.write(buffer, size);
+    }
+    if (_owner != nullptr)
+    {
+        _owner->noteWrite(errno, false);
     }
     unlock();
 
@@ -381,7 +390,12 @@ void JWPLCFile::flush()
         return;
     }
 
+    errno = 0;
     _file.flush();
+    if (_owner != nullptr)
+    {
+        _owner->noteWrite(errno, true);
+    }
     unlock();
 }
 
@@ -668,7 +682,7 @@ bool JW_SD::mountCard(
 
     if (!isCardPresent())
     {
-        _noFat = false;
+        newCard();
         setError(
             JW_SD_ERR_NO_CARD);
 
@@ -698,6 +712,9 @@ bool JW_SD::mountCard(
         JW_SD_FS.end();
     }
 
+    // El último intento baja la velocidad: una tarjeta vieja o un contacto regular pueden funcionar así.
+    const bool last = ++_mountAttempts >= MOUNT_ATTEMPTS;
+
 #if defined(JWPLC_BASIC_V3)
     // 1 bit, sin formatear si falla el montaje. El reloj queda en 40 MHz, medido en placa.
     JW_SD_FS.setPins(JW_SD_MMC_CLK, JW_SD_MMC_CMD, JW_SD_MMC_D0);
@@ -705,7 +722,8 @@ bool JW_SD::mountCard(
         JW_SD_FS.begin(
             "/sdcard",
             true,
-            false);
+            false,
+            last ? SDMMC_FREQ_DEFAULT : BOARD_MAX_SDMMC_FREQ);
 #else
     _spi->begin();
 
@@ -713,8 +731,16 @@ bool JW_SD::mountCard(
         SD.begin(
             _csPin,
             *_spi,
-            _frequency);
+            last && _frequency > 4000000UL ? 4000000UL : _frequency);
 #endif
+    if (!_ready && last)
+    {
+#if defined(JWPLC_BASIC_V3)
+        _fault = jwSdFindFault(JW_SD_MMC_CLK, JW_SD_MMC_CMD, JW_SD_MMC_D0);
+#else
+        _fault = jwSdFindFault(_csPin, _spi, 4000000UL);
+#endif
+    }
 #else
     (void)forceRemount;
 
@@ -723,20 +749,16 @@ bool JW_SD::mountCard(
             _csPin);
 #endif
 
-#if defined(JWPLC_BASIC_V3)
-    // Se averigua una vez por tarjeta: el montaje se reintenta cada 500 ms.
-    _noFat = !_ready && (_noFat || jwSdNeedsFormat(JW_SD_MMC_CLK, JW_SD_MMC_CMD, JW_SD_MMC_D0));
-#endif
-
     unlock();
 
     if (!_ready)
     {
-        setError(_noFat ? JW_SD_ERR_NO_FAT : JW_SD_ERR_BEGIN_FAILED);
+        setError(_fault >= JW_SD_FAULT_EXFAT && _fault <= JW_SD_FAULT_OTHER_FORMAT ? JW_SD_ERR_NO_FAT : JW_SD_ERR_BEGIN_FAILED);
 
         return false;
     }
 
+    newCard();
     ++_mountGeneration;
 
     // Reservar 0 como "sin handle valido".
@@ -834,7 +856,7 @@ void JW_SD::serviceCardLifecycle()
         // no se vuelve a escribir hasta completar un remount.
         if (!present)
         {
-            _noFat = false;
+            newCard();
             _cardRecoveryRequired =
                 true;
 
@@ -889,6 +911,15 @@ void JW_SD::serviceCardLifecycle()
         return;
     }
 
+    if (_retryRequested)
+    {
+        newCard();
+    }
+    if (_mountAttempts >= MOUNT_ATTEMPTS)
+    {
+        return; // _fault ya dice por qué; insistir solo ocuparía el bus
+    }
+
     if (
         (uint32_t)(
             now -
@@ -915,6 +946,11 @@ void JW_SD::serviceCardLifecycle()
 
 bool JW_SD::begin()
 {
+    if (!_ready && _mountAttempts >= MOUNT_ATTEMPTS && _enabled && isCardPresent())
+    {
+        return false; // misma tarjeta que ya falló 4 veces
+    }
+
     _beginAttempted =
         true;
 
@@ -947,7 +983,7 @@ bool JW_SD::begin()
         millis();
 
     _lastRemountAttemptMs =
-        0;
+        millis();
 
     _cardRecoveryRequired =
         !present;
@@ -1059,7 +1095,7 @@ void JW_SD::runFormat()
         formatted = jwSdFormatFat32(JW_SD_MMC_CLK, JW_SD_MMC_CMD, JW_SD_MMC_D0, 0);
         unlock();
     }
-    _noFat = false;
+    newCard();
     const bool mounted = mountCard(true);
     _cardRecoveryRequired = !mounted;
     _formatOk = formatted && mounted;
@@ -1074,14 +1110,6 @@ void JW_SD::runFormat()
 bool JW_SDFormat::start(JW_SD &sd) { return sd.startFormat(); }
 bool JW_SDFormat::running(const JW_SD &sd) { return sd._formatting; }
 bool JW_SDFormat::ok(const JW_SD &sd) { return sd._formatOk; }
-bool JW_SDFormat::exfat()
-{
-#if defined(JWPLC_BASIC_V3)
-    return jwSdRawExfat;
-#else
-    return false;
-#endif
-}
 uint64_t JW_SDFormat::capacity()
 {
 #if defined(JWPLC_BASIC_V3)
@@ -1093,7 +1121,83 @@ uint64_t JW_SDFormat::capacity()
 
 bool JW_SD::needsFormat() const
 {
-    return _noFat && !_ready && !_formatting && isCardPresent();
+#if defined(JWPLC_BASIC_V3)
+    const JW_SDFault f = fault();
+    return f >= JW_SD_FAULT_EXFAT && f <= JW_SD_FAULT_OTHER_FORMAT && !_ready;
+#else
+    return false; // la v2 no formatea
+#endif
+}
+
+// =====================================================
+// Fallas
+// =====================================================
+
+void JW_SD::newCard()
+{
+    _mountAttempts = 0;
+    _retryRequested = false;
+    _fault = JW_SD_FAULT_NONE;
+}
+
+void JW_SD::retry()
+{
+    if (!_ready && !_formatting)
+    {
+        _retryRequested = true; // lo atiende la tarea de la tarjeta
+    }
+}
+
+void JW_SD::noteWrite(int error, bool flushed)
+{
+    if (!_ready || !isCardPresent())
+    {
+        return;
+    }
+    if (error == ENOSPC || error == EIO)
+    {
+        _writeFaultMs = millis();
+        _fault = error == ENOSPC ? JW_SD_FAULT_FULL : JW_SD_FAULT_WRITE;
+    }
+    // Otro archivo puede grabar bien en el espacio que ya tenía: la falla se retira si no se repite en un rato.
+    else if (flushed && error == 0 && _fault != JW_SD_FAULT_NONE && millis() - _writeFaultMs > WRITE_FAULT_HOLD_MS)
+    {
+        _fault = JW_SD_FAULT_NONE;
+    }
+}
+
+JW_SDFault JW_SD::fault() const
+{
+    return _enabled && !_formatting && isCardPresent() ? _fault : JW_SD_FAULT_NONE;
+}
+
+const char *JW_SD::faultText() const
+{
+    switch (fault())
+    {
+    case JW_SD_FAULT_NO_RESPONSE:
+        return "NO RESPONDE";
+    case JW_SD_FAULT_READ:
+        return "ERROR LECTURA";
+    case JW_SD_FAULT_EXFAT:
+        return "FORMATO EXFAT";
+    case JW_SD_FAULT_NTFS:
+        return "FORMATO NTFS";
+    case JW_SD_FAULT_NO_FORMAT:
+        return "SIN FORMATO";
+    case JW_SD_FAULT_CORRUPT:
+        return "FAT DAÑADA";
+    case JW_SD_FAULT_OTHER_FORMAT:
+        return "OTRO FORMATO";
+    case JW_SD_FAULT_MOUNT:
+        return "NO MONTA";
+    case JW_SD_FAULT_FULL:
+        return "LLENA";
+    case JW_SD_FAULT_WRITE:
+        return "NO GRABA";
+    default:
+        return "";
+    }
 }
 
 JW_SDError JW_SD::lastError() const
@@ -3569,7 +3673,10 @@ bool JW_SD::stepWriter(JW_SDWriter &writer)
                 memcpy(writer.chunk, data, part);
                 data = writer.chunk;
             }
-            if (writer.file.write(data, part) == part)
+            errno = 0;
+            const bool stored = writer.file.write(data, part) == part;
+            noteWrite(errno, false);
+            if (stored)
             {
                 writer.tail = (writer.tail + part) % writer.capacity;
                 writer.count -= part;
@@ -3583,7 +3690,9 @@ bool JW_SD::stepWriter(JW_SDWriter &writer)
         {
             if (flush || finish)
             {
+                errno = 0;
                 writer.file.flush();
+                noteWrite(errno, true);
             }
             if (flush)
             {

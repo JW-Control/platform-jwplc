@@ -55,7 +55,8 @@ enum JWPLCSystemEventCode : uint16_t
     JWPLC_EVT_SYS_MODBUS_OK = 104,
     JWPLC_EVT_SYS_SD_MOUNT = 105,
     JWPLC_EVT_SYS_SD_EJECT = 106,
-    JWPLC_EVT_SYS_RTC_SYNC = 107
+    JWPLC_EVT_SYS_RTC_SYNC = 107,
+    JWPLC_EVT_SYS_SD_FAULT = 108
 };
 
 #pragma pack(push, 1)

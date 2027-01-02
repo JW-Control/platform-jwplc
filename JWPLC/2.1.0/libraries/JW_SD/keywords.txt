@@ -10,6 +10,9 @@ rename	KEYWORD2
 rmdir	KEYWORD2
 isReady	KEYWORD2
 needsFormat	KEYWORD2
+fault	KEYWORD2
+faultText	KEYWORD2
+retry	KEYWORD2
 isCardPresent	KEYWORD2
 cardSize	KEYWORD2
 cardType	KEYWORD2

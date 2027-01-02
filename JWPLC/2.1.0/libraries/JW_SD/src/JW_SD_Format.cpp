@@ -22,6 +22,7 @@ struct RawCard
     BYTE pdrv = FF_DRV_NOT_USED;
     char drive[3] = {0, ':', 0};
     bool host = false;
+    esp_err_t error = ESP_OK; // de la tarjeta; los del controlador no cuentan
 
     bool open(int clk, int cmd, int d0)
     {
@@ -38,7 +39,12 @@ struct RawCard
         slot.width = 1;
 
         host = sdmmc_host_init() == ESP_OK;
-        if (!host || sdmmc_host_init_slot(config.slot, &slot) != ESP_OK || sdmmc_card_init(&config, &card) != ESP_OK)
+        if (!host || sdmmc_host_init_slot(config.slot, &slot) != ESP_OK)
+        {
+            return false;
+        }
+        error = sdmmc_card_init(&config, &card);
+        if (error != ESP_OK)
         {
             return false;
         }
@@ -68,54 +74,19 @@ struct RawCard
 } // namespace
 
 volatile uint64_t jwSdRawCapacity = 0;
-volatile bool jwSdRawExfat = false;
 
-// exFAT: «EXFAT   » en el arranque del volumen, que está en el sector 0 o en el de la primera partición (MBR).
-static bool isExfat(BYTE pdrv, uint32_t sectors)
-{
-    uint8_t *b = static_cast<uint8_t *>(heap_caps_malloc(512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-    if (b == nullptr)
-    {
-        return false;
-    }
-    bool found = false;
-    uint32_t sector = 0;
-    for (uint8_t i = 0; i < 2 && disk_read(pdrv, b, sector, 1) == RES_OK; ++i)
-    {
-        found = memcmp(b + 3, "EXFAT   ", 8) == 0;
-        sector = b[454] | (b[455] << 8) | (b[456] << 16) | ((uint32_t)b[457] << 24);
-        if (found || sector == 0 || sector >= sectors)
-        {
-            break;
-        }
-    }
-    free(b);
-    return found;
-}
+JW_SDFault jwSdDriveFault(uint8_t pdrv, uint32_t sectors); // JW_SD_Fault.cpp
 
-// La tarjeta responde pero no tiene FAT. Un fallo de lectura no cuenta: no se debe sugerir borrar una tarjeta con datos.
-bool jwSdNeedsFormat(int clk, int cmd, int d0)
+JW_SDFault jwSdFindFault(int clk, int cmd, int d0)
 {
     RawCard raw;
     if (!raw.open(clk, cmd, d0))
     {
-        return false;
+        // ESP_ERR_TIMEOUT: no contestó. Otro error: contestó, pero con datos malos.
+        return raw.error == ESP_OK ? JW_SD_FAULT_MOUNT : raw.error == ESP_ERR_TIMEOUT ? JW_SD_FAULT_NO_RESPONSE : JW_SD_FAULT_READ;
     }
     jwSdRawCapacity = (uint64_t)raw.card.csd.capacity * raw.card.csd.sector_size;
-    FATFS *fs = static_cast<FATFS *>(heap_caps_calloc(1, sizeof(FATFS), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-    if (fs == nullptr)
-    {
-        return false;
-    }
-    const FRESULT result = f_mount(fs, raw.drive, 1);
-    f_mount(nullptr, raw.drive, 0);
-    free(fs);
-    if (result != FR_NO_FILESYSTEM)
-    {
-        return false;
-    }
-    jwSdRawExfat = isExfat(raw.pdrv, (uint32_t)raw.card.csd.capacity);
-    return true;
+    return jwSdDriveFault(raw.pdrv, (uint32_t)raw.card.csd.capacity);
 }
 
 bool jwSdFormatFat32(int clk, int cmd, int d0, uint32_t clusterBytes)

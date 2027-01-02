@@ -34,11 +34,11 @@ namespace JWPLCIdleScreen
         StatusLedState eth = STATUS_LED_DISABLED;
         char busCode[4] = {'-', '-', '-', '\0'};
         char ethCode[4] = {'-', '-', '-', '\0'};
-        // v3 (320x240): dos líneas de estado bajo las entradas analógicas. Las arma JWPLC_Display fuera del lock
-        // de la TFT (IP, microSD); la pantalla solo las dibuja si cambian.
+        // Las arma JWPLC_Display fuera del lock de la TFT; la pantalla solo las dibuja si cambian. El aviso de la microSD
+        // ocupa por turnos el sitio de la IP (v3) o el de la fecha (v2).
+        char sdNote[16] = {'\0'};
 #if JWPLC_DISPLAY_H >= 240
-        char info1[54] = {'\0'};
-        char info2[54] = {'\0'};
+        char ip[16] = {'\0'};
 #endif
     };
 

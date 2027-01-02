@@ -597,19 +597,44 @@ Para JWPLC Basic se recomienda:
 
 ---
 
+## Si la tarjeta falla — alpha.22
+
+Con una tarjeta puesta que no monta, el equipo prueba 4 veces, cada 500 ms, y después no insiste. Vuelve a probar al sacarla y
+ponerla, al reiniciar o con **CONFIG > DIAGNOSTICO > TARJETA MICROSD > PROBAR OTRA VEZ**. La causa se turna en la pantalla
+inicial con la IP (v3) o la fecha (v2):
+
+| Texto | Qué pasa | Qué hacer |
+|---|---|---|
+| NO RESPONDE | No contesta | Volver a ponerla; si sigue, cambiarla |
+| ERROR LECTURA | Contesta, pero los datos llegan mal | Limpiar contactos; si sigue, cambiarla |
+| FORMATO EXFAT, FORMATO NTFS, OTRO FORMATO | El equipo solo usa FAT32 | Formatearla en FAT32 |
+| SIN FORMATO | No tiene ningún formato conocido | Formatearla en FAT32 |
+| FAT DAÑADA | Es FAT, pero con la estructura dañada | Copiar los datos en una PC, si se puede, y formatearla |
+| NO MONTA | Otra causa | Probar otra tarjeta |
+| LLENA | Funciona, pero no queda espacio | Borrar archivos |
+| NO GRABA | Se lee, pero rechaza lo que se graba | Cambiarla |
+
+El programa también puede saberlo:
+
+```cpp
+if (JWPLC_SD.fault() != JW_SD_FAULT_NONE) { Serial.println(JWPLC_SD.faultText()); }
+```
+
+---
+
 ## Formatear en FAT32 desde el equipo (v3) — alpha.22
 
 **No es una función del programa.** Formatear borra la tarjeta, así que solo se hace en la pantalla del equipo:
 **CONFIG > DIAGNOSTICO > TARJETA MICROSD > FORMATEAR TARJETA**. Pide el PIN de administrador y una
 confirmación que empieza en CANCELAR.
 
-- La opción solo aparece con una tarjeta que el equipo no puede leer (exFAT o sin formato). Una que ya está en FAT32, con los
-  datos del programa, no se puede borrar desde ahí.
+- La opción solo aparece con una tarjeta que el equipo no puede leer (otro formato, sin formato o FAT dañada). Una FAT32 que
+  funciona no se puede borrar desde ahí.
 - El programa sigue. Mientras formatea, `isReady()` es `false` y abrir o leer falla enseguida.
 - El sketch puede saber si hace falta, por ejemplo para avisar en su pantalla:
 
 ```cpp
-if (JWPLC_SD.needsFormat()) { /* hay tarjeta, pero no está en FAT32: formatearla en CONFIG */ }
+if (JWPLC_SD.needsFormat()) { /* hay tarjeta, pero no un FAT32 sano: formatearla en CONFIG */ }
 ```
 
 - `needsFormat()` es `false` si la tarjeta falla al leer: así no se sugiere borrar una tarjeta con datos por un mal contacto.
