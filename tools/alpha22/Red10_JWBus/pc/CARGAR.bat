@@ -53,7 +53,7 @@ for %%F in ("%RES%") do if not "%%~zF"=="20480" goto fallocopia
 
 echo.
 echo [2 de 2] Grabando %APP% en la placa %N4%...
-"%ESP%" --chip esp32s3 --port %COM% --baud 921600 write-flash -z 0x0 "%~dp0archivos\bootloader.bin" 0x8000 "%~dp0archivos\partitions.bin" 0xe000 "%~dp0archivos\boot_app0.bin" 0x10000 "%~dp0archivos\%APP%" 0xEF0000 "%~dp0archivos\numero_%N4%.bin" 0xF00000 "%~dp0archivos\recuperacion.bin"
+"%ESP%" --chip esp32s3 --port %COM% --baud 921600 --after watchdog-reset write-flash -z 0x0 "%~dp0archivos\bootloader.bin" 0x8000 "%~dp0archivos\partitions.bin" 0xe000 "%~dp0archivos\boot_app0.bin" 0x10000 "%~dp0archivos\%APP%" 0xEF0000 "%~dp0archivos\numero_%N4%.bin" 0xF00000 "%~dp0archivos\recuperacion.bin"
 if errorlevel 1 goto fallograbar
 echo.
 echo *** PLACA %N4% LISTA. Ya se puede desconectar el USB. ***

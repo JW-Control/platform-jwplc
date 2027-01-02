@@ -20,4 +20,6 @@ PRUEBA
 6. Dura unos 10 minutos. Las placas se reinician entre caso y caso: es parte de la prueba.
 7. Al final sale la tabla RESULTADOS. Esta en la carpeta resultados.
 
+Al terminar de cargar todas, cortar 24 V y USB unos 5 segundos y volver a encender: una placa puede quedar en modo
+de carga y no ejecutar su programa (paso con la 0011 el 02/01).
 Si una placa no aparece como puerto COM: mantener BOOT, conectar el USB y soltar.

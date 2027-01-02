@@ -5,6 +5,7 @@ New-Item -ItemType Directory -Force $carpeta | Out-Null
 $archivo = Join-Path $carpeta ('red10_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.txt')
 Write-Host "Guardando en $archivo   (S = empezar con las que respondan, R = repetir, Ctrl+C = salir)"
 $sp = $null
+$ultimo = Get-Date
 while ($true) {
     try {
         if ($null -eq $sp) {
@@ -13,9 +14,12 @@ while ($true) {
             $sp.RtsEnable = $false
             $sp.ReadTimeout = 500
             $sp.Open()
+            $ultimo = Get-Date
         }
         $t = $sp.ReadExisting()
-        if ($t) { Write-Host -NoNewline $t; [System.IO.File]::AppendAllText($archivo, $t) }
+        if ($t) { $ultimo = Get-Date; Write-Host -NoNewline $t; [System.IO.File]::AppendAllText($archivo, $t) }
+        # Medido el 02/01: al reiniciarse el maestro el puerto puede quedar muerto sin dar error. Se reabre tras 10 s callado.
+        if (((Get-Date) - $ultimo).TotalSeconds -gt 10) { throw 'puerto callado' }
         if ([Console]::KeyAvailable) {
             $k = [Console]::ReadKey($true).KeyChar.ToString().ToUpper()
             if ($k -eq 'S' -or $k -eq 'R') { $sp.Write($k) }
