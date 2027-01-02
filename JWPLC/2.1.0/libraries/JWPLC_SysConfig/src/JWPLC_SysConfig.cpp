@@ -95,7 +95,11 @@ JWPLC_SysConfigClass JWPLC_SysConfig;
 bool JWPLC_SysConfigClass::begin()
 {
     if (!_loaded)
+    {
         reload();
+        if (_state.hasPin && jwcfg::checkPin(_state, jwcfg::DEFAULT_PIN))
+            resetPin(); // 0000 guardado como PIN propio por una versión anterior
+    }
     return _loaded;
 }
 
@@ -225,6 +229,10 @@ bool JWPLC_SysConfigClass::setPin(const char *pin)
     esp_fill_random(salt, sizeof(salt));
     PrefsStore store(false);
     const bool ok = store.ok() && jwcfg::setPin(store, _state, pin, salt);
+#if defined(JWPLC_BASIC_V3)
+    if (ok)
+        jwplcUsbPinChanged(_state.hasPin);
+#endif
     _error = ok ? nullptr : "Error al guardar";
     return ok;
 }
@@ -237,7 +245,12 @@ bool JWPLC_SysConfigClass::pinIsDefault() const
 bool JWPLC_SysConfigClass::resetPin()
 {
     PrefsStore store(false);
-    return store.ok() && jwcfg::resetPin(store, _state);
+    const bool ok = store.ok() && jwcfg::resetPin(store, _state);
+#if defined(JWPLC_BASIC_V3)
+    if (ok)
+        jwplcUsbPinChanged(false);
+#endif
+    return ok;
 }
 
 void JWPLC_SysConfigClass::ethernetMac(uint8_t out[6]) const

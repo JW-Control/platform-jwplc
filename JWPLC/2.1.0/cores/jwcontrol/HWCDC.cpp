@@ -28,6 +28,7 @@
 #include "soc/usb_serial_jtag_struct.h"
 #pragma GCC diagnostic ignored "-Wvolatile"
 #include "hal/usb_serial_jtag_ll.h"
+#include "peripherals/include/jwplc_usb_guard.h"
 #pragma GCC diagnostic warning "-Wvolatile"
 #include "rom/ets_sys.h"
 
@@ -375,6 +376,11 @@ void HWCDC::begin(unsigned long baud) {
   USB_SERIAL_JTAG.conf0.dp_pullup = 1;
   // Enable USB pad function
   USB_SERIAL_JTAG.conf0.usb_pad_enable = 1;
+#if defined(JWPLC_BASIC_V3)
+  if (!jwplcUsbEnabled()) {
+    jwplcUsbLock();  // carga por USB bloqueada con el PIN: Serial.begin() no la abre
+  }
+#endif
   usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_LL_INTR_MASK);
   usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY | USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT | USB_SERIAL_JTAG_INTR_BUS_RESET);
   // SOF ISR is causing esptool to be unable to upload firmware to the board

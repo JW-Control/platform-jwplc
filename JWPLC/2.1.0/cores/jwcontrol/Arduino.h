@@ -326,6 +326,16 @@ constexpr bool jwplc_isForbiddenGpio(uint16_t pin, uint64_t mask)
 #include "peripherals/include/jwplc_analog.h"
 // Identidad de fábrica (variante 0/2/4 AI, serie y revisiones de Top y Bottom): JWPLC_Identity.
 #include "peripherals/include/jwplc_identity.h"
+// Carga por USB protegida con el PIN y nombre del programa (A22-16). JWPLC_SKETCH lo pone boards.txt con el nombre del sketch;
+// la definición es débil porque este archivo entra también en las demás pestañas y librerías, todas con el mismo valor.
+#include "peripherals/include/jwplc_usb_guard.h"
+#if defined(JWPLC_BASIC_V3) && defined(JWPLC_SKETCH) && !defined(ARDUINO_CORE_BUILD)
+extern "C"
+{
+extern const char jwplcSketchName[] __attribute__((weak));
+const char jwplcSketchName[] = JWPLC_SKETCH;
+}
+#endif
 #undef analogRead
 #define analogRead(pin) __extension__({ JWPLC_PIN_GUARD(pin, "analogRead()"); (uint16_t)(jwplc_ok ? jwplc_analogRead(jwplc_p) : 0); })
 #undef analogReadMilliVolts

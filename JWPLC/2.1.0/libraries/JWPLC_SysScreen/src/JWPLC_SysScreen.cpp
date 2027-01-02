@@ -216,6 +216,10 @@ namespace
     constexpr int32_t CAL_MAX_OFFSET_UV = 300000; // diferencia creíble con la señal: 0,3 V + 10 %
     JWPLC_AICalTable calDraft[4][2];
     int32_t dCalCh = 0;
+    char sUsb[20] = "LIBRE (PIN 0000)"; // carga por USB (A22-16)
+    uint8_t tUsb = JWPLC_UI_MENU_TONE_NORMAL;
+    bool usbCanOpen = false;
+    bool usbCanClose = false;
     bool calHasAi = true; // la placa tiene entradas analógicas (identidad de fábrica): si no, no se ofrece calibrar
     int32_t dCalKind = JWPLC_AI_CAL_V;
     bool calIsMa = false;
@@ -374,6 +378,12 @@ namespace
         SY_CAL_FACTORY,
 #endif
         SY_FIRMWARE,
+#if defined(JWPLC_BASIC_V3)
+        SY_SEC, // SEGURIDAD: carga por USB y PIN
+        SY_USB_STATE,
+        SY_USB_ON,
+        SY_USB_OFF,
+#endif
         SY_PIN,
         SY_COUNT
     };
@@ -582,7 +592,18 @@ namespace
         sysNodes[SY_CAL_STATE] = text(SY_CAL, "ESTADO", sCalState, &tCalState);
         sysNodes[SY_CAL_READ] = text(SY_CAL, "LECTURA", sCalRead, &tCalRead);
         sysNodes[SY_FIRMWARE] = prot(JWPLC_UIMenuAction(R, "RESTAURAR FIRMWARE"), CONFIRM_FIRMWARE);
-        sysNodes[SY_PIN] = prot(JWPLC_UIMenuEditPin(R, "CAMBIAR PIN", newPin, 4), CONFIRM_PIN);
+#if defined(JWPLC_BASIC_V3)
+        sysNodes[SY_SEC] = section(R, "SEGURIDAD", "SEGURIDAD");
+        sysNodes[SY_USB_STATE] = text(SY_SEC, "USB", sUsb, &tUsb);
+        sysNodes[SY_USB_ON] = JWPLC_UIMenuNodeShowIf(
+            prot(JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(SY_SEC, "HABILITAR USB 10 MIN"), "HABILITAR")), &usbCanOpen, true);
+        sysNodes[SY_USB_OFF] = JWPLC_UIMenuNodeShowIf(
+            JWPLC_UIMenuNodeOkText(JWPLC_UIMenuAction(SY_SEC, "BLOQUEAR USB AHORA"), "BLOQUEAR"), &usbCanClose, true);
+        constexpr uint8_t PIN_PARENT = SY_SEC;
+#else
+        constexpr uint8_t PIN_PARENT = R;
+#endif
+        sysNodes[SY_PIN] = prot(JWPLC_UIMenuEditPin(PIN_PARENT, "CAMBIAR PIN", newPin, 4), CONFIRM_PIN);
         pages[PAGE_SYS] = page(0xE4, PAGE_NAMES[PAGE_SYS], sysNodes, SY_COUNT);
     }
 
@@ -989,6 +1010,22 @@ namespace
         return i < jwplcIdentityAnalogInputs() && !jwplcAnalogFilterFixed(i) && dAifFilter[i] != saved.filter[i];
     }
 
+    void updateUsb()
+    {
+        const bool own = jwplcUsbProtected();
+        const bool on = jwplcUsbEnabled();
+        const uint32_t left = jwplcUsbRemaining_s();
+        usbCanOpen = own && !on;
+        usbCanClose = own && on;
+        tUsb = !own ? JWPLC_UI_MENU_TONE_NORMAL : on ? JWPLC_UI_MENU_TONE_WARN : JWPLC_UI_MENU_TONE_OK;
+        if (!own)
+            strcpy(sUsb, "LIBRE (PIN 0000)");
+        else if (on)
+            snprintf(sUsb, sizeof(sUsb), "HABILITADO %u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
+        else
+            strcpy(sUsb, "BLOQUEADO");
+    }
+
     void updateAif()
     {
         JWPLC_AIConfig c;
@@ -1022,6 +1059,7 @@ namespace
     {
 #if defined(JWPLC_BASIC_V3)
         updateAif();
+        updateUsb();
         calDirty = false;
         for (uint8_t c = 0; c < 4; ++c)
             for (uint8_t k = 0; k < 2; ++k)
@@ -1420,6 +1458,10 @@ namespace
             t->question = "CAMBIAR PIN?";
             strcpy(cLine1, "ACCESO DE");
             strcpy(cLine2, "ADMINISTRADOR");
+#if defined(JWPLC_BASIC_V3)
+            strcpy(cLine1, "ADMINISTRADOR Y CARGA");
+            strcpy(cLine2, "POR USB (0000 = LIBRE)");
+#endif
             t->verb = "GUARDAR";
             t->note = "SIN REINICIAR EL PLC";
             break;
@@ -1822,11 +1864,31 @@ namespace
                 JWPLC_Display.systemNotice("PLC DETENIDO", "SALIDAS APAGADAS. REINICIANDO EN RECUPERACION...", 5000);
                 schedule(PENDING_PROGRAMS);
             }
+#if defined(JWPLC_BASIC_V3)
+            else if (node == SY_USB_ON)
+            {
+                jwplcUsbUnlock(JWPLC_USB_UNLOCK_MS);
+                updateUsb();
+                JWPLC_Display.systemNotice("CARGA POR USB", jwplcUsbEnabled() ? "HABILITADA 10 MIN O HASTA REINICIAR" : "NO SE PUDO HABILITAR", 2500);
+            }
+            else if (node == SY_USB_OFF)
+            {
+                jwplcUsbLock();
+                updateUsb();
+                JWPLC_Display.systemNotice("CARGA POR USB", "BLOQUEADA", 1500);
+            }
+#endif
             else if (node == SY_PIN)
             {
                 const bool ok = JWPLC_SysConfig.setPin(newPin);
                 memset(newPin, 0, sizeof(newPin));
-                JWPLC_Display.systemNotice("PIN", ok ? "PIN CAMBIADO" : JWPLC_SysConfig.lastError(), 2000);
+#if defined(JWPLC_BASIC_V3)
+                updateUsb();
+                if (ok && jwplcUsbProtected())
+                    JWPLC_Display.systemNotice("PIN CAMBIADO", "LA CARGA POR USB SE BLOQUEA EN 10 MIN", 4000);
+                else
+#endif
+                    JWPLC_Display.systemNotice("PIN", ok ? "PIN CAMBIADO" : JWPLC_SysConfig.lastError(), 2000);
             }
         }
         // Las ediciones (DHCP, IP, baudios…) sólo cambian el borrador: se guardan con «Guardar».

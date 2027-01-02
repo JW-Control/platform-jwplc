@@ -9,6 +9,7 @@
 #include "jwplc_h3e0b_profile.h"
 #include "jwplc_hardware_config.h"
 #include "peripherals/include/jwplc_analog.h"
+#include "peripherals/include/jwplc_usb_guard.h"
 #include <string.h>
 #if defined(JWPLC_BASIC_V3) && !defined(JWPLC_RECOVERY_BUILD)
 #include "esp_system.h"
@@ -1048,6 +1049,9 @@ extern "C" void app_main()
 
   loopTaskWDTEnabled = false;
   initArduino();
+#if defined(JWPLC_BASIC_V3)
+  jwplcUsbGuardBegin(); // lo antes posible: hasta aquí el USB está conectado
+#endif
 #if JWPLC_SAFE_MODE
   safeModeAlArrancar(); // después de initArduino(): ya hay NVS
   esp_register_freertos_idle_hook_for_cpu(idleNucleo0, 0);
