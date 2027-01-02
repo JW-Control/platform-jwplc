@@ -632,7 +632,7 @@ void jwplcSystemStartInputInterrupt(void)
 
 void jwplcSystemPrepareInputInterrupt(void)
 {
-    // La primera interrupcion de GPIO hace que ESP-IDF la registre desde la tarea ipc1, que solo tiene 1024 B de pila y
+    // La primera interrupcion de GPIO hace que ESP-IDF la registre desde la tarea ipc1, que tenía 1024 B de pila (hoy 2048, jwplc_ipc_stack.c) y
     // corre con la prioridad de quien llama. Con el I2C, el DMA de la TFT y las tareas del runtime ya activos, un cambio
     // de tarea en ese momento desbordaba la pila («Stack canary watchpoint triggered (ipc1)») y la placa se reiniciaba.
     // Por eso se registra al inicio del arranque, justo despues de un tick y con la prioridad maxima.

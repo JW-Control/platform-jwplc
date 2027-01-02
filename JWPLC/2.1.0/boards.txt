@@ -336,6 +336,7 @@ jwplcbasicv3.build.psram_type=qspi
 jwplcbasicv3.build.memory_type={build.boot}_{build.psram_type}
 jwplcbasicv3.build.partitions=jwplc_v3_app_recovery_16mb
 jwplcbasicv3.build.defines='-DJWPLC_SKETCH="{build.project_name}"' -DJWPLC_BASIC -DJWPLC_BASIC_V3 -DBOARD_HAS_PSRAM -DHAVE_TCA6424A -DJWPLC_HAS_RTC=1 -DJWPLC_HAS_FRAM=1 -DJWPLC_HAS_SD=1 -DJWPLC_HAS_ETHERNET=1 -DJWPLC_FRAM_SIZE_BYTES=32768
+jwplcbasicv3.compiler.c.elf.extra_flags=-Wl,--wrap=xTaskCreatePinnedToCore
 jwplcbasicv3.build.loop_core=
 jwplcbasicv3.build.event_core=
 
