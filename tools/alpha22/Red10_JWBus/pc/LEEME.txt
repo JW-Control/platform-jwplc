@@ -1,0 +1,23 @@
+RED DE 10 JWPLC BASIC v3: MODBUS RTU CONTRA JW-BUS
+
+CABLEADO
+- Las 10 placas con 24 V y el RS-485 en cadena, 0001 en un extremo y 0011 en el otro.
+- TERM en ON solo en 0001 y 0011. BIAS como ya esta (0001 y 0011 en ON).
+
+CARGA
+1. Extraer todo el .zip en una carpeta.
+2. Abrir CARGAR.bat. Pide el numero de la placa y su puerto COM.
+3. Cargar 0002, 0003, 0004, 0006, 0007, 0008, 0009, 0010 y 0011. Al final, la 0001.
+   Antes de grabar copia la configuracion de cada placa en la carpeta respaldos.
+   Si la copia falla, no graba nada.
+   Los respaldos pueden tener claves de WiFi: no publicarlos.
+
+PRUEBA
+4. Cerrar cualquier otro monitor serie y abrir VER_MAESTRO.bat con el puerto de la 0001.
+   Tambien sirve el monitor serie del Arduino IDE a 115200.
+5. Muestra que esclavos responden y cuales faltan. Con los 9, empieza sola.
+   Si alguno no responde y se quiere seguir sin el, tecla S.
+6. Dura unos 10 minutos. Las placas se reinician entre caso y caso: es parte de la prueba.
+7. Al final sale la tabla RESULTADOS. Esta en la carpeta resultados.
+
+Si una placa no aparece como puerto COM: mantener BOOT, conectar el USB y soltar.
