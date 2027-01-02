@@ -500,10 +500,11 @@ void loop()
         else if (pideS && ordenes.presentes) empezar(ordenes.presentes);
         return;
     }
-    // Siguiente caso: cuando volvieron todos, o a los 30 s con los que estén.
+    // Siguiente caso: cuando volvieron todos, o a los 80 s con los que estén. Más que lo que un esclavo pasa en un caso (68 s):
+    // si el maestro se reinicia a mitad del caso, los esclavos siguen en él (pasó el 02/01 a las 11:48, con 30 s).
     const bool volvieron = ordenes.rondas >= 2 && (rtc.presentes & ~ordenes.presentes) == 0;
     const bool contados = rtc.caso == 0 || (rtc.r[rtc.caso - 1].participan & ~rtc.r[rtc.caso - 1].conConteo) == 0;
-    if ((volvieron && contados) || ahora - esperaMs > 30000)
+    if ((volvieron && contados) || ahora - esperaMs > (DURACION_S + 20) * 1000UL)
     {
         if (!volvieron)
         {
